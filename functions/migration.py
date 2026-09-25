@@ -1533,22 +1533,40 @@ async def docs_migration_run(run_id: str) -> dict[str, Any]:
                         # required to enumerate documents in folders as well.
                         params["filter[document_folder_id]"] = "null"
                     await _update_run(run_id, {"phase": spec.name, "cursors": cursors, "counts": counters})
-                    async for page in client.iter_pages(endpoint, params=params, start_page=start_page):
-                        if not await _lease_owned(run_id, lease_id):
-                            return {"run_id": run_id, "status": "superseded"}
-                        for source in page.records:
-                            result = await _process_resource(
-                                client,
-                                run_id,
-                                source_org_id,
-                                target_org_id,
-                                spec,
-                                source,
-                                str(run.get("mode") or "proof"),
-                            )
-                            counters[result] = int(counters.get(result) or 0) + 1
-                        cursors[cursor_key] = page.number + 1
-                        await _update_run(run_id, {"cursors": cursors, "counts": counters})
+                    try:
+                        async for page in client.iter_pages(endpoint, params=params, start_page=start_page):
+                            if not await _lease_owned(run_id, lease_id):
+                                return {"run_id": run_id, "status": "superseded"}
+                            for source in page.records:
+                                result = await _process_resource(
+                                    client,
+                                    run_id,
+                                    source_org_id,
+                                    target_org_id,
+                                    spec,
+                                    source,
+                                    str(run.get("mode") or "proof"),
+                                )
+                                counters[result] = int(counters.get(result) or 0) + 1
+                            cursors[cursor_key] = page.number + 1
+                            await _update_run(run_id, {"cursors": cursors, "counts": counters})
+                    except ITGlueError as exc:
+                        if exc.status_code != 404:
+                            raise
+                        # An org-relationship list route can 404 when the
+                        # organization has no records of that type (observed
+                        # for flexible_assets). Treat it as an empty
+                        # enumeration so one empty type cannot interrupt the
+                        # whole run; per-item 404s are still recorded as
+                        # failed items by _process_resource.
+                        await _write_audit(
+                            target_org_id,
+                            "migration.spec.empty",
+                            f"IT Glue list route returned 404; treated as empty for {spec.name}",
+                            entity_id=run_id,
+                            metadata={"source_organization_id": source_org_id, "endpoint": endpoint},
+                        )
+                        continue
                     if run.get("mode") in {"proof", "bulk", "delta", "reconcile"}:
                         reconciliation_counts[cursor_key] = await _reconcile_resource(
                             client, run_id, source_org_id, target_org_id, spec

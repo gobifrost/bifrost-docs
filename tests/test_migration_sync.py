@@ -1088,6 +1088,89 @@ async def test_resume_does_not_share_a_legacy_cursor_between_target_organization
 
 
 @pytest.mark.asyncio
+async def test_empty_list_route_404_skips_spec_without_interrupting_run(monkeypatch) -> None:
+    """A 404 from an org-relationship list route means that type is empty.
+
+    Regression coverage for the live Contoso proof run, where IT Glue returned
+    404 for ``/organizations/{org}/relationships/flexible_assets`` and the
+    whole run was marked interrupted instead of continuing to passwords.
+    """
+    run = {
+        "status": "queued",
+        "resource_types": ["flexible_assets", "passwords"],
+        "mode": "proof",
+        "cursors": {},
+        "counts": {},
+        "reconciliation_counts": {},
+    }
+    audits: list[tuple] = []
+
+    async def get_run(run_id):
+        return SimpleNamespace(id=run_id, data=run), run
+
+    async def update_run(run_id, changes):
+        run.update(changes)
+        return run
+
+    async def resolve_mappings(current_run):
+        return [("itglue-42", "bifrost-a")]
+
+    async def get_integration(name, scope):
+        return SimpleNamespace(entity_id="itglue-42", config={"api_key": "not-a-real-key"})
+
+    async def no_op(*args, **kwargs):
+        return None
+
+    async def audit(organization_id, event_type, summary, **kwargs):
+        audits.append((organization_id, event_type))
+
+    async def true(*args, **kwargs):
+        return True
+
+    async def false(*args, **kwargs):
+        return False
+
+    async def item_counts(*args, **kwargs):
+        return {"failed": 0}
+
+    async def reconcile(*args, **kwargs):
+        return {"deleted": 0}
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return None
+
+        async def iter_pages(self, endpoint, *, params, start_page):
+            if endpoint.endswith("/relationships/flexible_assets"):
+                raise ITGlueError("IT Glue returned HTTP 404", status_code=404)
+            if False:
+                yield None
+
+    monkeypatch.setattr(migration, "_get_run", get_run)
+    monkeypatch.setattr(migration, "_update_run", update_run)
+    monkeypatch.setattr(migration, "_resolve_organization_mappings", resolve_mappings)
+    monkeypatch.setattr(migration.integrations, "get", get_integration)
+    monkeypatch.setattr(migration, "_write_audit", audit)
+    monkeypatch.setattr(migration, "_cancel_requested", false)
+    monkeypatch.setattr(migration, "_lease_owned", true)
+    monkeypatch.setattr(migration, "_item_counts", item_counts)
+    monkeypatch.setattr(migration, "_reconcile_resource", reconcile)
+    monkeypatch.setattr(migration, "ITGlueClient", Client)
+    monkeypatch.setattr(migration.context, "is_platform_admin", True, raising=False)
+
+    result = await migration.docs_migration_run("run-1")
+
+    assert result["status"] == "completed"
+    assert ("bifrost-a", "migration.spec.empty") in audits
+
+
+@pytest.mark.asyncio
 async def test_password_hydration_never_requests_password_values() -> None:
     requested_params: dict | None = None
 
