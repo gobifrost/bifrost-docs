@@ -1,0 +1,186 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+from typing import Any
+
+import httpx
+import pytest
+
+from modules.itglue_api import ITGlueClient, ITGlueError, attributes, scrub_secrets
+from modules.migration_core import (
+    migration_item_id,
+    reconciliation_finding_id,
+    safe_file_name,
+    source_is_unchanged,
+    stable_id,
+)
+
+
+def test_stable_ids_are_repeatable_and_tenant_specific() -> None:
+    first = stable_id("org-a", "documents", "42")
+    assert first == stable_id("org-a", "documents", "42")
+    assert first != stable_id("org-b", "documents", "42")
+    assert first != stable_id("org-a", "passwords", "42")
+    assert migration_item_id("run-a", "org-a", "documents", "42") != migration_item_id(
+        "run-b", "org-a", "documents", "42"
+    )
+    assert migration_item_id("run-a", "org-a", "documents", "42") != migration_item_id(
+        "run-a", "org-b", "documents", "42"
+    )
+
+
+def test_secret_values_are_recursively_redacted() -> None:
+    source = {
+        "password": "never-table-this",
+        "nested": {"otp-secret": "also-secret", "username": "safe"},
+        "items": [{"totp_secret": "secret"}],
+    }
+    assert scrub_secrets(source) == {
+        "password": "[REDACTED]",
+        "nested": {"otp-secret": "[REDACTED]", "username": "safe"},
+        "items": [{"totp_secret": "[REDACTED]"}],
+    }
+
+
+def test_attribute_and_path_normalization() -> None:
+    assert attributes({"attributes": {"updated-at": "now", "parent-id": 2}}) == {
+        "updated_at": "now",
+        "parent_id": 2,
+    }
+    assert safe_file_name(" ../../unsafe invoice?.pdf ") == "unsafe_invoice_.pdf"
+def test_delta_skip_requires_matching_watermarks_and_existing_destination() -> None:
+    assert source_is_unchanged("2026-08-13T12:00:00Z", "2026-08-13T12:00:00Z", True)
+    assert not source_is_unchanged("2026-08-13T12:00:01Z", "2026-08-13T12:00:00Z", True)
+    assert not source_is_unchanged(None, None, True)
+    assert not source_is_unchanged("2026-08-13T12:00:00Z", "2026-08-13T12:00:00Z", False)
+
+
+def test_reconciliation_findings_are_run_and_tenant_specific() -> None:
+    first = reconciliation_finding_id("run-a", "org-a", "documents", "42", "source_missing")
+    assert first == reconciliation_finding_id("run-a", "org-a", "documents", "42", "source_missing")
+    assert first != reconciliation_finding_id("run-b", "org-a", "documents", "42", "source_missing")
+    assert first != reconciliation_finding_id("run-a", "org-b", "documents", "42", "source_missing")
+
+
+def test_pagination_yields_pages_without_accumulating_account() -> None:
+    seen_requests: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        page = int(request.url.params["page[number]"])
+        seen_requests.append(page)
+        payload = {
+            "data": [{"id": str(page), "type": "organizations", "attributes": {"name": f"Org {page}"}}]
+            if page < 3
+            else [],
+            "meta": {"total-pages": 2, "total-count": 2},
+        }
+        return httpx.Response(200, json=payload)
+
+    async def collect() -> list[list[str]]:
+        transport = httpx.MockTransport(handler)
+        async with httpx.AsyncClient(transport=transport) as raw_client:
+            client = ITGlueClient("not-a-real-key", page_size=1, client=raw_client)
+            pages = []
+            async for page in client.iter_pages("/organizations"):
+                pages.append([row["id"] for row in page.records])
+            return pages
+
+    pages = asyncio.run(collect())
+
+    assert pages == [["1"], ["2"]]
+    assert seen_requests == [1, 2]
+
+
+def test_api_request_does_not_follow_a_cross_origin_redirect_with_the_api_key() -> None:
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(302, headers={"Location": "https://untrusted.test/collect"})
+
+    async def request() -> None:
+        async with httpx.AsyncClient(
+            transport=httpx.MockTransport(handler),
+            follow_redirects=True,
+            headers={"x-api-key": "test-key"},
+        ) as raw_client:
+            client = ITGlueClient("test-key", client=raw_client)
+            await client.get_document("/organizations")
+
+    with pytest.raises(ITGlueError, match="redirect"):
+        asyncio.run(request())
+
+    assert [str(request.url) for request in requests] == ["https://api.itglue.com/organizations"]
+
+
+def test_file_copy_streams_exact_bytes_without_disk(monkeypatch: Any) -> None:
+    payload = (b"bifrost-docs-stream" * 4096) + b"tail"
+    uploaded: dict[str, Any] = {}
+    source_client_type = httpx.AsyncClient
+
+    class SourceStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            for offset in range(0, len(payload), 4096):
+                yield payload[offset : offset + 4096]
+
+    def source_handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["x-api-key"] == "test-key"
+        return httpx.Response(
+            200,
+            headers={"Content-Length": str(len(payload))},
+            stream=SourceStream(),
+        )
+
+    class DestinationClient:
+        def __init__(self, **_: Any) -> None:
+            self.source = source_client_type(transport=httpx.MockTransport(source_handler))
+
+        async def __aenter__(self) -> "DestinationClient":
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            await self.source.aclose()
+            return None
+
+        def build_request(self, *args: Any, **kwargs: Any) -> httpx.Request:
+            return self.source.build_request(*args, **kwargs)
+
+        async def send(self, *args: Any, **kwargs: Any) -> httpx.Response:
+            return await self.source.send(*args, **kwargs)
+
+        async def put(
+            self,
+            url: str,
+            *,
+            headers: dict[str, str],
+            content: Any,
+        ) -> httpx.Response:
+            chunks = [chunk async for chunk in content]
+            uploaded.update(url=url, headers=headers, chunks=chunks, body=b"".join(chunks))
+            return httpx.Response(200, request=httpx.Request("PUT", url))
+
+    async def copy() -> tuple[int, str]:
+        transport = httpx.MockTransport(source_handler)
+        async with source_client_type(
+            transport=transport,
+            headers={"x-api-key": "test-key"},
+        ) as raw_client:
+            client = ITGlueClient("test-key", base_url="https://api.itglue.test", client=raw_client)
+            return await client.stream_to_signed_url(
+                "https://api.itglue.test/download/1",
+                "https://storage.test/upload/1",
+                content_type="application/pdf",
+                size_bytes=len(payload),
+                chunk_size=8192,
+            )
+
+    monkeypatch.setattr("modules.itglue_api.httpx.AsyncClient", DestinationClient)
+    transferred, sha256 = asyncio.run(copy())
+
+    assert transferred == len(payload)
+    assert uploaded["body"] == payload
+    assert uploaded["headers"]["Content-Length"] == str(len(payload))
+    assert uploaded["headers"]["Content-Type"] == "application/pdf"
+    assert len(uploaded["chunks"]) > 1
+    assert sha256 == hashlib.sha256(payload).hexdigest()

@@ -1,0 +1,72 @@
+export type CatalogKind =
+  | "documents"
+  | "passwords"
+  | "configurations"
+  | "locations"
+  | "flexible-asset-types"
+  | "flexible-assets"
+  | "document-folders"
+  | "password-folders";
+
+export type CatalogEntry = {
+  kind: CatalogKind;
+  label: string;
+  singular: string;
+  table: string;
+  description: string;
+  searchField: string;
+  searchLabel: string;
+  sourceUrl?: boolean;
+  folder?: boolean;
+};
+
+export const catalogEntries: CatalogEntry[] = [
+  { kind: "documents", label: "Documents", singular: "Document", table: "docs-documents", description: "Source documentation imported from IT Glue.", searchField: "name", searchLabel: "document name", sourceUrl: true },
+  { kind: "passwords", label: "Password metadata", singular: "Password metadata", table: "docs-passwords", description: "Metadata only. Protected values stay in IT Glue.", searchField: "name", searchLabel: "record name", sourceUrl: true },
+  { kind: "configurations", label: "Configurations", singular: "Configuration", table: "docs-configurations", description: "Systems and asset configuration records.", searchField: "name", searchLabel: "configuration name" },
+  { kind: "locations", label: "Locations", singular: "Location", table: "docs-locations", description: "Physical and virtual location records.", searchField: "name", searchLabel: "location name" },
+  { kind: "flexible-asset-types", label: "Flexible asset types", singular: "Flexible asset type", table: "docs-flexible-asset-types", description: "Source-defined flexible asset type and field definitions.", searchField: "name", searchLabel: "asset type name" },
+  { kind: "flexible-assets", label: "Flexible assets", singular: "Flexible asset", table: "docs-flexible-assets", description: "Source-defined asset records and safe traits.", searchField: "name", searchLabel: "asset name" },
+  { kind: "document-folders", label: "Document folders", singular: "Document folder", table: "docs-document-folders", description: "The imported document folder hierarchy.", searchField: "name", searchLabel: "folder name", folder: true },
+  { kind: "password-folders", label: "Password folders", singular: "Password folder", table: "docs-password-folders", description: "The imported password folder hierarchy.", searchField: "name", searchLabel: "folder name", folder: true },
+];
+
+export function catalogEntry(kind: CatalogKind): CatalogEntry {
+  const entry = catalogEntries.find((candidate) => candidate.kind === kind);
+  if (!entry) throw new Error(`Unknown catalog kind: ${kind}`);
+  return entry;
+}
+
+export function isCatalogKind(value: string | null): value is CatalogKind {
+  return catalogEntries.some((entry) => entry.kind === value);
+}
+
+export function catalogSearchWhere(entry: CatalogEntry, term: string): Record<string, { contains: string }> | undefined {
+  const normalized = term.trim();
+  return normalized ? { [entry.searchField]: { contains: normalized } } : undefined;
+}
+
+const relationshipRoutes: Record<string, CatalogKind> = {
+  documents: "documents",
+  document: "documents",
+  passwords: "passwords",
+  password: "passwords",
+  configurations: "configurations",
+  configuration: "configurations",
+  locations: "locations",
+  location: "locations",
+  flexible_assets: "flexible-assets",
+  flexible_asset: "flexible-assets",
+  "flexible-assets": "flexible-assets",
+  flexible_asset_types: "flexible-asset-types",
+  flexible_asset_type: "flexible-asset-types",
+  document_folders: "document-folders",
+  password_folders: "password-folders",
+};
+
+export function relatedRecordPath(type: unknown, id: unknown): string | null {
+  const normalizedType = typeof type === "string" ? type.trim().toLowerCase() : "";
+  const normalizedId = typeof id === "string" ? id.trim() : "";
+  const kind = relationshipRoutes[normalizedType];
+  return kind && normalizedId ? `/${kind}/${encodeURIComponent(normalizedId)}` : null;
+}

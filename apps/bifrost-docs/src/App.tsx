@@ -1,0 +1,387 @@
+import { FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import { BifrostHeader, files, tables, useBifrostContext, useWorkflowMutation, useWorkflowQuery } from "bifrost";
+import { ArrowLeft, CheckCircle2, Download, ExternalLink, FileText, FolderOpen, KeyRound, Layers3, Link2, Loader2, MapPin, Network, Pencil, Play, Plus, RefreshCw, RotateCcw, Server, ShieldCheck, Trash2, Upload, XCircle } from "lucide-react";
+import { Link, Navigate, NavLink, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { BfAlert } from "./components/bifrost/BfAlert";
+import { BfButton } from "./components/bifrost/BfButton";
+import { BfDataTable, type BfDataColumn } from "./components/bifrost/BfDataTable";
+import { BfDialog } from "./components/bifrost/BfDialog";
+import { BfCombobox, BfMultiSelect, type BfComboboxOption } from "./components/bifrost/BfCombobox";
+import { BfRadioGroup } from "./components/bifrost/BfSelection";
+import { BfChip } from "./components/bifrost/BfChip";
+import { BfTextField, BfTextarea } from "./components/bifrost/BfField";
+import { catalogEntries, catalogEntry, catalogSearchWhere, isCatalogKind, relatedRecordPath, type CatalogEntry, type CatalogKind } from "./lib/catalog";
+import { canPublishNativeDraft, documentMutationRefs, documentUpdatePayload, sourceSyncWarning } from "./lib/editing";
+import { organizationTargetMode } from "./lib/organization-target";
+import { splitDocumentContent } from "./lib/document-content";
+import { attachmentLocation, attachmentWorkflowRefs, nativeAttachmentPath, safeAttachmentFileName } from "./lib/attachment-upload";
+import { ConfigurationTaxonomyAdmin, ConfigurationTaxonomySelect } from "./components/ConfigurationTaxonomy";
+
+type Row = Record<string, unknown> & { id: string };
+type TableDocument = { id: string; data?: Record<string, unknown>; created_at?: string; updated_at?: string };
+type MigrationMode = "proof" | "bulk" | "delta" | "reconcile";
+type Viewer = { is_superuser: boolean; roles: string[] };
+type PreflightOrganization = { bifrost_organization_id: string; bifrost_organization_name: string; itglue_organization_name: string };
+type MigrationPreflight = { organizations: PreflightOrganization[]; resource_types: string[]; count: number };
+type MigrationStatus = { run: null | { id: string; status: string; mode: string; phase: string; started_at?: string | null; last_checkpoint_at?: string | null; last_error?: string | null }; counts: Record<string, number>; failures: Array<{ id: string; resource_type?: string; source_id?: string; error_message?: string }>; findings: Array<{ id: string; resource_type?: string; source_id?: string; detail?: string }> };
+
+const PAGE_SIZE = 25;
+const ADMIN_ROLE = "Bifrost Docs Administrator";
+const EDITOR_ROLE = "Bifrost Docs Editor";
+const PREFLIGHT_REF = "functions/migration.py::docs_migration_preflight";
+const STATUS_REF = "functions/migration.py::docs_migration_status";
+const START_REF = "functions/migration.py::docs_migration_start";
+const RESUME_REF = "functions/migration.py::docs_migration_resume";
+const RETRY_REF = "functions/migration.py::docs_migration_retry_failures";
+const CANCEL_REF = "functions/migration.py::docs_migration_cancel";
+const resourceLabels: Record<string, string> = { documents: "Documents", document_folders: "Document folders", configurations: "Configurations", configuration_types: "Configuration types", configuration_statuses: "Configuration statuses", locations: "Locations", passwords: "Password metadata", password_folders: "Password folders", flexible_asset_types: "Flexible asset types", flexible_assets: "Flexible assets" };
+
+function errorText(error: unknown) { return error instanceof Error ? error.message : String(error); }
+function isDenied(error: unknown) { return /access denied|permission|\b403\b/i.test(errorText(error)); }
+function asText(value: unknown, fallback = "—") { return typeof value === "string" && value.trim() ? value : fallback; }
+function timeLabel(value: unknown) { if (typeof value !== "string" || !value) return "—"; const date = new Date(value); return Number.isNaN(date.valueOf()) ? value : new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }).format(date); }
+function sourceUrl(row: Row) { return typeof row.source_url === "string" && /^https?:\/\//.test(row.source_url) ? row.source_url : null; }
+function flatten(document: TableDocument | null): Row | null { return document ? { ...(document.data ?? {}), id: document.id, created_at: document.created_at, updated_at: document.updated_at } : null; }
+function statusTone(status?: string): "neutral" | "success" | "warning" | "danger" | "info" { if (status === "completed") return "success"; if (["failed", "interrupted", "completed_with_errors"].includes(status ?? "")) return "danger"; if (["awaiting_mapping", "cancelling", "cancelled"].includes(status ?? "")) return "warning"; return ["running", "queued"].includes(status ?? "") ? "info" : "neutral"; }
+function formatBytes(value: unknown) { if (typeof value !== "number" || value < 0) return "Size unavailable"; if (value < 1024) return `${value} B`; return value < 1024 ** 2 ? `${(value / 1024).toFixed(1)} KB` : `${(value / 1024 ** 2).toFixed(1)} MB`; }
+
+type OrganizationOption = { id: string; name: string };
+function useCreationOrganization() {
+  const { orgScope, authedFetch } = useBifrostContext();
+  const mode = organizationTargetMode(orgScope);
+  const [organizations, setOrganizations] = useState<OrganizationOption[]>([]);
+  const [organizationId, setOrganizationId] = useState(mode.kind === "fixed" ? mode.organizationId : "");
+  const [loading, setLoading] = useState(mode.kind === "picker");
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (mode.kind === "fixed") { setOrganizationId(mode.organizationId); setLoading(false); setError(""); return; }
+    let active = true;
+    setLoading(true); setError("");
+    authedFetch("/api/organizations").then(async (response) => {
+      if (!response.ok) throw new Error(`Unable to load Bifrost organizations (${response.status}).`);
+      return response.json() as Promise<unknown>;
+    }).then((response) => {
+      if (!active) return;
+      const items = Array.isArray(response) ? response : [];
+      const available = items.map((item): OrganizationOption | null => {
+        if (!item || typeof item !== "object") return null;
+        const value = item as Record<string, unknown>;
+        const id = typeof value.id === "string" ? value.id : "";
+        return id ? { id, name: asText(value.name, id) } : null;
+      }).filter((item): item is OrganizationOption => item !== null);
+      setOrganizations(available);
+      if (available.length === 1) setOrganizationId(available[0].id);
+      setLoading(false);
+    }).catch((loadError) => { if (active) { setError(errorText(loadError)); setLoading(false); } });
+    return () => { active = false; };
+  }, [authedFetch, mode.kind, mode.kind === "fixed" ? mode.organizationId : ""]);
+  return { mode, organizations, organizationId, setOrganizationId, loading, error };
+}
+function CreationOrganizationField({ target }: { target: ReturnType<typeof useCreationOrganization> }) {
+  if (target.mode.kind === "fixed") return <BfAlert tone="info" title="Bifrost organization">This record will be created in your current Bifrost organization.</BfAlert>;
+  const options: BfComboboxOption[] = target.organizations.map((organization) => ({ value: organization.id, label: organization.name, description: organization.id }));
+  return <BfCombobox label="Bifrost organization" hint="Choose the Bifrost organization that should own this record." error={target.error || undefined} loading={target.loading} disabled={target.loading || Boolean(target.error)} options={options} value={target.organizationId} onValueChange={target.setOrganizationId} placeholder="Choose a Bifrost organization" emptyText="No Bifrost organizations are available to your account." />;
+}
+
+function useCatalogPage(entry: CatalogEntry, search: string, page: number, refreshKey = 0) {
+  const [state, setState] = useState<{ rows: Row[]; total: number; loading: boolean; error: Error | null }>({ rows: [], total: 0, loading: true, error: null });
+  const where = useMemo(() => catalogSearchWhere(entry, search), [entry, search]);
+  useEffect(() => {
+    let active = true;
+    setState((current) => ({ ...current, loading: true, error: null }));
+    tables.query(entry.table, { where, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, order_by: "updated_at", order_dir: "desc" })
+      .then((result) => { if (!active) return; const documents = Array.isArray(result.documents) ? result.documents : []; setState({ rows: documents.map((document: TableDocument) => flatten(document)).filter((row): row is Row => row !== null), total: Number(result.total) || 0, loading: false, error: null }); })
+      .catch((error: unknown) => { if (active) setState((current) => ({ ...current, loading: false, error: error instanceof Error ? error : new Error(String(error)) })); });
+    return () => { active = false; };
+  }, [entry.table, page, refreshKey, where]);
+  return state;
+}
+
+function useRecord(table: string, id: string | undefined, refreshKey = 0) {
+  const [state, setState] = useState<{ row: Row | null; loading: boolean; error: Error | null }>({ row: null, loading: true, error: null });
+  useEffect(() => {
+    let active = true;
+    if (!id) { setState({ row: null, loading: false, error: new Error("A record ID is required.") }); return () => { active = false; }; }
+    setState({ row: null, loading: true, error: null });
+    tables.get(table, id).then((result: TableDocument | null) => { if (active) setState({ row: flatten(result), loading: false, error: null }); }).catch((error: unknown) => { if (active) setState({ row: null, loading: false, error: error instanceof Error ? error : new Error(String(error)) }); });
+    return () => { active = false; };
+  }, [id, refreshKey, table]);
+  return state;
+}
+
+function useRelatedRows(table: string, where: Record<string, unknown>, refreshKey = 0) {
+  const [state, setState] = useState<{ rows: Row[]; loading: boolean; error: Error | null }>({ rows: [], loading: true, error: null });
+  const key = JSON.stringify(where);
+  useEffect(() => {
+    let active = true;
+    setState({ rows: [], loading: true, error: null });
+    tables.query(table, { where, limit: 100, order_by: "updated_at", order_dir: "desc" }).then((result) => { if (!active) return; const documents = Array.isArray(result.documents) ? result.documents : []; setState({ rows: documents.map((document: TableDocument) => flatten(document)).filter((row): row is Row => row !== null), loading: false, error: null }); }).catch((error: unknown) => { if (active) setState({ rows: [], loading: false, error: error instanceof Error ? error : new Error(String(error)) }); });
+    return () => { active = false; };
+  }, [key, refreshKey, table]);
+  return state;
+}
+
+function kindIcon(kind: CatalogKind) { return kind === "documents" ? FileText : kind === "passwords" ? KeyRound : kind === "configurations" ? Server : kind === "locations" ? MapPin : kind === "flexible-assets" || kind === "flexible-asset-types" ? Layers3 : FolderOpen; }
+
+type EditValues = { name: string; content: string; folderId: string; hostname: string; serial: string; manufacturer: string; model: string; type: string; status: string; address1: string; address2: string; city: string; region: string; postal: string; country: string; phone: string; traits: string; parentId: string; icon: string; fields: string };
+function initialValues(row: Row): EditValues {
+  return { name: asText(row.name, ""), content: asText(row.content, asText(row.rendered_content, "")), folderId: asText(row.folder_id, ""), hostname: asText(row.hostname, ""), serial: asText(row.serial_number, ""), manufacturer: asText(row.manufacturer_name, ""), model: asText(row.model_name, ""), type: asText(row.configuration_type_name ?? row.flexible_asset_type_id, ""), status: asText(row.configuration_status_name, ""), address1: asText(row.address_1, ""), address2: asText(row.address_2, ""), city: asText(row.city, ""), region: asText(row.region, ""), postal: asText(row.postal_code, ""), country: asText(row.country, ""), phone: asText(row.phone, ""), traits: row.traits && typeof row.traits === "object" ? JSON.stringify(row.traits, null, 2) : "", parentId: asText(row.parent_id, ""), icon: asText(row.icon, ""), fields: row.fields && typeof row.fields === "object" ? JSON.stringify(row.fields, null, 2) : "" };
+}
+function editablePayload(entry: CatalogEntry, values: EditValues) {
+  if (entry.kind === "documents") return documentUpdatePayload({ title: values.name, content: values.content, folderId: values.folderId });
+  if (entry.kind === "configurations") return { name: values.name.trim(), hostname: values.hostname.trim(), serial_number: values.serial.trim(), manufacturer_name: values.manufacturer.trim(), model_name: values.model.trim(), configuration_type_name: values.type.trim(), configuration_status_name: values.status.trim() };
+  if (entry.kind === "locations") return { name: values.name.trim(), address_1: values.address1.trim(), address_2: values.address2.trim(), city: values.city.trim(), region: values.region.trim(), postal_code: values.postal.trim(), country: values.country.trim(), phone: values.phone.trim() };
+  if (entry.kind === "flexible-asset-types") return { name: values.name.trim(), icon: values.icon.trim(), fields: values.fields.trim() ? JSON.parse(values.fields) : [] };
+  if (entry.kind === "flexible-assets") return { name: values.name.trim(), flexible_asset_type_id: values.type.trim(), traits: values.traits.trim() ? JSON.parse(values.traits) : {} };
+  return { name: values.name.trim(), parent_id: values.parentId.trim() || null };
+}
+function EditorFields({ entry, values, organizationId, onChange }: { entry: CatalogEntry; values: EditValues; organizationId: string; onChange: (changes: Partial<EditValues>) => void }) {
+  const input = (label: string, key: keyof EditValues, hint?: string) => <BfTextField label={label} hint={hint} value={values[key]} onChange={(event) => onChange({ [key]: event.target.value })} />;
+  if (entry.kind === "documents") return <>{input("Title", "name")}<BfTextField label="Folder ID" hint="Leave blank for no folder." value={values.folderId} onChange={(event) => onChange({ folderId: event.target.value })} /><BfTextarea label="Content" value={values.content} onChange={(event) => onChange({ content: event.target.value })} /></>;
+  if (entry.kind === "configurations") return <div className="editor-grid">{input("Name", "name")}{input("Hostname", "hostname")}{input("Serial number", "serial")}{input("Manufacturer", "manufacturer")}{input("Model", "model")}<ConfigurationTaxonomySelect kind="type" organizationId={organizationId} value={values.type} onValueChange={(type) => onChange({ type })} /><ConfigurationTaxonomySelect kind="status" organizationId={organizationId} value={values.status} onValueChange={(status) => onChange({ status })} /></div>;
+  if (entry.kind === "locations") return <div className="editor-grid">{input("Name", "name")}{input("Address line 1", "address1")}{input("Address line 2", "address2")}{input("City", "city")}{input("Region", "region")}{input("Postal code", "postal")}{input("Country", "country")}{input("Phone", "phone")}</div>;
+  if (entry.kind === "flexible-assets") return <>{input("Name", "name")}{input("Flexible asset type ID", "type")}<BfTextarea label="Safe traits (JSON)" hint="Only non-secret traits are editable here." value={values.traits} onChange={(event) => onChange({ traits: event.target.value })} /></>;
+  if (entry.kind === "flexible-asset-types") return <>{input("Name", "name")}{input("Icon", "icon")}<BfTextarea label="Field definitions (JSON)" value={values.fields} onChange={(event) => onChange({ fields: event.target.value })} /></>;
+  return <>{input("Name", "name")}{input("Parent folder ID", "parentId", "Leave blank for a top-level folder.")}</>;
+}
+function RecordEditor({ entry, row, onClose, onSaved }: { entry: CatalogEntry; row: Row; onClose: () => void; onSaved: () => void }) {
+  const [values, setValues] = useState(() => initialValues(row)); const [error, setError] = useState(""); const [saving, setSaving] = useState(false);
+  const updateDraft = useWorkflowMutation("functions/authoring.py::docs_update_draft");
+  const updateDocument = useWorkflowMutation(documentMutationRefs.update);
+  const warning = sourceSyncWarning(row.source_system);
+  async function save() {
+    if (!values.name.trim()) { setError("A name is required."); return; }
+    setSaving(true); setError("");
+    try { if (entry.kind === "documents" && String(row.source_system) === "bifrost" && String(row.status) === "draft") await updateDraft.mutate({ document_id: row.id, title: values.name, content: values.content }); else if (entry.kind === "documents") await updateDocument.mutate({ document_id: row.id, title: values.name, content: values.content, folder_id: values.folderId.trim() || null }); else await tables.update(entry.table, row.id, editablePayload(entry, values)); onSaved(); onClose(); } catch (saveError) { setError(isDenied(saveError) ? "Your Bifrost role cannot edit this record." : errorText(saveError)); } finally { setSaving(false); }
+  }
+  return <BfDialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }} title={`Edit ${entry.singular}`} description="Changes are saved in Bifrost immediately." footer={<><BfButton variant="secondary" disabled={saving} onClick={onClose}>Cancel</BfButton><BfButton disabled={saving} icon={saving ? <Loader2 className="spin" size={15} /> : <CheckCircle2 size={15} />} onClick={save}>{saving ? "Saving" : "Save changes"}</BfButton></>}><div className="editor-form">{warning && <BfAlert tone="warning" title="Source-mapped record">{warning}</BfAlert>}<EditorFields entry={entry} values={values} organizationId={asText(row.organization_id, "")} onChange={(changes) => setValues((current) => ({ ...current, ...changes }))} />{error && <BfAlert tone="danger" title="Could not save">{error}</BfAlert>}</div></BfDialog>;
+}
+function CreateRecordDialog({ entry, onClose, onCreated }: { entry: CatalogEntry; onClose: () => void; onCreated: (id: string) => void }) {
+  const target = useCreationOrganization(); const [values, setValues] = useState<EditValues>(() => initialValues({ id: "" })); const [error, setError] = useState(""); const [saving, setSaving] = useState(false);
+  async function create() {
+    if (!values.name.trim()) { setError("A name is required."); return; }
+    if (!target.organizationId) { setError("Choose a Bifrost organization for this record."); return; }
+    setSaving(true); setError("");
+    try {
+      const record = await tables.insert(entry.table, { organization_id: target.organizationId, source_system: "bifrost", source_id: crypto.randomUUID(), source_updated_at: new Date().toISOString(), archived: false, restricted: false, ...editablePayload(entry, values) });
+      onCreated(record.id);
+    } catch (createError) { setError(isDenied(createError) ? "Your Bifrost role cannot create this record type." : errorText(createError)); } finally { setSaving(false); }
+  }
+  return <BfDialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }} title={`Create ${entry.singular}`} description="This Bifrost-authored record will not be written back to IT Glue." footer={<><BfButton variant="secondary" disabled={saving} onClick={onClose}>Cancel</BfButton><BfButton disabled={saving || !target.organizationId} icon={saving ? <Loader2 className="spin" size={15} /> : <Plus size={15} />} onClick={create}>{saving ? "Creating" : "Create record"}</BfButton></>}><div className="editor-form"><CreationOrganizationField target={target} /><EditorFields entry={entry} values={values} organizationId={target.organizationId} onChange={(changes) => setValues((current) => ({ ...current, ...changes }))} />{error && <BfAlert tone="danger" title="Could not create">{error}</BfAlert>}</div></BfDialog>;
+}
+function NewDocument() {
+  const target = useCreationOrganization(); const navigate = useNavigate(); const create = useWorkflowMutation<{ document_id: string }>("functions/authoring.py::docs_create_draft"); const [title, setTitle] = useState(""); const [content, setContent] = useState(""); const [error, setError] = useState("");
+  async function saveDraft() { if (!title.trim() || !content.trim()) { setError("A title and content are required."); return; } if (!target.organizationId) { setError("Choose a Bifrost organization for this draft."); return; } setError(""); try { const result = await create.mutate({ organization_id: target.organizationId, title, content }); navigate(`/documents/${result.document_id}`, { replace: true }); } catch (createError) { setError(errorText(createError)); } }
+  return <div className="docs-page detail-page"><BfButton variant="ghost" className="back-button" icon={<ArrowLeft size={16} />} onClick={() => navigate("/?type=documents")}>Back to documents</BfButton><section className="record-heading"><div><p className="section-kicker">Bifrost-authored document</p><h1>New draft</h1><p className="muted">Drafts stay within their selected Bifrost organization until an authorized publisher publishes them.</p></div></section><section className="record-content"><div className="editor-form"><CreationOrganizationField target={target} /><BfTextField label="Title" value={title} onChange={(event) => setTitle(event.target.value)} /><BfTextarea label="Content" hint="Draft content is saved as plain text." value={content} onChange={(event) => setContent(event.target.value)} />{error && <BfAlert tone="danger" title="Could not create draft">{error}</BfAlert>}<BfButton disabled={create.loading || !target.organizationId} icon={create.loading ? <Loader2 className="spin" size={15} /> : <Plus size={15} />} onClick={saveDraft}>{create.loading ? "Creating draft" : "Create draft"}</BfButton></div></section></div>;
+}
+
+type BulkArchiveResult = {
+  archived_document_ids?: string[];
+  already_archived_document_ids?: string[];
+  skipped_source_owned_document_ids?: string[];
+  pending_index_cleanup_document_ids?: string[];
+};
+
+function BrowseCatalog({ canWrite, isAdmin }: { canWrite: boolean; isAdmin: boolean }) {
+  const [params, setParams] = useSearchParams();
+  const selected = isCatalogKind(params.get("type")) ? params.get("type") : "documents";
+  const kind = selected as CatalogKind;
+  const entry = catalogEntry(kind);
+  const search = params.get("q") ?? "";
+  const page = Math.max(1, Number(params.get("page")) || 1);
+  const [catalogRefreshKey, setCatalogRefreshKey] = useState(0);
+  const data = useCatalogPage(entry, search, page, catalogRefreshKey);
+  const navigate = useNavigate();
+  const [createOpen, setCreateOpen] = useState(false);
+  const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[]>([]);
+  const [bulkArchiveOpen, setBulkArchiveOpen] = useState(false);
+  const [bulkArchiveError, setBulkArchiveError] = useState("");
+  const [bulkArchiveNotice, setBulkArchiveNotice] = useState("");
+  const [bulkArchiving, setBulkArchiving] = useState(false);
+  const bulkArchive = useWorkflowMutation<BulkArchiveResult>(documentMutationRefs.bulkArchive);
+  const change = (next: Partial<{ type: CatalogKind; q: string; page: number }>) => {
+    const value = new URLSearchParams(params); const nextType = next.type ?? kind; const nextQuery = next.q ?? search; const nextPage = next.page ?? page;
+    value.set("type", nextType); if (nextQuery.trim()) value.set("q", nextQuery); else value.delete("q"); if (nextPage > 1) value.set("page", String(nextPage)); else value.delete("page"); setParams(value, { replace: true });
+  };
+  const columns: BfDataColumn<Row>[] = useMemo(() => {
+    const shared: BfDataColumn<Row>[] = [{ id: "name", header: entry.singular, accessor: (row) => asText(row.name), sortable: true, sortValue: (row) => asText(row.name, "") }];
+    if (kind === "documents") shared.push({ id: "folder", header: "Folder ID", accessor: (row) => asText(row.folder_id), width: "20%" });
+    if (kind === "passwords") shared.push({ id: "username", header: "Username", accessor: (row) => asText(row.username), width: "22%" }, { id: "category", header: "Category", accessor: (row) => asText(row.category_name), width: "18%" });
+    if (kind === "configurations") shared.push({ id: "hostname", header: "Hostname", accessor: (row) => asText(row.hostname), width: "18%" }, { id: "type", header: "Type", accessor: (row) => asText(row.configuration_type_name), width: "16%" }, { id: "status", header: "Status", accessor: (row) => asText(row.configuration_status_name), width: "15%" });
+    if (kind === "locations") shared.push({ id: "place", header: "City / region", accessor: (row) => [asText(row.city, ""), asText(row.region, "")].filter(Boolean).join(", ") || "—", width: "28%" });
+    if (kind === "flexible-assets") shared.push({ id: "type", header: "Asset type", accessor: (row) => asText(row.flexible_asset_type_id), width: "27%" });
+    if (entry.folder) shared.push({ id: "parent", header: "Parent folder ID", accessor: (row) => asText(row.parent_id), width: "28%" });
+    shared.push({ id: "updated", header: "Source updated", accessor: (row) => timeLabel(row.source_updated_at ?? row.updated_at), sortable: true, sortValue: (row) => asText(row.source_updated_at ?? row.updated_at, ""), width: "18%" });
+    return shared;
+  }, [entry.folder, entry.singular, kind]);
+  const Icon = kindIcon(kind);
+  const canBulkArchive = isAdmin && kind === "documents";
+  useEffect(() => { setSelectedDocumentIds([]); setBulkArchiveOpen(false); setBulkArchiveError(""); }, [kind, page, search]);
+  async function archiveSelectedDocuments() {
+    if (!selectedDocumentIds.length || bulkArchiving) return;
+    setBulkArchiving(true); setBulkArchiveError("");
+    try {
+      const result = await bulkArchive.mutate({ document_ids: selectedDocumentIds });
+      const archived = result.archived_document_ids?.length ?? 0;
+      const skipped = result.skipped_source_owned_document_ids?.length ?? 0;
+      const pending = result.pending_index_cleanup_document_ids?.length ?? 0;
+      setBulkArchiveNotice(`${archived} document${archived === 1 ? "" : "s"} archived${skipped ? `; ${skipped} IT Glue source-owned document${skipped === 1 ? " was" : "s were"} left unchanged` : ""}${pending ? `; knowledge cleanup is pending for ${pending}` : ""}.`);
+      setSelectedDocumentIds([]); setBulkArchiveOpen(false); setCatalogRefreshKey((value) => value + 1);
+    } catch (archiveError) { setBulkArchiveError(isDenied(archiveError) ? "Your Bifrost role cannot archive this document selection." : errorText(archiveError)); }
+    finally { setBulkArchiving(false); }
+  }
+  return <div className="docs-page">
+    <section className="page-heading"><div><p className="section-kicker">Bifrost Docs</p><h1>Browse and manage records</h1><p>Work with IT Glue imports and Bifrost-authored records in one place. Bifrost controls access; IT Glue remains the source of mapped records.</p></div><div className="scope-note"><ShieldCheck size={18} aria-hidden="true" /><span>Tenant access is enforced by Bifrost.</span></div></section>
+    <section className="catalog-controls" aria-label="Catalog filters"><div className="catalog-tabs" role="tablist" aria-label="Record type">{catalogEntries.map((item) => { const TabIcon = kindIcon(item.kind); return <BfButton key={item.kind} role="tab" aria-selected={kind === item.kind} variant={kind === item.kind ? "primary" : "secondary"} onClick={() => change({ type: item.kind, page: 1, q: "" })} icon={<TabIcon size={15} />}>{item.label}</BfButton>; })}</div><BfTextField label={`Search ${entry.label.toLowerCase()}`} value={search} onChange={(event) => change({ q: event.target.value, page: 1 })} placeholder={`Search by ${entry.searchLabel}`} hint="Search runs against the imported catalog, not your current page." /></section>
+    <section className="catalog-context"><Icon size={18} aria-hidden="true" /><div><strong>{entry.label}</strong><span>{entry.description}</span></div>{search.trim() && <BfButton variant="ghost" onClick={() => change({ q: "", page: 1 })}>Clear search</BfButton>}{canWrite && kind !== "passwords" && <BfButton icon={<Plus size={15} />} onClick={() => kind === "documents" ? navigate("/documents/new") : setCreateOpen(true)}>New {entry.singular.toLowerCase()}</BfButton>}</section>
+    <BfDataTable rows={data.rows} columns={columns} getRowId={(row) => row.id} ariaLabel={entry.label} caption={`${data.total} ${data.total === 1 ? entry.singular.toLowerCase() : entry.label.toLowerCase()} available in this Bifrost scope`} loading={data.loading} error={data.error ? { title: isDenied(data.error) ? "Catalog access denied" : "Catalog could not load", description: isDenied(data.error) ? "Your Bifrost role cannot read this record type." : errorText(data.error), onRetry: () => change({ page }) } : undefined} emptyState={{ title: search.trim() ? "No matching records" : "No records yet", description: search.trim() ? "Try a different name." : "Run an IT Glue migration to make records available here." }} pagination={{ page, pageSize: PAGE_SIZE, total: data.total, onPageChange: (nextPage) => change({ page: nextPage }) }} defaultSort={{ columnId: "updated", direction: "descending" }} selection={canBulkArchive ? "multiple" : "none"} selectedRowIds={selectedDocumentIds} onSelectionChange={canBulkArchive ? setSelectedDocumentIds : undefined} isRowSelectable={canBulkArchive ? (row) => row.source_system === "bifrost" && !row.archived : undefined} toolbar={canBulkArchive ? <><span>{selectedDocumentIds.length ? `${selectedDocumentIds.length} selected` : "Select native documents to archive"}</span><BfButton variant="danger" disabled={!selectedDocumentIds.length || bulkArchiving} icon={bulkArchiving ? <Loader2 className="spin" size={15} /> : <Trash2 size={15} />} onClick={() => setBulkArchiveOpen(true)}>{bulkArchiving ? "Archiving" : "Archive selected"}</BfButton></> : undefined} onRowActivate={(row) => navigate(`/${kind}/${row.id}`)} />
+    {bulkArchiveNotice && <BfAlert tone="success" title="Document archive complete">{bulkArchiveNotice}</BfAlert>}
+    {bulkArchiveError && <BfAlert tone="danger" title="Document archive failed">{bulkArchiveError}</BfAlert>}
+    {canWrite && createOpen && <CreateRecordDialog entry={entry} onClose={() => setCreateOpen(false)} onCreated={(id) => navigate(`/${kind}/${id}`)} />}
+    {canBulkArchive && <BfDialog open={bulkArchiveOpen} onOpenChange={(open) => { if (!bulkArchiving) setBulkArchiveOpen(open); }} title="Archive selected documents?" description="Only Bifrost-authored documents are archived. IT Glue source-owned documents in this selection stay unchanged." footer={<><BfButton variant="secondary" disabled={bulkArchiving} onClick={() => setBulkArchiveOpen(false)}>Cancel</BfButton><BfButton variant="danger" disabled={bulkArchiving} onClick={archiveSelectedDocuments}>{`Archive ${selectedDocumentIds.length} document${selectedDocumentIds.length === 1 ? "" : "s"}`}</BfButton></>}><p className="muted">Archiving removes native documents from normal discovery but retains their Bifrost audit trail.</p></BfDialog>}
+  </div>;
+}
+
+function MermaidDiagram({ source }: { source: string }) {
+  const diagramId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
+  const [svg, setSvg] = useState("");
+  const [error, setError] = useState(false);
+  useEffect(() => {
+    let active = true;
+    setSvg(""); setError(false);
+    Promise.all([import("mermaid"), import("dompurify")]).then(([mermaidModule, purifierModule]) => {
+      const renderer = mermaidModule.default;
+      const purifier = purifierModule.default;
+      renderer.initialize({ startOnLoad: false, securityLevel: "strict" });
+      return renderer.render(`bifrost-docs-${diagramId}`, source).then(({ svg: rendered }) => {
+      if (!active) return;
+      const sanitized = purifier.sanitize(rendered, {
+        USE_PROFILES: { svg: true, svgFilters: true },
+        FORBID_TAGS: ["script", "foreignObject"],
+        RETURN_TRUSTED_TYPE: false,
+      });
+      if (!sanitized.includes("<svg")) { setError(true); return; }
+      setSvg(sanitized);
+      });
+    }).catch(() => { if (active) setError(true); });
+    return () => { active = false; };
+  }, [diagramId, source]);
+  if (error) return <pre className="document-code-fallback" aria-label="Mermaid source (diagram could not render)"><code>{`\`\`\`mermaid\n${source}\n\`\`\``}</code></pre>;
+  if (!svg) return <div className="diagram-loading" role="status"><Loader2 className="spin" size={16} />Rendering diagram…</div>;
+  return <div className="mermaid-diagram" role="img" aria-label="Mermaid diagram" dangerouslySetInnerHTML={{ __html: svg }} />;
+}
+function DocumentBody({ content }: { content: string }) {
+  return <div className="document-body">{splitDocumentContent(content).map((block, index) => block.kind === "mermaid" ? <MermaidDiagram key={`${index}-${block.value}`} source={block.value} /> : <span key={`${index}-${block.value}`} className="document-text">{block.value}</span>)}</div>;
+}
+function Metadata({ entry, row }: { entry: CatalogEntry; row: Row }) {
+  if (entry.kind === "documents") return <article className="record-content"><h2><FileText size={18} aria-hidden="true" />Content</h2><DocumentBody content={asText(row.rendered_content, asText(row.content, "No document content was returned by the source."))} /></article>;
+  const fields: Array<[string, unknown]> = entry.kind === "passwords" ? [["Username", row.username], ["Website", row.url], ["Category", row.category_name], ["Folder ID", row.folder_id], ["Protected value", "Open this record in IT Glue to view protected values. They are not stored or revealed in Bifrost Docs."], ["Notes", row.notes]]
+    : entry.kind === "configurations" ? [["Hostname", row.hostname], ["Serial number", row.serial_number], ["Manufacturer", row.manufacturer_name], ["Model", row.model_name], ["Type", row.configuration_type_name], ["Status", row.configuration_status_name], ["Interfaces", Array.isArray(row.interfaces) ? `${row.interfaces.length} imported interface${row.interfaces.length === 1 ? "" : "s"}` : "No interface data"]]
+      : entry.kind === "locations" ? [["Address", [asText(row.address_1, ""), asText(row.address_2, "")].filter(Boolean).join(", ")], ["City", row.city], ["Region", row.region], ["Postal code", row.postal_code], ["Country", row.country], ["Phone", row.phone]]
+        : entry.kind === "flexible-assets" ? [["Asset type ID", row.flexible_asset_type_id], ["Imported traits", typeof row.traits === "object" && row.traits !== null ? `${Object.keys(row.traits as object).length} safe trait${Object.keys(row.traits as object).length === 1 ? "" : "s"} imported` : "No safe traits returned"], ["Protected fields", Array.isArray(row.secret_fields) && row.secret_fields.length ? "Protected fields remain in IT Glue." : "None recorded"], ["Source updated", timeLabel(row.source_updated_at)]]
+          : entry.kind === "flexible-asset-types" ? [["Icon", row.icon], ["Field definitions", Array.isArray(row.fields) ? `${row.fields.length} field definition${row.fields.length === 1 ? "" : "s"}` : "No field definitions returned"]]
+          : [["Parent folder ID", row.parent_id], ["Hierarchy", Array.isArray(row.ancestor_ids) ? `${row.ancestor_ids.length} ancestor${row.ancestor_ids.length === 1 ? "" : "s"}` : "Top-level folder"], ["Restricted", row.restricted ? "Yes" : "No"]];
+  return <section className="metadata-grid" aria-label={`${entry.singular} metadata`}>{fields.map(([label, value]) => <dl key={label}><dt>{label}</dt><dd>{asText(value)}</dd></dl>)}</section>;
+}
+
+function Attachments({ document: parentDocument, canManage, isAdmin }: { document?: Row; canManage: boolean; isAdmin: boolean }) {
+  const parentId = parentDocument?.id ?? "";
+  const [refreshKey, setRefreshKey] = useState(0);
+  const attachmentRows = useRelatedRows("docs-attachments", { parent_id: parentId }, refreshKey);
+  const ensureFileGrant = useWorkflowMutation(attachmentWorkflowRefs.ensureGrant);
+  const registerAttachment = useWorkflowMutation(attachmentWorkflowRefs.register);
+  const deleteAttachment = useWorkflowMutation(attachmentWorkflowRefs.delete);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [error, setError] = useState(""); const [downloading, setDownloading] = useState(""); const [uploading, setUploading] = useState(false); const [removing, setRemoving] = useState(""); const [removalCandidate, setRemovalCandidate] = useState<Row | null>(null);
+  const isRestricted = Boolean(parentDocument?.restricted);
+  const mayManage = Boolean(parentDocument && canManage && (!isRestricted || isAdmin));
+  async function download(file: Row) {
+    const path = typeof file.storage_path === "string" ? file.storage_path : ""; const location = typeof file.storage_location === "string" ? file.storage_location : "";
+    if (!path || !location) { setError("This attachment has no available managed-file path."); return; }
+    setError(""); setDownloading(file.id);
+    try { const blob = await files.download(path, { location }); const url = URL.createObjectURL(blob); const link = document.createElement("a"); link.href = url; link.download = asText(file.file_name, "attachment"); link.click(); URL.revokeObjectURL(url); }
+    catch (downloadError) { setError(isDenied(downloadError) ? "You do not have permission to download this attachment." : "The attachment could not be downloaded. Try again or open the source record."); }
+    finally { setDownloading(""); }
+  }
+  async function upload() {
+    if (!parentDocument || !selectedFile || !mayManage) return;
+    const organizationId = typeof parentDocument.organization_id === "string" ? parentDocument.organization_id.trim() : "";
+    if (!organizationId) { setError("This document has no Bifrost organization for attachment storage."); return; }
+    const attachmentId = crypto.randomUUID(); const fileName = safeAttachmentFileName(selectedFile.name); const location = attachmentLocation(isRestricted); const path = nativeAttachmentPath(organizationId, parentDocument.id, attachmentId, fileName); const contentType = selectedFile.type || "application/octet-stream";
+    let uploadStarted = false;
+    setUploading(true); setError("");
+    try {
+      await ensureFileGrant.mutate({ organization_id: organizationId });
+      uploadStarted = true;
+      await files.upload(path, selectedFile, { location, scope: organizationId, contentType });
+      await registerAttachment.mutate({ parent_document_id: parentDocument.id, storage_path: path, file_name: fileName, content_type: contentType, size_bytes: selectedFile.size });
+      setSelectedFile(null); if (inputRef.current) inputRef.current.value = "";
+      setRefreshKey((value) => value + 1);
+    } catch (uploadError) {
+      if (uploadStarted) {
+        try { await files.delete(path, { location, scope: organizationId }); } catch { /* The registration workflow remains the source of truth; surface the primary failure. */ }
+      }
+      setError(isDenied(uploadError) ? "Your Bifrost role cannot upload attachments for this document." : `The attachment could not be uploaded: ${errorText(uploadError)}`);
+    } finally { setUploading(false); }
+  }
+  async function remove(file: Row) {
+    setRemoving(file.id); setError("");
+    try { await deleteAttachment.mutate({ attachment_id: file.id }); setRefreshKey((value) => value + 1); return true; }
+    catch (removeError) { setError(isDenied(removeError) ? "Your Bifrost role cannot delete this attachment." : `The attachment could not be deleted: ${errorText(removeError)}`); return false; }
+    finally { setRemoving(""); }
+  }
+  const errorTitle = error.startsWith("Your Bifrost role") ? "Attachment access denied" : "Attachment action failed";
+  return <section className="record-content attachments"><div className="panel-heading"><h2><Download size={18} aria-hidden="true" />Attachments</h2>{mayManage ? <div className="attachment-upload"><input ref={inputRef} type="file" aria-label="Choose attachment" disabled={uploading} onChange={(event) => setSelectedFile(event.target.files?.[0] ?? null)} /><BfButton disabled={!selectedFile || uploading} icon={uploading ? <Loader2 className="spin" size={15} /> : <Upload size={15} />} onClick={upload}>{uploading ? "Uploading" : "Upload attachment"}</BfButton></div> : null}</div>{parentDocument && canManage && isRestricted && !isAdmin ? <p className="muted">Restricted-document attachments require Bifrost Docs Administrator access.</p> : parentDocument && !canManage ? <p className="muted">Attachment uploads and deletion require Bifrost Docs Editor or Administrator access.</p> : null}{attachmentRows.loading ? <p className="muted">Loading attachments…</p> : attachmentRows.error ? <BfAlert tone={isDenied(attachmentRows.error) ? "warning" : "danger"} title={isDenied(attachmentRows.error) ? "Attachments unavailable" : "Attachments could not load"}>{isDenied(attachmentRows.error) ? "Your Bifrost role cannot view attachment metadata for this record." : errorText(attachmentRows.error)}</BfAlert> : attachmentRows.rows.length ? <ul>{attachmentRows.rows.map((file) => <li key={file.id}><FolderOpen size={16} aria-hidden="true" /><span><strong>{asText(file.file_name)}</strong><small>{asText(file.content_type)} · {formatBytes(file.size_bytes)}</small></span><div className="attachment-actions"><BfButton variant="secondary" disabled={downloading === file.id} icon={downloading === file.id ? <Loader2 className="spin" size={15} /> : <Download size={15} />} onClick={() => download(file)}>{downloading === file.id ? "Downloading" : "Download"}</BfButton>{mayManage ? <BfButton variant="danger" disabled={removing === file.id} icon={removing === file.id ? <Loader2 className="spin" size={15} /> : <Trash2 size={15} />} onClick={() => setRemovalCandidate(file)}>{removing === file.id ? "Deleting" : "Delete"}</BfButton> : null}</div></li>)}</ul> : <p className="muted">No attachments are associated with this record.</p>}{error && <BfAlert tone="warning" title={errorTitle}>{error}</BfAlert>}{removalCandidate && <BfDialog open onOpenChange={(open) => { if (!open && removing !== removalCandidate.id) setRemovalCandidate(null); }} title="Delete attachment?" description="This permanently removes the attachment from Bifrost storage." footer={<><BfButton variant="secondary" disabled={removing === removalCandidate.id} onClick={() => setRemovalCandidate(null)}>Cancel</BfButton><BfButton variant="danger" disabled={removing === removalCandidate.id} onClick={async () => { if (await remove(removalCandidate)) setRemovalCandidate(null); }}>{removing === removalCandidate.id ? "Deleting" : "Delete attachment"}</BfButton></>}><p className="empty-copy">Delete {asText(removalCandidate.file_name, "this attachment")}?</p></BfDialog>}</section>;
+}
+
+function RelationshipEditor({ item, parentId, parentOrganizationId, sourceType, onClose, onSaved }: { item?: Row; parentId: string; parentOrganizationId: string; sourceType: string; onClose: () => void; onSaved: () => void }) {
+  const [targetType, setTargetType] = useState(asText(item?.target_type, "")); const [targetSourceId, setTargetSourceId] = useState(asText(item?.target_source_id, "")); const [targetDestinationId, setTargetDestinationId] = useState(asText(item?.target_destination_id, "")); const [relationshipType, setRelationshipType] = useState(asText(item?.relationship_type, "related")); const [error, setError] = useState(""); const [saving, setSaving] = useState(false);
+  async function save() { if (!targetType.trim() || !targetSourceId.trim()) { setError("Target type and source ID are required."); return; } if (!parentOrganizationId) { setError("This record has no Bifrost organization."); return; } setSaving(true); setError(""); const values = { organization_id: parentOrganizationId, source_system: "bifrost", source_id: item?.source_id || crypto.randomUUID(), source_type: sourceType, source_destination_id: parentId, target_type: targetType.trim(), target_source_id: targetSourceId.trim(), target_destination_id: targetDestinationId.trim() || null, relationship_type: relationshipType.trim() || "related" }; try { if (item) await tables.update("docs-relationships", item.id, values); else await tables.insert("docs-relationships", values); onSaved(); onClose(); } catch (saveError) { setError(isDenied(saveError) ? "Your Bifrost role cannot manage related items." : errorText(saveError)); } finally { setSaving(false); } }
+  return <BfDialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }} title={item ? "Edit related item" : "Add related item"} description="Relationships are stored in Bifrost and never written back to IT Glue." footer={<><BfButton variant="secondary" disabled={saving} onClick={onClose}>Cancel</BfButton><BfButton disabled={saving} onClick={save}>{saving ? "Saving" : "Save relationship"}</BfButton></>}><div className="editor-form"><BfTextField label="Target type" value={targetType} onChange={(event) => setTargetType(event.target.value)} placeholder="documents, configurations, locations…" /><BfTextField label="Target source ID" value={targetSourceId} onChange={(event) => setTargetSourceId(event.target.value)} /><BfTextField label="Target Bifrost record ID" hint="Optional; enables in-app navigation when known." value={targetDestinationId} onChange={(event) => setTargetDestinationId(event.target.value)} /><BfTextField label="Relationship" value={relationshipType} onChange={(event) => setRelationshipType(event.target.value)} />{error && <BfAlert tone="danger" title="Could not save relationship">{error}</BfAlert>}</div></BfDialog>;
+}
+function RelatedItems({ parentId, parentOrganizationId, sourceType, canManage }: { parentId: string; parentOrganizationId: string; sourceType: string; canManage: boolean }) {
+  const [refreshKey, setRefreshKey] = useState(0); const [editor, setEditor] = useState<Row | "new" | null>(null); const [error, setError] = useState(""); const [removing, setRemoving] = useState(""); const [removalCandidate, setRemovalCandidate] = useState<Row | null>(null);
+  const related = useRelatedRows("docs-relationships", { source_destination_id: parentId }, refreshKey);
+  async function remove(item: Row) { setRemoving(item.id); setError(""); try { await tables.delete("docs-relationships", item.id); setRefreshKey((value) => value + 1); return true; } catch (removeError) { setError(isDenied(removeError) ? "Your Bifrost role cannot remove related items." : errorText(removeError)); return false; } finally { setRemoving(""); } }
+  return <section className="record-content related-items"><div className="panel-heading"><h2><Link2 size={18} aria-hidden="true" />Related items</h2>{canManage ? <BfButton variant="secondary" icon={<Plus size={15} />} onClick={() => setEditor("new")}>Add related item</BfButton> : null}</div>{related.loading ? <p className="muted">Loading related items…</p> : related.error ? <BfAlert tone={isDenied(related.error) ? "warning" : "danger"} title={isDenied(related.error) ? "Related items are restricted" : "Related items could not load"}>{isDenied(related.error) ? "Your Bifrost role cannot view related-item mappings." : errorText(related.error)}</BfAlert> : related.rows.length ? <ul>{related.rows.map((item) => { const path = relatedRecordPath(item.target_type, item.target_destination_id); const label = `${asText(item.target_type, "Related record")} · ${asText(item.target_source_id)}`; return <li key={item.id}><Network size={16} aria-hidden="true" /><div><strong>{label}</strong><small>{asText(item.relationship_type, "related")}</small></div>{path ? <Link to={path}>Open record</Link> : <span className="muted">Target not available in this app</span>}{canManage ? <><BfButton variant="ghost" onClick={() => setEditor(item)}>Edit</BfButton><BfButton variant="danger" disabled={removing === item.id} onClick={() => setRemovalCandidate(item)}>{removing === item.id ? "Removing" : "Remove"}</BfButton></> : null}</li>; })}</ul> : <p className="muted">No related items were imported for this record.</p>}{error && <BfAlert tone="danger" title="Relationship action failed">{error}</BfAlert>}{editor && canManage && <RelationshipEditor item={editor === "new" ? undefined : editor} parentId={parentId} parentOrganizationId={parentOrganizationId} sourceType={sourceType} onClose={() => setEditor(null)} onSaved={() => setRefreshKey((value) => value + 1)} />}{removalCandidate && <BfDialog open onOpenChange={(open) => { if (!open && removing !== removalCandidate.id) setRemovalCandidate(null); }} title="Remove related item?" description="This removes the relationship from Bifrost. Neither related record will be deleted." footer={<><BfButton variant="secondary" disabled={removing === removalCandidate.id} onClick={() => setRemovalCandidate(null)}>Cancel</BfButton><BfButton variant="danger" disabled={removing === removalCandidate.id} onClick={async () => { if (await remove(removalCandidate)) setRemovalCandidate(null); }}>{removing === removalCandidate.id ? "Removing" : "Remove relationship"}</BfButton></>}><p className="empty-copy">Remove the relationship to {asText(removalCandidate.target_type, "this related item")}?</p></BfDialog>}</section>;
+}
+
+function ResourceDetail({ kind, isAdmin, canWrite }: { kind: CatalogKind; isAdmin: boolean; canWrite: boolean }) {
+  const { id } = useParams<{ id: string }>(); const navigate = useNavigate(); const entry = catalogEntry(kind); const [refreshKey, setRefreshKey] = useState(0); const [editOpen, setEditOpen] = useState(false); const [deleteOpen, setDeleteOpen] = useState(false); const [publishOpen, setPublishOpen] = useState(false); const [actionError, setActionError] = useState(""); const [deleting, setDeleting] = useState(false); const record = useRecord(entry.table, id, refreshKey); const publish = useWorkflowMutation("functions/authoring.py::docs_publish_draft"); const deleteDocument = useWorkflowMutation(documentMutationRefs.delete);
+  if (record.loading) return <div className="route-state"><Loader2 className="spin" />Loading {entry.singular.toLowerCase()}…</div>;
+  if (record.error) return <div className="route-state"><BfAlert tone={isDenied(record.error) ? "warning" : "danger"} title={isDenied(record.error) ? "Record access denied" : "Record could not load"}>{isDenied(record.error) ? "Your Bifrost role cannot view this record." : errorText(record.error)}</BfAlert></div>;
+  if (!record.row) return <div className="route-state"><BfAlert tone="warning" title="Record not found">It may no longer be in your Bifrost scope or has not been migrated.</BfAlert></div>;
+  const href = sourceUrl(record.row); const warning = sourceSyncWarning(record.row.source_system); const isNativeDraft = kind === "documents" && String(record.row.source_system) === "bifrost" && String(record.row.status) === "draft"; const mayPublish = canPublishNativeDraft(isAdmin, record.row.source_system, record.row.status);
+  async function remove() { setDeleting(true); setActionError(""); try { if (kind === "documents") await deleteDocument.mutate({ document_id: record.row!.id }); else await tables.delete(entry.table, record.row!.id); navigate(`/?type=${kind}`, { replace: true }); } catch (deleteError) { setActionError(isDenied(deleteError) ? "Your Bifrost role cannot delete this record." : errorText(deleteError)); setDeleting(false); } }
+  async function publishDraft() { setActionError(""); try { await publish.mutate({ document_id: record.row!.id, confirmed: true }); setRefreshKey((value) => value + 1); setPublishOpen(false); } catch (publishError) { setActionError(errorText(publishError)); } }
+  const parentOrganizationId = typeof record.row.organization_id === "string" ? record.row.organization_id.trim() : "";
+  const canManageRecord = canWrite && (!record.row.restricted || isAdmin);
+  return <div className="docs-page detail-page"><BfButton variant="ghost" className="back-button" icon={<ArrowLeft size={16} />} onClick={() => navigate(`/?type=${kind}`)}>Back to browse</BfButton><section className="record-heading"><div><p className="section-kicker">{entry.singular}</p><h1>{asText(record.row.name, `Untitled ${entry.singular.toLowerCase()}`)}</h1><div className="record-meta"><BfChip>{String(record.row.source_system) === "bifrost" ? "Bifrost authored" : "IT Glue source"}</BfChip><span>Source updated {timeLabel(record.row.source_updated_at ?? record.row.updated_at)}</span>{record.row.archived ? <BfChip tone="warning">Archived</BfChip> : null}{isNativeDraft ? <BfChip tone="info">Draft</BfChip> : null}</div></div><div className="detail-actions">{href ? <a className="source-link" href={href} target="_blank" rel="noreferrer"><ExternalLink size={16} />Open in IT Glue</a> : entry.kind === "passwords" ? <span className="source-unavailable">IT Glue link unavailable</span> : null}{canManageRecord && kind !== "passwords" && <BfButton variant="secondary" icon={<Pencil size={15} />} onClick={() => setEditOpen(true)}>Edit</BfButton>}{mayPublish && <BfButton disabled={publish.loading} icon={publish.loading ? <Loader2 className="spin" size={15} /> : <Upload size={15} />} onClick={() => setPublishOpen(true)}>Publish draft</BfButton>}{canManageRecord && kind !== "passwords" && <BfButton variant="danger" icon={<Trash2 size={15} />} onClick={() => setDeleteOpen(true)}>Delete</BfButton>}</div></section>{isNativeDraft && !mayPublish && <BfAlert tone="info" title="Draft publication requires Bifrost Docs Administrator access">You can continue editing this draft, but an authorized provider or platform administrator must publish it.</BfAlert>}{warning && <BfAlert tone="warning" title="Source-mapped record">{warning}</BfAlert>}{actionError && <BfAlert tone="danger" title="Record action failed">{actionError}</BfAlert>}<Metadata entry={entry} row={record.row} /><Attachments document={kind === "documents" ? record.row : undefined} canManage={canWrite} isAdmin={isAdmin} /><RelatedItems parentId={record.row.id} parentOrganizationId={parentOrganizationId} sourceType={kind.replace(/-/g, "_")} canManage={canManageRecord} /><aside className="provenance"><MapPin size={18} aria-hidden="true" /><div><strong>Source provenance</strong><span>{String(record.row.source_system) === "bifrost" ? "Bifrost-authored record" : `IT Glue ID ${asText(record.row.source_id)}`} · Bifrost record {record.row.id}</span></div></aside>{canManageRecord && editOpen && <RecordEditor entry={entry} row={record.row} onClose={() => setEditOpen(false)} onSaved={() => setRefreshKey((value) => value + 1)} />}{deleteOpen && <BfDialog open onOpenChange={(open) => { if (!open && !deleting) setDeleteOpen(false); }} title={`Delete ${entry.singular}?`} description="This removes the Bifrost record. The next successful source migration may recreate a mapped record if it still exists in IT Glue." footer={<><BfButton variant="secondary" disabled={deleting} onClick={() => setDeleteOpen(false)}>Cancel</BfButton><BfButton variant="danger" disabled={deleting} onClick={remove}>{deleting ? "Deleting" : "Delete record"}</BfButton></>}><p className="empty-copy">Delete {asText(record.row.name, entry.singular)}?</p></BfDialog>}{publishOpen && <BfDialog open onOpenChange={(open) => { if (!open && !publish.loading) setPublishOpen(false); }} title="Publish draft?" description="Publishing makes this Bifrost-authored draft available as a document in Bifrost." footer={<><BfButton variant="secondary" disabled={publish.loading} onClick={() => setPublishOpen(false)}>Cancel</BfButton><BfButton disabled={publish.loading} icon={publish.loading ? <Loader2 className="spin" size={15} /> : <Upload size={15} />} onClick={publishDraft}>{publish.loading ? "Publishing" : "Publish draft"}</BfButton></>}><p className="empty-copy">Publish {asText(record.row.name, "this draft")}?</p></BfDialog>}</div>;
+}
+
+function AdminMigration() {
+  const [mode, setMode] = useState<MigrationMode>("proof"); const [organizationIds, setOrganizationIds] = useState<string[]>([]); const [resourceTypes, setResourceTypes] = useState<string[]>([]); const [confirmOpen, setConfirmOpen] = useState(false); const [runId, setRunId] = useState(""); const [notice, setNotice] = useState(""); const [failure, setFailure] = useState("");
+  const preflight = useWorkflowQuery<MigrationPreflight>(PREFLIGHT_REF); const status = useWorkflowQuery<MigrationStatus>(STATUS_REF, { run_id: runId || null }); const start = useWorkflowMutation<{ run_id: string }>(START_REF); const resume = useWorkflowMutation(RESUME_REF); const retry = useWorkflowMutation(RETRY_REF); const cancel = useWorkflowMutation(CANCEL_REF);
+  const organizations = preflight.data?.organizations ?? []; const organizationOptions: BfComboboxOption[] = organizations.map((item) => ({ value: item.bifrost_organization_id, label: item.bifrost_organization_name || item.bifrost_organization_id, description: item.itglue_organization_name || "Mapped IT Glue organization" })); const resourceOptions = (preflight.data?.resource_types ?? []).map((value) => ({ value, label: resourceLabels[value] ?? value })); const selectionError = mode === "proof" && organizationIds.length !== 1 ? "A proof run requires exactly one mapped Bifrost organization." : ""; const ready = organizationIds.length > 0 && resourceTypes.length > 0 && !selectionError && !preflight.loading && !preflight.error; const run = status.data?.run; const currentRunId = run?.id || runId; const working = start.loading || resume.loading || retry.loading || cancel.loading;
+  function begin(event: FormEvent) { event.preventDefault(); setFailure(""); setNotice(""); if (ready) setConfirmOpen(true); }
+  async function startRun() { setConfirmOpen(false); try { const result = await start.mutate({ bifrost_organization_ids: organizationIds, resource_types: resourceTypes, mode }); setRunId(result.run_id); setNotice(`${mode === "proof" ? "Proof" : "Migration"} run queued. Password values are never included.`); await status.refresh({ run_id: result.run_id }); } catch (error) { setFailure(errorText(error)); } }
+  async function runAction(action: "resume" | "retry" | "cancel") { if (!currentRunId) return; setFailure(""); try { const mutation = action === "resume" ? resume : action === "retry" ? retry : cancel; await mutation.mutate({ run_id: currentRunId }); setNotice(`${action[0].toUpperCase() + action.slice(1)} requested.`); await status.refresh({ run_id: currentRunId }); } catch (error) { setFailure(errorText(error)); } }
+  const failureColumns: BfDataColumn<MigrationStatus["failures"][number]>[] = [{ id: "resource", header: "Resource", accessor: (row) => `${asText(row.resource_type)} · ${asText(row.source_id)}` }, { id: "error", header: "Error", accessor: (row) => asText(row.error_message) }]; const findingColumns: BfDataColumn<MigrationStatus["findings"][number]>[] = [{ id: "resource", header: "Resource", accessor: (row) => `${asText(row.resource_type)} · ${asText(row.source_id)}` }, { id: "finding", header: "Finding", accessor: (row) => asText(row.detail) }];
+  return <div className="docs-page"><section className="page-heading"><div><p className="section-kicker">Administrator area</p><h1>IT Glue migration</h1><p>Move mapped IT Glue documentation into Bifrost. This is a one-way import; Bifrost never writes back to IT Glue.</p></div><div className="scope-note"><ShieldCheck size={18} aria-hidden="true" /><span>Administrator access is enforced by the workflow.</span></div></section>{preflight.error ? <BfAlert tone="danger" title="Migration setup is unavailable">{errorText(preflight.error)}</BfAlert> : null}{!preflight.loading && !preflight.error && !organizations.length ? <BfAlert tone="warning" title="No mapped organizations">Create IT Glue Integration mappings before starting a migration.</BfAlert> : null}<div className="migration-layout"><section className="operation-panel"><div className="panel-heading"><div><p className="section-kicker">1. Define scope</p><h2>Start a migration</h2></div><RefreshCw size={19} aria-hidden="true" /></div><form onSubmit={begin}><BfRadioGroup label="Migration mode" value={mode} onChange={(value) => { setMode(value as MigrationMode); if (value === "proof" && organizationIds.length > 1) setOrganizationIds(organizationIds.slice(0, 1)); }} options={[{ value: "proof", label: "Proof — import one mapped organization to validate the path" }, { value: "bulk", label: "Bulk — sync selected source records and confirmed deletions" }, { value: "delta", label: "Delta — upsert records changed or missing since the prior migration" }, { value: "reconcile", label: "Reconcile — run delta and report destination drift" }]} /><BfMultiSelect label="Mapped Bifrost organizations" hint="Only organizations with an IT Glue Integration mapping are shown." error={selectionError || undefined} options={organizationOptions} value={organizationIds} onValueChange={setOrganizationIds} loading={preflight.loading} disabled={Boolean(preflight.error) || !organizations.length} maxSelections={mode === "proof" ? 1 : undefined} showBulkActions={mode !== "proof"} emptyText="No mapped Bifrost organizations are available." /><BfMultiSelect label="Resource types" hint="Password values are excluded in every migration mode." options={resourceOptions} value={resourceTypes} onValueChange={setResourceTypes} loading={preflight.loading} disabled={Boolean(preflight.error)} showBulkActions /><BfButton type="submit" disabled={!ready || working} icon={start.loading ? <Loader2 className="spin" size={16} /> : <Play size={16} />}>Review and start</BfButton></form></section><section className="operation-panel run-panel"><div className="panel-heading"><div><p className="section-kicker">2. Observe and recover</p><h2>Current run</h2></div><BfButton variant="ghost" icon={<RefreshCw className={status.loading ? "spin" : ""} size={16} />} onClick={() => status.refresh({ run_id: currentRunId || null })}>Refresh</BfButton></div><BfTextField label="Run ID" value={runId} onChange={(event) => setRunId(event.target.value)} placeholder="Leave blank for latest run" /><BfButton variant="secondary" onClick={() => status.refresh({ run_id: runId || null })}>Load run</BfButton>{status.error ? <BfAlert tone="danger" title="Run status could not load">{errorText(status.error)}</BfAlert> : null}{!status.loading && !run ? <p className="empty-copy">No migration run exists yet.</p> : null}{run ? <div className="run-summary"><div className="run-status"><BfChip tone={statusTone(run.status)}>{run.status}</BfChip><code>{run.id}</code></div><dl className="run-facts"><div><dt>Mode</dt><dd>{run.mode}</dd></div><div><dt>Phase</dt><dd>{resourceLabels[run.phase] ?? run.phase}</dd></div><div><dt>Started</dt><dd>{timeLabel(run.started_at)}</dd></div><div><dt>Checkpoint</dt><dd>{timeLabel(run.last_checkpoint_at)}</dd></div></dl><div className="count-grid">{Object.entries(status.data?.counts ?? {}).map(([key, value]) => <div key={key}><strong>{value}</strong><span>{key}</span></div>)}</div>{run.last_error ? <BfAlert tone="danger" title="Run interrupted">{run.last_error}</BfAlert> : null}<div className="run-actions"><BfButton variant="secondary" disabled={working || !["interrupted", "cancelled"].includes(run.status)} icon={<Play size={15} />} onClick={() => runAction("resume")}>Resume</BfButton><BfButton variant="secondary" disabled={working || run.status !== "completed_with_errors"} icon={<RotateCcw size={15} />} onClick={() => runAction("retry")}>Retry failures</BfButton><BfButton variant="danger" disabled={working || !["queued", "running"].includes(run.status)} icon={<XCircle size={15} />} onClick={() => runAction("cancel")}>Cancel</BfButton></div></div> : null}</section></div>{notice ? <BfAlert tone="success" title="Migration update">{notice}</BfAlert> : null}{failure ? <BfAlert tone="danger" title="Migration action failed">{failure}</BfAlert> : null}{status.data?.failures.length ? <section className="operation-panel findings"><h2>Recent failures</h2><BfDataTable rows={status.data.failures} columns={failureColumns} getRowId={(row) => row.id} ariaLabel="Recent migration failures" /></section> : null}{status.data?.findings.length ? <section className="operation-panel findings"><h2>Reconciliation findings</h2><BfDataTable rows={status.data.findings} columns={findingColumns} getRowId={(row) => row.id} ariaLabel="Reconciliation findings" /></section> : null}<BfDialog open={confirmOpen} onOpenChange={setConfirmOpen} title="Start this migration?" description="Review the scope before Bifrost queues the one-way IT Glue import." footer={<><BfButton variant="secondary" onClick={() => setConfirmOpen(false)}>Back</BfButton><BfButton onClick={startRun} icon={<CheckCircle2 size={16} />}>Start {mode} run</BfButton></>}><dl className="confirmation-list"><div><dt>Organizations</dt><dd>{organizationIds.length}</dd></div><div><dt>Resources</dt><dd>{resourceTypes.map((item) => resourceLabels[item] ?? item).join(", ")}</dd></div><div><dt>Write behavior</dt><dd>Creates and updates Bifrost copies, then removes source-owned records confirmed deleted from IT Glue. IT Glue remains unchanged.</dd></div><div><dt>Password values</dt><dd>Never included</dd></div></dl></BfDialog></div>;
+}
+
+function AccessDenied() { return <div className="route-state"><BfAlert tone="warning" title="Administrator access required">Migration controls are unavailable for your role. You can still browse documentation.</BfAlert></div>; }
+function WriteAccessDenied() { return <div className="route-state"><BfAlert tone="warning" title="Editor access required">Creating and editing records requires Bifrost Docs Editor or Administrator access. You can still browse documentation.</BfAlert></div>; }
+
+function TaxonomyAdministration() {
+  const target = useCreationOrganization();
+  return <div className="taxonomy-administration"><div className="docs-page detail-page"><CreationOrganizationField target={target} /></div>{target.organizationId ? <ConfigurationTaxonomyAdmin organizationId={target.organizationId} /> : !target.loading && !target.error ? <div className="docs-page"><BfAlert tone="info" title="Choose a Bifrost organization">Select the Bifrost organization whose configuration taxonomy you want to manage.</BfAlert></div> : null}</div>;
+}
+
+export default function App() {
+  const { authedFetch } = useBifrostContext(); const [viewer, setViewer] = useState<Viewer | null>(null); const [viewerError, setViewerError] = useState("");
+  useEffect(() => { let active = true; authedFetch("/api/auth/me").then(async (response) => { if (!response.ok) throw new Error(`Unable to verify administrator access (${response.status}).`); return response.json() as Promise<Viewer>; }).then((value) => { if (active) setViewer(value); }).catch((error) => { if (active) setViewerError(errorText(error)); }); return () => { active = false; }; }, [authedFetch]);
+  const isAdmin = Boolean(viewer?.is_superuser || viewer?.roles?.includes(ADMIN_ROLE)); const canWrite = Boolean(isAdmin || viewer?.roles?.includes(EDITOR_ROLE)); const navigation = <nav className="app-nav" aria-label="Bifrost Docs"><NavLink end to="/">Browse</NavLink>{isAdmin ? <><NavLink to="/configuration-taxonomy">Configuration taxonomy</NavLink><NavLink to="/migration">Data operations</NavLink></> : null}</nav>;
+  return <div className="app-shell"><BifrostHeader title="Bifrost Docs" action={navigation} /><main><Routes><Route path="/" element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} />} /><Route path="/documents/new" element={canWrite ? <NewDocument /> : <WriteAccessDenied />} />{catalogEntries.map((entry) => <Route key={entry.kind} path={`/${entry.kind}/:id`} element={<ResourceDetail kind={entry.kind} isAdmin={isAdmin} canWrite={canWrite} />} />)}<Route path="/migration" element={viewerError ? <div className="route-state"><BfAlert tone="danger" title="Administrator access could not be verified">{viewerError}</BfAlert></div> : viewer === null ? <div className="route-state"><Loader2 className="spin" />Verifying administrator access…</div> : isAdmin ? <AdminMigration /> : <AccessDenied />} /><Route path="/configuration-taxonomy" element={viewerError ? <div className="route-state"><BfAlert tone="danger" title="Administrator access could not be verified">{viewerError}</BfAlert></div> : viewer === null ? <div className="route-state"><Loader2 className="spin" />Verifying administrator access…</div> : isAdmin ? <TaxonomyAdministration /> : <AccessDenied />} /><Route path="*" element={<Navigate replace to="/" />} /></Routes></main></div>;
+}

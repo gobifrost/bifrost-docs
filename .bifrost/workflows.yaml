@@ -1,0 +1,181 @@
+workflows:
+  40183562-488a-4a2b-a1f5-63939cd1364c:
+    id: 40183562-488a-4a2b-a1f5-63939cd1364c
+    name: docs_migration_start
+    path: functions/migration.py
+    function_name: docs_migration_start
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+  03ba038c-57e1-4753-8672-ca5d28063e93:
+    id: 03ba038c-57e1-4753-8672-ca5d28063e93
+    name: docs_migration_resume
+    path: functions/migration.py
+    function_name: docs_migration_resume
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+  aeac005b-393f-47d9-b0cf-acad01591972:
+    id: aeac005b-393f-47d9-b0cf-acad01591972
+    name: docs_migration_status
+    path: functions/migration.py
+    function_name: docs_migration_status
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+  2326e372-cb3e-4237-ac53-adab1fec8d80:
+    id: 2326e372-cb3e-4237-ac53-adab1fec8d80
+    name: docs_migration_retry_failures
+    path: functions/migration.py
+    function_name: docs_migration_retry_failures
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+  d1f20fe9-ee48-4de9-a051-93b0bf69a87e:
+    id: d1f20fe9-ee48-4de9-a051-93b0bf69a87e
+    name: docs_migration_cancel
+    path: functions/migration.py
+    function_name: docs_migration_cancel
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+  60d1494c-2ce6-4f67-9d04-3cf9f26aaa9e:
+    id: 60d1494c-2ce6-4f67-9d04-3cf9f26aaa9e
+    name: docs_migration_run
+    path: functions/migration.py
+    function_name: docs_migration_run
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 86400
+  00920e08-bfdd-4cca-9aa9-b2f10c1e36b4:
+    id: 00920e08-bfdd-4cca-9aa9-b2f10c1e36b4
+    name: docs_migration_preflight
+    path: functions/migration.py
+    function_name: docs_migration_preflight
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 300
+  175cd2bd-2805-433c-92e8-f1b7bdf1058e:
+    id: 175cd2bd-2805-433c-92e8-f1b7bdf1058e
+    name: docs_sync_knowledge_index
+    path: functions/indexing.py
+    function_name: docs_sync_knowledge_index
+    category: Bifrost Docs Administration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+  9487470f-9a29-470c-886f-9f4ce67fbeb8:
+    id: 9487470f-9a29-470c-886f-9f4ce67fbeb8
+    name: docs_search_knowledge
+    path: functions/indexing.py
+    function_name: docs_search_knowledge
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 60
+  72e1e9a2-4f9c-41b1-b2d3-10df5f93fd72:
+    id: 72e1e9a2-4f9c-41b1-b2d3-10df5f93fd72
+    name: docs_search_catalog
+    path: functions/catalog.py
+    function_name: docs_search_catalog
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+  cf73f8a1-07a4-4b34-9615-bb9134b78227:
+    id: cf73f8a1-07a4-4b34-9615-bb9134b78227
+    name: docs_create_draft
+    path: functions/authoring.py
+    function_name: docs_create_draft
+    category: Bifrost Docs Authoring
+    access_level: role_based
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 60
+  b53f8513-a6c1-4c72-a360-721e3bcbdc19:
+    id: b53f8513-a6c1-4c72-a360-721e3bcbdc19
+    name: docs_update_draft
+    path: functions/authoring.py
+    function_name: docs_update_draft
+    category: Bifrost Docs Authoring
+    access_level: role_based
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 60
+  21951467-dc4b-4627-8742-b629643750f6:
+    id: 21951467-dc4b-4627-8742-b629643750f6
+    name: docs_publish_draft
+    path: functions/authoring.py
+    function_name: docs_publish_draft
+    category: Bifrost Docs Authoring
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 60
+  79c26aee-14d7-4f93-bfa0-8a7649e6fb50:
+    id: 79c26aee-14d7-4f93-bfa0-8a7649e6fb50
+    name: docs_archive_native
+    path: functions/authoring.py
+    function_name: docs_archive_native
+    category: Bifrost Docs Authoring
+    access_level: role_based
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 60
+  8d7bb20b-2a27-436d-bd75-61a82d501243:
+    id: 8d7bb20b-2a27-436d-bd75-61a82d501243
+    name: docs_update_document
+    path: functions/document_mutations.py
+    function_name: docs_update_document
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 120
+  8447bf66-212a-458d-8398-bf922a69da6e:
+    id: 8447bf66-212a-458d-8398-bf922a69da6e
+    name: docs_delete_document
+    path: functions/document_mutations.py
+    function_name: docs_delete_document
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 120
+  bc8bb45b-74be-4415-be7d-c6e75c373778:
+    id: bc8bb45b-74be-4415-be7d-c6e75c373778
+    name: docs_bulk_archive_documents
+    path: functions/document_mutations.py
+    function_name: docs_bulk_archive_documents
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 120
+  8944e021-5cb6-40c4-91d4-88a81180a7b0:
+    id: 8944e021-5cb6-40c4-91d4-88a81180a7b0
+    name: docs_ensure_file_grant
+    path: functions/file_grants.py
+    function_name: docs_ensure_file_grant
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 60
+  f8e8311b-2e92-4fd2-bc3b-094ff64acaa2:
+    id: f8e8311b-2e92-4fd2-bc3b-094ff64acaa2
+    name: docs_register_attachment
+    path: functions/attachments.py
+    function_name: docs_register_attachment
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 120
+  8aec8874-4676-4c8a-b370-088197836ddf:
+    id: 8aec8874-4676-4c8a-b370-088197836ddf
+    name: docs_delete_attachment
+    path: functions/attachments.py
+    function_name: docs_delete_attachment
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 120
