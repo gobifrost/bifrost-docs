@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useBifrostContext } from "bifrost";
 import { organizationTargetMode } from "@/lib/organization-target";
 
@@ -24,6 +24,7 @@ export function useDocsOrganizations() {
   );
   const [loading, setLoading] = useState(mode.kind !== "fixed");
   const [error, setError] = useState("");
+  const loadedKey = useRef<string | null>(mode.kind === "fixed" ? `fixed:${mode.organizationId}` : null);
 
   useEffect(() => {
     if (mode.kind === "fixed") {
@@ -31,6 +32,9 @@ export function useDocsOrganizations() {
       setLoading(false);
       return;
     }
+    // Load once per scope: an unstable fetch function must not refetch forever.
+    const key = "picker";
+    if (loadedKey.current === key) return;
     let active = true;
     setLoading(true);
     authedFetch("/api/organizations")
@@ -40,6 +44,7 @@ export function useDocsOrganizations() {
       })
       .then((response) => {
         if (!active) return;
+        loadedKey.current = key;
         const items = Array.isArray(response) ? response : [];
         const available = items
           .map((item): DocsOrganization | null => {

@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -86,8 +86,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(screen.queryByRole("button", { name: "New Document" })).not.toBeInTheDocument();
   });
 
-  it("renders the dashboard with quick links and counts", async () => {
-    mocks.query.mockImplementation(async () => ({ documents: [], total: 7 }));
+  it("renders the dashboard with quick links and counts", async () => {    mocks.query.mockImplementation(async () => ({ documents: [], total: 7 }));
     renderApp("/");
 
     await screen.findByRole("heading", { name: "Dashboard" });
@@ -95,6 +94,26 @@ describe("Bifrost Docs write access and confirmations", () => {
     const { getByRole, getAllByText } = within(main);
     expect(getByRole("link", { name: /Documents/ })).toHaveAttribute("href", "/browse?type=documents");
     expect(getAllByText("7")[0]).toBeInTheDocument();
+  });
+
+  it("filters documents by folder from the folder tree", async () => {
+    mocks.query.mockImplementation(async (table: string) => {
+      if (table === "docs-document-folders") {
+        return { documents: [{ id: "folder-1", data: { name: "Runbooks", parent_id: "" } }], total: 1 };
+      }
+      return { documents: [{ id: "doc-1", data: { name: "Network runbook", folder_id: "folder-1", source_system: "itglue" } }], total: 1 };
+    });
+    renderApp("/browse?type=documents");
+
+    await screen.findByText("Runbooks");
+    expect(screen.getByRole("button", { name: "All documents" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Runbooks" }));
+    await waitFor(() => {
+      expect(mocks.query).toHaveBeenCalledWith(
+        "docs-documents",
+        expect.objectContaining({ where: expect.objectContaining({ folder_id: "folder-1" }) }),
+      );
+    });
   });
 
   it("confirms a selected document archive before invoking the native-only bulk workflow", async () => {
