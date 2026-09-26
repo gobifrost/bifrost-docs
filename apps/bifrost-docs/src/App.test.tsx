@@ -65,6 +65,20 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(screen.getByRole("heading", { name: "Attachments" })).toBeInTheDocument();
   });
 
+  it("lists migrated attachments on non-document records without upload controls", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
+    mocks.get.mockResolvedValue({ id: "config-1", data: { name: "NETBIRD", source_system: "itglue", organization_id: "org-1", restricted: false } });
+    mocks.query.mockImplementation(async (table: string) => table === "docs-attachments"
+      ? { documents: [{ id: "attachment-9", data: { file_name: "example.pem", content_type: "application/x-pem", size_bytes: 19419 } }], total: 1 }
+      : { documents: [], total: 0 });
+    renderApp("/configurations/config-1");
+
+    await screen.findByRole("heading", { name: "NETBIRD" });
+    expect(await screen.findByText("example.pem")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /upload attachment/i })).not.toBeInTheDocument();
+  });
+
   it("hides catalog creation from readers", async () => {
     renderApp("/?type=documents");
 
