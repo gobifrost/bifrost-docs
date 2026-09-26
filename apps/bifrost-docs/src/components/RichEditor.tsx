@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link as TiptapLink } from "@tiptap/extension-link";
 import Placeholder from "@tiptap/extension-placeholder";
 import { Table } from "@tiptap/extension-table";
@@ -6,6 +6,7 @@ import { TableCell } from "@tiptap/extension-table-cell";
 import { TableHeader } from "@tiptap/extension-table-header";
 import { TableRow } from "@tiptap/extension-table-row";
 import { useEditor, EditorContent, type Editor } from "@tiptap/react";
+import Image from "@tiptap/extension-image";
 import StarterKit from "@tiptap/starter-kit";
 import {
   Bold,
@@ -14,6 +15,7 @@ import {
   Heading1,
   Heading2,
   Heading3,
+  ImageIcon,
   Italic,
   Link2,
   List,
@@ -60,7 +62,41 @@ function ToolButton({
   );
 }
 
-function Toolbar({ editor }: { editor: Editor }) {
+function Toolbar({ editor, onImageUpload, previewMap }: { editor: Editor; onImageUpload?: (file: File) => Promise<string>; previewMap: React.MutableRefObject<Map<string, string>> }) {
+  const [imageError, setImageError] = useState("");
+  const [imageBusy, setImageBusy] = useState(false);
+  function pickImage() {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = "image/*";
+    input.onchange = async () => {
+      const file = (input.files ?? [])[0];
+      if (!file || !onImageUpload) return;
+      if (!file.type.startsWith("image/")) {
+        setImageError("Only image files can be inserted.");
+        return;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        setImageError("Images must be smaller than 5 MB.");
+        return;
+      }
+      setImageError("");
+      setImageBusy(true);
+      try {
+        const src = await onImageUpload(file);
+        // Show a session object URL while editing; the stored HTML keeps the
+        // attachment reference, rewritten on every change below.
+        const preview = URL.createObjectURL(file);
+        previewMap.current.set(src, preview);
+        editor.chain().focus().setImage({ src: preview }).run();
+      } catch (uploadError) {
+        setImageError(uploadError instanceof Error ? uploadError.message : String(uploadError));
+      } finally {
+        setImageBusy(false);
+      }
+    };
+    input.click();
+  }
   function setLink() {
     const previous = editor.getAttributes("link").href as string | undefined;
     const url = window.prompt("Link URL", previous ?? "https://");
@@ -73,6 +109,7 @@ function Toolbar({ editor }: { editor: Editor }) {
   }
 
   return (
+    <>
     <div className="rich-toolbar" role="toolbar" aria-label="Formatting">
       <ToolButton editor={editor} label="Undo" icon={Undo} disabled={!editor.can().undo()} onRun={() => editor.chain().focus().undo().run()} />
       <ToolButton editor={editor} label="Redo" icon={Redo} disabled={!editor.can().redo()} onRun={() => editor.chain().focus().redo().run()} />
@@ -97,7 +134,12 @@ function Toolbar({ editor }: { editor: Editor }) {
       <ToolButton editor={editor} label="Add row" icon={Rows3} onRun={() => editor.chain().focus().addRowAfter().run()} />
       <ToolButton editor={editor} label="Add column" icon={Columns3} onRun={() => editor.chain().focus().addColumnAfter().run()} />
       <ToolButton editor={editor} label="Delete table" icon={Trash2} onRun={() => editor.chain().focus().deleteTable().run()} />
+      {onImageUpload && (
+        <ToolButton editor={editor} label={imageBusy ? "Uploading image…" : "Insert image"} icon={ImageIcon} onRun={pickImage} />
+      )}
     </div>
+    {imageError && <p className="rich-image-error" role="alert">{imageError}</p>}
+    </>
   );
 }
 
@@ -106,17 +148,21 @@ export function RichEditor({
   value,
   onChange,
   placeholder = "Start writing...",
+  onImageUpload,
 }: {
   label: string;
   value: string;
   onChange: (html: string) => void;
   placeholder?: string;
+  onImageUpload?: (file: File) => Promise<string>;
 }) {
+  const previewMap = useRef(new Map<string, string>());
   const editor = useEditor(
     {
       extensions: [
         StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
         TiptapLink.configure({ openOnClick: false }),
+        Image.configure({ inline: false }),
         Table.configure({ resizable: true }),
         TableRow,
         TableHeader,
@@ -127,7 +173,11 @@ export function RichEditor({
       editable: true,
       immediatelyRender: false,
       onUpdate: ({ editor: updated }) => {
-        onChange(updated.getHTML());
+        let html = updated.getHTML();
+        for (const [src, preview] of previewMap.current.entries()) {
+          html = html.split(preview).join(src);
+        }
+        onChange(html);
       },
       editorProps: { attributes: { "aria-label": label } },
     },
@@ -140,13 +190,21 @@ export function RichEditor({
     }
   }, [editor, value]);
 
+  useEffect(() => {
+    const previews = previewMap.current;
+    return () => {
+      previews.forEach((url) => URL.revokeObjectURL(url));
+      previews.clear();
+    };
+  }, []);
+
   if (!editor) return null;
   return (
     <div className="rich-editor">
       <span className="rich-editor-label" id="rich-editor-label">
         {label}
       </span>
-      <Toolbar editor={editor} />
+      <Toolbar editor={editor} onImageUpload={onImageUpload} previewMap={previewMap} />
       <EditorContent editor={editor} aria-labelledby="rich-editor-label" />
     </div>
   );

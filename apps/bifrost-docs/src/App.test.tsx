@@ -15,6 +15,9 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("bifrost", () => ({
   BifrostHeader: ({ title, action }: { title: string; action: React.ReactNode }) => <header><h1>{title}</h1>{action}</header>,
+  FileAccessDeniedError: class FileAccessDeniedError extends Error {},
+  FilePolicyError: class FilePolicyError extends Error {},
+  TableAccessDeniedError: class TableAccessDeniedError extends Error {},
   files: { download: vi.fn(), upload: vi.fn(), delete: vi.fn() },
   tables: { query: mocks.query, get: mocks.get, insert: mocks.insert, update: mocks.update, delete: mocks.delete },
   useBifrostContext: () => ({ authedFetch: vi.fn().mockResolvedValue({ ok: true, json: async () => mocks.viewer }) }),

@@ -38,6 +38,15 @@ declare module "bifrost" {
     token: string;
   };
 
+  export class TableAccessDeniedError extends Error {}
+  export class TableNotFoundError extends Error {}
+  export class FileAccessDeniedError extends Error {}
+  export class FileNotFoundError extends Error {}
+  export class FilePolicyError extends Error {}
+  export function useFiles(...args: unknown[]): unknown;
+  export function useInfiniteTable(...args: unknown[]): unknown;
+  export function useWorkflow(...args: unknown[]): unknown;
+
   export const tables: {
     get: (table: string, id: string, scope?: string | null) => Promise<{
       id: string;

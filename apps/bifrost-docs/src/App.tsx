@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useId, useMemo, useRef, useState, isValidElement } from "react";
-import { BifrostHeader, files, tables, useBifrostContext, useWorkflowMutation, useWorkflowQuery } from "bifrost";
+import { BifrostHeader, FileAccessDeniedError, FilePolicyError, TableAccessDeniedError, files, tables, useBifrostContext, useWorkflowMutation, useWorkflowQuery } from "bifrost";
 import { ArrowLeft, CheckCircle2, Download, ExternalLink, FileText, FolderOpen, KeyRound, Layers, Layers3, Link2, List, Loader2, MapPin, Network, Pencil, Play, Plus, RefreshCw, RotateCcw, Server, ShieldCheck, Trash2, Upload, XCircle } from "lucide-react";
 import { Link, Navigate, NavLink, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { BfAlert } from "./components/bifrost/BfAlert";
@@ -47,7 +47,7 @@ const CANCEL_REF = "functions/migration.py::docs_migration_cancel";
 const resourceLabels: Record<string, string> = { documents: "Documents", document_folders: "Document folders", configurations: "Configurations", configuration_types: "Configuration types", configuration_statuses: "Configuration statuses", locations: "Locations", passwords: "Password metadata", password_folders: "Password folders", flexible_asset_types: "Flexible asset types", flexible_assets: "Flexible assets" };
 
 function errorText(error: unknown) { return error instanceof Error ? error.message : String(error); }
-function isDenied(error: unknown) { return /access denied|permission|\b403\b/i.test(errorText(error)); }
+function isDenied(error: unknown) { return error instanceof TableAccessDeniedError || error instanceof FileAccessDeniedError || error instanceof FilePolicyError || /access denied|permission|\b403\b/i.test(errorText(error)); }
 function asText(value: unknown, fallback = "—") { return typeof value === "string" && value.trim() ? value : fallback; }
 function timeLabel(value: unknown) { if (typeof value !== "string" || !value) return "—"; const date = new Date(value); return Number.isNaN(date.valueOf()) ? value : new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }).format(date); }
 function sourceUrl(row: Row) { return typeof row.source_url === "string" && /^https?:\/\//.test(row.source_url) ? row.source_url : null; }
@@ -152,9 +152,10 @@ function editablePayload(entry: CatalogEntry, values: EditValues) {
   if (entry.kind === "flexible-assets") return { name: values.name.trim(), flexible_asset_type_id: values.type.trim(), traits: values.traits.trim() ? JSON.parse(values.traits) : {} };
   return { name: values.name.trim(), parent_id: values.parentId.trim() || null };
 }
-function EditorFields({ entry, values, organizationId, onChange }: { entry: CatalogEntry; values: EditValues; organizationId: string; onChange: (changes: Partial<EditValues>) => void }) {
+function EditorFields({ entry, values, organizationId, documentId, restricted, onChange }: { entry: CatalogEntry; values: EditValues; organizationId: string; documentId?: string; restricted?: boolean; onChange: (changes: Partial<EditValues>) => void }) {
+  const uploadImage = useImageUploader(organizationId, entry.kind === "documents" ? documentId : undefined, Boolean(restricted));
   const input = (label: string, key: keyof EditValues, hint?: string) => <BfTextField label={label} hint={hint} value={values[key]} onChange={(event) => onChange({ [key]: event.target.value })} />;
-  if (entry.kind === "documents") return <>{input("Title", "name")}<BfTextField label="Folder ID" hint="Leave blank for no folder." value={values.folderId} onChange={(event) => onChange({ folderId: event.target.value })} /><RichEditor label="Content" value={values.content} onChange={(content) => onChange({ content })} /></>;
+  if (entry.kind === "documents") return <>{input("Title", "name")}<BfTextField label="Folder ID" hint="Leave blank for no folder." value={values.folderId} onChange={(event) => onChange({ folderId: event.target.value })} /><RichEditor label="Content" value={values.content} onChange={(content) => onChange({ content })} onImageUpload={documentId ? uploadImage : undefined} /></>;
   if (entry.kind === "configurations") return <div className="editor-grid">{input("Name", "name")}{input("Hostname", "hostname")}{input("Serial number", "serial")}{input("Manufacturer", "manufacturer")}{input("Model", "model")}<ConfigurationTaxonomySelect kind="type" organizationId={organizationId} value={values.type} onValueChange={(type) => onChange({ type })} /><ConfigurationTaxonomySelect kind="status" organizationId={organizationId} value={values.status} onValueChange={(status) => onChange({ status })} /></div>;
   if (entry.kind === "locations") return <div className="editor-grid">{input("Name", "name")}{input("Address line 1", "address1")}{input("Address line 2", "address2")}{input("City", "city")}{input("Region", "region")}{input("Postal code", "postal")}{input("Country", "country")}{input("Phone", "phone")}</div>;
   if (entry.kind === "flexible-assets") return <>{input("Name", "name")}{input("Flexible asset type ID", "type")}<BfTextarea label="Safe traits (JSON)" hint="Only non-secret traits are editable here." value={values.traits} onChange={(event) => onChange({ traits: event.target.value })} /></>;
@@ -171,7 +172,7 @@ function RecordEditor({ entry, row, onClose, onSaved }: { entry: CatalogEntry; r
     setSaving(true); setError("");
     try { if (entry.kind === "documents" && String(row.source_system) === "bifrost" && String(row.status) === "draft") await updateDraft.mutate({ document_id: row.id, title: values.name, content: values.content }); else if (entry.kind === "documents") await updateDocument.mutate({ document_id: row.id, title: values.name, content: values.content, folder_id: values.folderId.trim() || null }); else await tables.update(entry.table, row.id, editablePayload(entry, values)); onSaved(); onClose(); } catch (saveError) { setError(isDenied(saveError) ? "Your Bifrost role cannot edit this record." : errorText(saveError)); } finally { setSaving(false); }
   }
-  return <BfDialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }} title={`Edit ${entry.singular}`} description="Changes are saved in Bifrost immediately." footer={<><BfButton variant="secondary" disabled={saving} onClick={onClose}>Cancel</BfButton><BfButton disabled={saving} icon={saving ? <Loader2 className="spin" size={15} /> : <CheckCircle2 size={15} />} onClick={save}>{saving ? "Saving" : "Save changes"}</BfButton></>}><div className="editor-form">{warning && <BfAlert tone="warning" title="Source-mapped record">{warning}</BfAlert>}<EditorFields entry={entry} values={values} organizationId={asText(row.organization_id, "")} onChange={(changes) => setValues((current) => ({ ...current, ...changes }))} />{error && <BfAlert tone="danger" title="Could not save">{error}</BfAlert>}</div></BfDialog>;
+  return <BfDialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }} title={`Edit ${entry.singular}`} description="Changes are saved in Bifrost immediately." footer={<><BfButton variant="secondary" disabled={saving} onClick={onClose}>Cancel</BfButton><BfButton disabled={saving} icon={saving ? <Loader2 className="spin" size={15} /> : <CheckCircle2 size={15} />} onClick={save}>{saving ? "Saving" : "Save changes"}</BfButton></>}><div className="editor-form">{warning && <BfAlert tone="warning" title="Source-mapped record">{warning}</BfAlert>}<EditorFields entry={entry} values={values} organizationId={asText(row.organization_id, "")} documentId={row.id} restricted={Boolean(row.restricted)} onChange={(changes) => setValues((current) => ({ ...current, ...changes }))} />{error && <BfAlert tone="danger" title="Could not save">{error}</BfAlert>}</div></BfDialog>;
 }
 function CreateRecordDialog({ entry, onClose, onCreated }: { entry: CatalogEntry; onClose: () => void; onCreated: (id: string) => void }) {
   const target = useCreationOrganization(); const [values, setValues] = useState<EditValues>(() => initialValues({ id: "" })); const [error, setError] = useState(""); const [saving, setSaving] = useState(false);
@@ -311,6 +312,32 @@ function MermaidDiagram({ source }: { source: string }) {
 function DocumentBody({ content }: { content: string }) {
   return <div className="document-body">{splitDocumentContent(content).map((block, index) => block.kind === "mermaid" ? <MermaidDiagram key={`${index}-${block.value}`} source={block.value} /> : <span key={`${index}-${block.value}`} className="document-text">{block.value}</span>)}</div>;
 }
+function useImageUploader(organizationId: string, documentId: string | undefined, restricted: boolean) {
+  const ensureGrant = useWorkflowMutation(attachmentWorkflowRefs.ensureGrant);
+  const registerAttachment = useWorkflowMutation(attachmentWorkflowRefs.register);
+  return async (file: File): Promise<string> => {
+    if (!documentId) throw new Error("Save the document before inserting images.");
+    if (!organizationId) throw new Error("This document has no Bifrost organization for image storage.");
+    const attachmentId = crypto.randomUUID();
+    const fileName = safeAttachmentFileName(file.name);
+    const location = attachmentLocation(restricted);
+    const path = nativeAttachmentPath(organizationId, documentId, attachmentId, fileName);
+    const contentType = file.type || "application/octet-stream";
+    let uploaded = false;
+    try {
+      await ensureGrant.mutate({ organization_id: organizationId });
+      uploaded = true;
+      await files.upload(path, file, { location, scope: organizationId, contentType });
+      await registerAttachment.mutate({ parent_document_id: documentId, storage_path: path, file_name: fileName, content_type: contentType, size_bytes: file.size });
+      return `bifrost-attachment:${attachmentId}`;
+    } catch (uploadError) {
+      if (uploaded) {
+        try { await files.delete(path, { location, scope: organizationId }); } catch { /* surface the primary failure */ }
+      }
+      throw uploadError instanceof Error ? uploadError : new Error(String(uploadError));
+    }
+  };
+}
 function RichContent({ html, headings }: { html: string; headings: DocumentHeading[] }) {
   const [clean, setClean] = useState("");
   const ref = useRef<HTMLDivElement>(null);
@@ -319,7 +346,7 @@ function RichContent({ html, headings }: { html: string; headings: DocumentHeadi
     setClean("");
     import("dompurify").then((purifierModule) => {
       if (!active) return;
-      setClean(purifierModule.default.sanitize(html, { FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form", "link", "meta"] }));
+      setClean(purifierModule.default.sanitize(html, { FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form", "link", "meta"], ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|bifrost-attachment):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i }));
     }).catch(() => { if (active) setClean(""); });
     return () => { active = false; };
   }, [html]);
@@ -331,6 +358,26 @@ function RichContent({ html, headings }: { html: string; headings: DocumentHeadi
       const heading = headings[index];
       if (heading) element.id = heading.id;
     });
+    const images = root.querySelectorAll<HTMLImageElement>('img[src^="bifrost-attachment:"]');
+    const urls: string[] = [];
+    images.forEach((image) => {
+      const attachmentId = image.getAttribute("src")?.slice("bifrost-attachment:".length) ?? "";
+      if (!attachmentId) return;
+      tables.get("docs-attachments", attachmentId).then((row) => {
+        const data = row?.data ?? {};
+        const path = typeof data.storage_path === "string" ? data.storage_path : "";
+        const location = typeof data.storage_location === "string" ? data.storage_location : "";
+        if (!path || !location) return;
+        return files.download(path, { location }).then((blob) => {
+          const url = URL.createObjectURL(blob);
+          urls.push(url);
+          if (root.isConnected) image.src = url;
+        });
+      }).catch(() => { /* unresolved images keep their placeholder source */ });
+    });
+    return () => {
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    };
   }, [clean, headings]);
   if (!clean) return <div className="route-state" role="status"><Loader2 className="spin" />Preparing document…</div>;
   return <div ref={ref} className="document-body rich-content" dangerouslySetInnerHTML={{ __html: clean }} />;

@@ -14,5 +14,14 @@ describe("RichEditor", () => {
     expect(await screen.findByText("world")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Bold" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Insert table" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Insert image" })).not.toBeInTheDocument();
+  });
+
+  it("offers image upload only when an uploader is provided", async () => {
+    const onChange = vi.fn();
+    const onImageUpload = vi.fn().mockResolvedValue("bifrost-attachment:img-1");
+    render(<RichEditor label="Content" value="<p>Hi</p>" onChange={onChange} onImageUpload={onImageUpload} />);
+
+    expect(await screen.findByRole("button", { name: "Insert image" })).toBeInTheDocument();
   });
 });
