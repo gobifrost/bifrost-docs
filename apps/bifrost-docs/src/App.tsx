@@ -226,17 +226,31 @@ function BrowseCatalog({ canWrite, isAdmin }: { canWrite: boolean; isAdmin: bool
     if (next.folder !== undefined) { if (next.folder) value.set("folder", next.folder); else value.delete("folder"); }
     setParams(value, { replace: true });
   };
+  const [assetTypeNames, setAssetTypeNames] = useState<Record<string, string>>({});
+  useEffect(() => {
+    if (kind !== "flexible-assets") return;
+    let active = true;
+    tables.query("docs-flexible-asset-types", { limit: 200 }).then((result) => {
+      if (!active) return;
+      const map: Record<string, string> = {};
+      for (const doc of Array.isArray(result.documents) ? result.documents : []) {
+        if (typeof doc.data?.name === "string" && doc.data.name) map[doc.id] = doc.data.name;
+      }
+      setAssetTypeNames((current) => (JSON.stringify(current) === JSON.stringify(map) ? current : map));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [kind]);
   const columns: BfDataColumn<Row>[] = useMemo(() => {
     const shared: BfDataColumn<Row>[] = [{ id: "name", header: entry.singular, accessor: (row) => asText(row.name), sortable: true, sortValue: (row) => asText(row.name, "") }];
     if (kind === "documents") shared.push({ id: "folder", header: "Folder ID", accessor: (row) => asText(row.folder_id), width: "20%" });
     if (kind === "passwords") shared.push({ id: "username", header: "Username", accessor: (row) => asText(row.username), width: "22%" }, { id: "category", header: "Category", accessor: (row) => asText(row.category_name), width: "18%" });
     if (kind === "configurations") shared.push({ id: "hostname", header: "Hostname", accessor: (row) => asText(row.hostname), width: "18%" }, { id: "type", header: "Type", accessor: (row) => asText(row.configuration_type_name), width: "16%" }, { id: "status", header: "Status", accessor: (row) => asText(row.configuration_status_name), width: "15%" });
     if (kind === "locations") shared.push({ id: "place", header: "City / region", accessor: (row) => [asText(row.city, ""), asText(row.region, "")].filter(Boolean).join(", ") || "—", width: "28%" });
-    if (kind === "flexible-assets") shared.push({ id: "type", header: "Asset type", accessor: (row) => asText(row.flexible_asset_type_id), width: "27%" });
+    if (kind === "flexible-assets") shared.push({ id: "type", header: "Asset type", accessor: (row) => assetTypeNames[String(row.flexible_asset_type_id ?? "")] ?? asText(row.flexible_asset_type_id), width: "27%" });
     if (entry.folder) shared.push({ id: "parent", header: "Parent folder ID", accessor: (row) => asText(row.parent_id), width: "28%" });
     shared.push({ id: "updated", header: "Source updated", accessor: (row) => timeLabel(row.source_updated_at ?? row.updated_at), sortable: true, sortValue: (row) => asText(row.source_updated_at ?? row.updated_at, ""), width: "18%" });
     return shared;
-  }, [entry.folder, entry.singular, kind]);
+  }, [entry.folder, entry.singular, kind, assetTypeNames]);
   const Icon = kindIcon(kind);
   const canBulkArchive = isAdmin && kind === "documents";
   useEffect(() => { setSelectedDocumentIds([]); setBulkArchiveOpen(false); setBulkArchiveError(""); }, [kind, page, search]);
