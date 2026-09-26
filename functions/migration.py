@@ -710,8 +710,10 @@ async def _transfer_file(
     if not signed_url:
         raise ITGlueError("Bifrost did not return a destination upload URL")
     destination_url = _absolute_platform_url(signed_url)
-    transferred, sha256 = await client.stream_to_signed_url(
-        str(source_url), str(destination_url), content_type=content_type, size_bytes=size_bytes
+    transferred, sha256, size_verified = await _streamed_transfer(
+        client, str(source_url), str(destination_url),
+        content_type=content_type, size_bytes=size_bytes,
+        file_kind=file_kind, item_id=item_id,
     )
     old_path = prior_data.get("storage_path")
     old_location = prior_data.get("storage_location")
@@ -736,6 +738,8 @@ async def _transfer_file(
             "file_name": file_name,
             "content_type": content_type,
             "size_bytes": transferred,
+            "declared_size_bytes": size_bytes,
+            "size_verified": size_verified,
             "storage_location": location,
             "storage_path": path,
             "source_updated_at": source_updated_at,
@@ -743,6 +747,28 @@ async def _transfer_file(
             "raw": scrub_secrets(item),
         },
     )
+
+
+async def _streamed_transfer(
+    client: ITGlueClient,
+    source_url: str,
+    destination_url: str,
+    *,
+    content_type: str,
+    size_bytes: int | None,
+    file_kind: str,
+    item_id: str,
+) -> tuple[int, str, bool]:
+    """Call the streaming transfer with file context on failures."""
+    try:
+        return await client.stream_to_signed_url(
+            source_url, destination_url, content_type=content_type, size_bytes=size_bytes
+        )
+    except Exception as exc:
+        raise ITGlueError(
+            f"[xfer-v6] {file_kind} {item_id} transfer failed "
+            f"(metadata declared {size_bytes} bytes, content_type={content_type}): {exc}"
+        ) from exc
 
 
 async def _store_related_items(

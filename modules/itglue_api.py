@@ -10,6 +10,8 @@ from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
+import h11
+import httpcore
 import httpx
 
 
@@ -19,6 +21,10 @@ class ITGlueError(RuntimeError):
     def __init__(self, message: str, *, status_code: int | None = None) -> None:
         super().__init__(message)
         self.status_code = status_code
+
+
+class SizeMismatchError(ITGlueError):
+    """Declared file size disagreed with the transferred body (stale metadata)."""
 
 
 @dataclass(frozen=True)
@@ -68,6 +74,22 @@ def scrub_secrets(value: Any) -> Any:
     if isinstance(value, list):
         return [scrub_secrets(item) for item in value]
     return value
+
+
+@dataclass
+class _SourceFetch:
+    """An open streaming source download; close when the body is consumed."""
+
+    client: httpx.AsyncClient
+    response: httpx.Response
+    resolved_source: str
+    source_headers: dict[str, str]
+
+    async def aclose(self) -> None:
+        try:
+            await self.response.aclose()
+        finally:
+            await self.client.aclose()
 
 
 class ITGlueClient:
@@ -222,20 +244,82 @@ class ITGlueClient:
         content_type: str = "application/octet-stream",
         size_bytes: int | None = None,
         chunk_size: int = 1024 * 1024,
-    ) -> tuple[int, str]:
-        """Forward a source download to storage without buffering the file or using disk."""
-        # Attachment URLs are commonly signed storage URLs. Never send the API
-        # key to one, or carry it across a redirect from the API host.
-        resolved_source = self._url(source_url)
+    ) -> tuple[int, str, bool]:
+        """Forward a source download to storage without buffering the file or using disk.
+
+        Returns ``(transferred_bytes, sha256_hex, size_verified)``. The first
+        attempt declares IT Glue's metadata size so a truncated or over-long
+        body fails loud. If the body disagrees with the declared size (IT Glue
+        metadata is stale for some files), fall back to a two-pass transfer:
+        measure the source body first, then PUT with the measured length.
+        The stored row keeps both the declared and actual byte counts with
+        ``size_verified=False``.
+        """
+        attempt = await self._fetch_response(source_url)
+        try:
+            try:
+                transferred, digest = await self._forward_file_response(
+                    attempt.response, destination_url, content_type=content_type,
+                    size_bytes=size_bytes, chunk_size=chunk_size,
+                )
+                return transferred, digest, size_bytes is None or transferred == size_bytes
+            except (httpx.LocalProtocolError, httpcore.LocalProtocolError, h11.LocalProtocolError, SizeMismatchError) as first_exc:
+                # The body disagreed with the declared size — or with the
+                # source's own response headers when no metadata size exists.
+                # Measure the source body (still bounded-memory: stream, hash,
+                # discard), then PUT with the measured length.
+                measured, _ = await self._measure_source(
+                    attempt.resolved_source, attempt.source_headers,
+                    declared_size=size_bytes, chunk_size=chunk_size,
+                )
+                await attempt.response.aclose()
+                second = await self._fetch_response(
+                    source_url, resolved=attempt.resolved_source, headers=attempt.source_headers
+                )
+                try:
+                    transferred, digest = await self._forward_file_response(
+                        second.response, destination_url, content_type=content_type,
+                        size_bytes=measured, chunk_size=chunk_size,
+                    )
+                except (httpx.LocalProtocolError, httpcore.LocalProtocolError, h11.LocalProtocolError, SizeMismatchError) as second_exc:
+                    raise ITGlueError(
+                        "[xfer-v6] File transfer failed after remeasuring: metadata declared "
+                        f"{size_bytes} bytes, source measured {measured} bytes, "
+                        f"first error: {first_exc}, second error: {second_exc}"
+                    ) from second_exc
+                finally:
+                    await second.aclose()
+                return transferred, digest, False
+        finally:
+            await attempt.aclose()
+
+    async def _fetch_response(
+        self,
+        source_url: str,
+        *,
+        resolved: str | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> _SourceFetch:
+        """Open a streaming source GET, following redirects without the API key.
+
+        Attachment URLs are commonly signed storage URLs. Never send the API
+        key to one, or carry it across a redirect from the API host. The
+        caller owns the returned fetch and must aclose it.
+        """
+        resolved_source = resolved or self._url(source_url)
         api_origin = urlparse(self.base_url)
-        source_origin = urlparse(resolved_source)
-        source_headers = (
-            {"x-api-key": self._api_key}
-            if (source_origin.scheme, source_origin.netloc) == (api_origin.scheme, api_origin.netloc) else {}
-        )
-        async with httpx.AsyncClient(timeout=None, follow_redirects=False) as source_client:
+        if headers is None:
+            source_origin = urlparse(resolved_source)
+            headers = (
+                {"x-api-key": self._api_key}
+                if (source_origin.scheme, source_origin.netloc)
+                == (api_origin.scheme, api_origin.netloc)
+                else {}
+            )
+        source_client = httpx.AsyncClient(timeout=None, follow_redirects=False)
+        try:
             for _ in range(5):
-                request = source_client.build_request("GET", resolved_source, headers=source_headers)
+                request = source_client.build_request("GET", resolved_source, headers=headers)
                 response = await source_client.send(request, stream=True)
                 if response.status_code not in {301, 302, 303, 307, 308}:
                     break
@@ -244,20 +328,47 @@ class ITGlueClient:
                 if not redirect:
                     raise ITGlueError("IT Glue file download redirected without a location")
                 resolved_source = urljoin(resolved_source, redirect)
-                source_headers = (
+                headers = (
                     {"x-api-key": self._api_key}
                     if (urlparse(resolved_source).scheme, urlparse(resolved_source).netloc)
-                    == (api_origin.scheme, api_origin.netloc) else {}
+                    == (api_origin.scheme, api_origin.netloc)
+                    else {}
                 )
             else:
                 raise ITGlueError("IT Glue file download redirected too many times")
-            try:
-                return await self._forward_file_response(
-                    response, destination_url, content_type=content_type,
-                    size_bytes=size_bytes, chunk_size=chunk_size,
-                )
-            finally:
-                await response.aclose()
+            return _SourceFetch(source_client, response, resolved_source, headers)
+        except Exception:
+            await source_client.aclose()
+            raise
+
+    async def _measure_source(
+        self,
+        resolved_source: str,
+        source_headers: dict[str, str],
+        *,
+        declared_size: int | None,
+        chunk_size: int,
+    ) -> tuple[int, str]:
+        """Stream the source body to /dev/null, returning (bytes, sha256)."""
+        fetch = await self._fetch_response(
+            resolved_source, resolved=resolved_source, headers=source_headers
+        )
+        digest = hashlib.sha256()
+        measured = 0
+        try:
+            async for chunk in fetch.response.aiter_raw(chunk_size=chunk_size):
+                if not chunk:
+                    continue
+                digest.update(chunk)
+                measured += len(chunk)
+            return measured, digest.hexdigest()
+        except (httpx.LocalProtocolError, httpcore.LocalProtocolError, h11.LocalProtocolError) as exc:
+            raise ITGlueError(
+                "IT Glue file body disagrees with its own response headers after "
+                f"{measured} bytes (metadata declared {declared_size}): {exc}"
+            ) from exc
+        finally:
+            await fetch.aclose()
 
     async def _forward_file_response(
         self,
@@ -297,7 +408,7 @@ class ITGlueClient:
             finally:
                 await response.aclose()
         if size_bytes is not None and transferred != size_bytes:
-            raise ITGlueError(
+            raise SizeMismatchError(
                 f"File transfer size mismatch: expected {size_bytes} bytes, received {transferred}"
             )
         return transferred, digest.hexdigest()

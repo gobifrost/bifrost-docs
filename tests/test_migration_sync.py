@@ -112,7 +112,7 @@ async def test_attachment_paths_are_organization_prefixed_and_replace_legacy_pat
     class Client:
         async def stream_to_signed_url(self, *args, **kwargs):
             assert args[1] == "https://bifrost.test/api/files/local-upload/attachment-1"
-            return 3, "sha256"
+            return 3, "sha256", True
 
     monkeypatch.setattr(migration.tables, "get", get)
     monkeypatch.setattr(migration.tables, "upsert", upsert)
@@ -162,7 +162,7 @@ async def test_transfer_retries_old_file_cleanup_before_repointing_restricted_me
         return {"url": "/api/files/local-upload/attachment-1"}
 
     async def stream_to_signed_url(*args, **kwargs):
-        return 3, "sha256"
+        return 3, "sha256", True
 
     async def stat(*args, **kwargs):
         return {"exists": True, "version": "v1"}
