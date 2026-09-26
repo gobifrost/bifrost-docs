@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useNavigate } from "react-router-dom";
 import { Check, ChevronsUpDown, Globe } from "lucide-react";
 import { cn } from "@/lib/ds-utils";
 import { Button } from "@/components/ui/button";
@@ -6,6 +7,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { useDocsOrganizations } from "./useDocsOrganizations";
 
 export function OrgSelector() {
+  const navigate = useNavigate();
   const { organizations, organizationId, selected, setOrganizationId, loading } = useDocsOrganizations();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -43,6 +45,7 @@ export function OrgSelector() {
             onClick={() => {
               setOrganizationId("");
               setOpen(false);
+              navigate("/global");
             }}
           >
             <Globe className="h-4 w-4 shrink-0" />
@@ -62,6 +65,7 @@ export function OrgSelector() {
               onClick={() => {
                 setOrganizationId(org.id);
                 setOpen(false);
+                navigate("/");
               }}
             >
               <span className="truncate">{org.name}</span>

@@ -243,6 +243,7 @@ export function Sidebar({
                 <NavSection title="Administration" isCollapsed={isCollapsed}>
                   <NavItem name="Data operations" href="/migration" icon={History} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
                   <NavItem name="Configuration taxonomy" href="/configuration-taxonomy" icon={Server} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                  <NavItem name="Settings" href="/settings" icon={Layers} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
                 </NavSection>
               )}
               <NavSection title="Custom Assets" isCollapsed={isCollapsed}>

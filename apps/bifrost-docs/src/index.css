@@ -156,6 +156,8 @@ main { width: min(1180px, calc(100% - 40px)); margin: 0 auto; padding: 32px 0 72
 .documents-layout { display: grid; grid-template-columns: 280px minmax(0, 1fr); gap: 20px; align-items: start; }
 .detail-layout { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 20px; align-items: start; }
 .detail-rail { display: grid; gap: 20px; align-content: start; min-width: 0; }
+.settings-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; align-items: start; }
+.settings-nav { display: grid; gap: 2px; align-content: start; position: sticky; top: 0; }
 .taxonomy-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .taxonomy-actions .bds-switch-row { gap: 6px; }
 .taxonomy-actions .bds-switch-row > span { display: none; }
@@ -240,7 +242,7 @@ dd { margin: 7px 0 0; overflow-wrap: anywhere; }
   main { width: min(100% - 28px, 1180px); padding-top: 24px; }
   .page-heading, .record-heading { align-items: start; flex-direction: column; }
   .detail-actions { justify-content: flex-start; }
-  .browse-toolbar, .catalog-controls, .migration-layout, .documents-layout, .detail-layout { grid-template-columns: 1fr; }
+  .browse-toolbar, .catalog-controls, .migration-layout, .documents-layout, .detail-layout, .settings-layout { grid-template-columns: 1fr; }
   .scope-note { max-width: none; }
 }
 @media (max-width: 560px) {

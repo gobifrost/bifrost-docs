@@ -218,4 +218,27 @@ describe("Bifrost Docs write access and confirmations", () => {
     fireEvent.click(within(confirmation).getByRole("button", { name: "Remove relationship" }));
     expect(mocks.delete).toHaveBeenCalledWith("docs-relationships", "relationship-1");
   });
+
+  it("renders the global view with cross-organization cards", async () => {
+    mocks.query.mockImplementation(async () => ({ documents: [], total: 4 }));
+    renderApp("/global");
+
+    await screen.findByRole("heading", { name: "Global view" });
+    expect(screen.getAllByText("4")[0]).toBeInTheDocument();
+  });
+
+  it("renders the organization directory", async () => {
+    renderApp("/organizations");
+
+    await screen.findByRole("heading", { name: "Organizations" });
+    expect(screen.getByPlaceholderText("Search organizations...")).toBeInTheDocument();
+  });
+
+  it("renders settings sections for administrators", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Administrator"] };
+    renderApp("/settings");
+
+    await screen.findByRole("heading", { name: "Settings" });
+    expect(screen.getByRole("link", { name: "Knowledge & agent" })).toHaveAttribute("href", "/settings/knowledge");
+  });
 });
