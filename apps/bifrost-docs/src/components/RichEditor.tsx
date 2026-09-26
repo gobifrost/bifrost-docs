@@ -157,6 +157,8 @@ export function RichEditor({
   onImageUpload?: (file: File) => Promise<string>;
 }) {
   const previewMap = useRef(new Map<string, string>());
+  const uploadRef = useRef(onImageUpload);
+  uploadRef.current = onImageUpload;
   const editor = useEditor(
     {
       extensions: [
@@ -179,7 +181,30 @@ export function RichEditor({
         }
         onChange(html);
       },
-      editorProps: { attributes: { "aria-label": label } },
+      editorProps: {
+        attributes: { "aria-label": label },
+        handlePaste: (view, event) => {
+          const upload = uploadRef.current;
+          if (!upload) return false;
+          const files = Array.from(event.clipboardData?.files ?? []).filter((file) => file.type.startsWith("image/"));
+          if (files.length === 0) return false;
+          event.preventDefault();
+          void (async () => {
+            for (const file of files) {
+              if (file.size > 5 * 1024 * 1024) continue;
+              try {
+                const src = await upload(file);
+                const preview = URL.createObjectURL(file);
+                previewMap.current.set(src, preview);
+                view.dispatch(view.state.tr.replaceSelectionWith(view.state.schema.nodes.image.create({ src: preview })));
+              } catch {
+                /* per-file errors surface on the next toolbar upload; paste stays silent */
+              }
+            }
+          })();
+          return true;
+        },
+      },
     },
     [],
   );
@@ -193,7 +218,9 @@ export function RichEditor({
   useEffect(() => {
     const previews = previewMap.current;
     return () => {
-      previews.forEach((url) => URL.revokeObjectURL(url));
+      if (typeof URL.revokeObjectURL === "function") {
+        previews.forEach((url) => URL.revokeObjectURL(url));
+      }
       previews.clear();
     };
   }, []);

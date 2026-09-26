@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RichEditor } from "./RichEditor";
 
@@ -23,5 +23,45 @@ describe("RichEditor", () => {
     render(<RichEditor label="Content" value="<p>Hi</p>" onChange={onChange} onImageUpload={onImageUpload} />);
 
     expect(await screen.findByRole("button", { name: "Insert image" })).toBeInTheDocument();
+  });
+
+  it("uploads pasted image files through the uploader", async () => {
+    const onChange = vi.fn();
+    const onImageUpload = vi.fn().mockResolvedValue("bifrost-attachment:pasted-1");
+    const createObjectURL = vi.fn(() => "blob:mock-preview");
+    const original = URL.createObjectURL;
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createObjectURL });
+    try {
+      const { container } = render(
+        <RichEditor label="Content" value="<p>Paste target</p>" onChange={onChange} onImageUpload={onImageUpload} />,
+      );
+
+      const editable = await screen.findByText("Paste target");
+      const file = new File(["fake-png-bytes"], "screenshot.png", { type: "image/png" });
+      const paste = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, "clipboardData", {
+        value: { files: [file], types: ["Files"], getData: () => "" },
+      });
+      fireEvent(editable.closest(".tiptap") ?? editable, paste);
+
+      await waitFor(() => expect(onImageUpload).toHaveBeenCalledWith(file));
+      expect(container.querySelector('img[src^="blob:"]')).not.toBeNull();
+    } finally {
+      Object.defineProperty(URL, "createObjectURL", { configurable: true, value: original });
+    }
+  });
+
+  it("ignores pastes without image files", async () => {
+    const onChange = vi.fn();
+    const onImageUpload = vi.fn().mockResolvedValue("bifrost-attachment:pasted-1");
+    render(<RichEditor label="Content" value="<p>Hi</p>" onChange={onChange} onImageUpload={onImageUpload} />);
+
+    const editable = await screen.findByText("Hi");
+    const paste = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(paste, "clipboardData", { value: { files: [], types: [], getData: () => "" } });
+    fireEvent(editable.closest(".tiptap") ?? editable, paste);
+
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(onImageUpload).not.toHaveBeenCalled();
   });
 });
