@@ -765,9 +765,12 @@ async def _streamed_transfer(
             source_url, destination_url, content_type=content_type, size_bytes=size_bytes
         )
     except Exception as exc:
+        from urllib.parse import urlparse as _urlparse
+
         raise ITGlueError(
             f"[xfer-v6] {file_kind} {item_id} transfer failed "
-            f"(metadata declared {size_bytes} bytes, content_type={content_type}): {exc}"
+            f"(host={_urlparse(source_url).netloc}, "
+            f"metadata declared {size_bytes} bytes, content_type={content_type}): {exc}"
         ) from exc
 
 
