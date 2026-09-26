@@ -96,8 +96,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(getAllByText("7")[0]).toBeInTheDocument();
   });
 
-  it("filters documents by folder from the folder tree", async () => {
-    mocks.query.mockImplementation(async (table: string) => {
+  it("filters documents by folder from the folder tree", async () => {    mocks.query.mockImplementation(async (table: string) => {
       if (table === "docs-document-folders") {
         return { documents: [{ id: "folder-1", data: { name: "Runbooks", parent_id: "" } }], total: 1 };
       }
@@ -112,6 +111,25 @@ describe("Bifrost Docs write access and confirmations", () => {
       expect(mocks.query).toHaveBeenCalledWith(
         "docs-documents",
         expect.objectContaining({ where: expect.objectContaining({ folder_id: "folder-1" }) }),
+      );
+    });
+  });
+
+  it("shows flexible asset type cards before choosing a type", async () => {
+    mocks.query.mockImplementation(async (table: string) => {
+      if (table === "docs-flexible-asset-types") {
+        return { documents: [{ id: "type-1", data: { name: "Active Directory", fields: [] } }], total: 1 };
+      }
+      return { documents: [], total: 0 };
+    });
+    renderApp("/browse?type=flexible-assets");
+
+    await screen.findByText("Active Directory");
+    fireEvent.click(screen.getByRole("button", { name: /Active Directory/ }));
+    await waitFor(() => {
+      expect(mocks.query).toHaveBeenCalledWith(
+        "docs-flexible-assets",
+        expect.objectContaining({ where: expect.objectContaining({ flexible_asset_type_id: "type-1" }) }),
       );
     });
   });

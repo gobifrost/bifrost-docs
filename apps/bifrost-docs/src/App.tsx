@@ -1,6 +1,6 @@
-import { FormEvent, useEffect, useId, useMemo, useRef, useState } from "react";
+import { FormEvent, useEffect, useId, useMemo, useRef, useState, isValidElement } from "react";
 import { BifrostHeader, files, tables, useBifrostContext, useWorkflowMutation, useWorkflowQuery } from "bifrost";
-import { ArrowLeft, CheckCircle2, Download, ExternalLink, FileText, FolderOpen, KeyRound, Layers3, Link2, Loader2, MapPin, Network, Pencil, Play, Plus, RefreshCw, RotateCcw, Server, ShieldCheck, Trash2, Upload, XCircle } from "lucide-react";
+import { ArrowLeft, CheckCircle2, Download, ExternalLink, FileText, FolderOpen, KeyRound, Layers, Layers3, Link2, Loader2, MapPin, Network, Pencil, Play, Plus, RefreshCw, RotateCcw, Server, ShieldCheck, Trash2, Upload, XCircle } from "lucide-react";
 import { Link, Navigate, NavLink, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { BfAlert } from "./components/bifrost/BfAlert";
 import { BfButton } from "./components/bifrost/BfButton";
@@ -15,6 +15,7 @@ import { AppShell } from "./components/layout/AppShell";
 import { trackRecentRecord } from "./components/layout/recentRecords";
 import { AuditTrailPage } from "./pages/AuditTrailPage";
 import { DocumentSidebar } from "./components/DocumentSidebar";
+import { AssetTypeGrid, AssetTypeLink } from "./components/AssetTypeGrid";
 import { DashboardPage } from "./pages/DashboardPage";
 import { canPublishNativeDraft, documentMutationRefs, documentUpdatePayload, sourceSyncWarning } from "./lib/editing";
 import { organizationTargetMode } from "./lib/organization-target";
@@ -88,13 +89,16 @@ function CreationOrganizationField({ target }: { target: ReturnType<typeof useCr
   return <BfCombobox label="Bifrost organization" hint="Choose the Bifrost organization that should own this record." error={target.error || undefined} loading={target.loading} disabled={target.loading || Boolean(target.error)} options={options} value={target.organizationId} onValueChange={target.setOrganizationId} placeholder="Choose a Bifrost organization" emptyText="No Bifrost organizations are available to your account." />;
 }
 
-function useCatalogPage(entry: CatalogEntry, search: string, page: number, refreshKey = 0, folderId: string | null = null) {
+function useCatalogPage(entry: CatalogEntry, search: string, page: number, refreshKey = 0, folderId: string | null = null, assetTypeId: string | null = null) {
   const [state, setState] = useState<{ rows: Row[]; total: number; loading: boolean; error: Error | null }>({ rows: [], total: 0, loading: true, error: null });
   const where = useMemo(() => {
     const base = catalogSearchWhere(entry, search) as Record<string, unknown> | undefined;
-    if (folderId) return { ...(base ?? {}), folder_id: folderId };
+    const extra: Record<string, unknown> = {};
+    if (folderId) extra.folder_id = folderId;
+    if (assetTypeId) extra.flexible_asset_type_id = assetTypeId;
+    if (Object.keys(extra).length) return { ...(base ?? {}), ...extra };
     return base;
-  }, [entry, search, folderId]);
+  }, [entry, search, folderId, assetTypeId]);
   useEffect(() => {
     let active = true;
     setState((current) => ({ ...current, loading: true, error: null }));
@@ -200,7 +204,8 @@ function BrowseCatalog({ canWrite, isAdmin }: { canWrite: boolean; isAdmin: bool
   const page = Math.max(1, Number(params.get("page")) || 1);
   const folder = kind === "documents" ? params.get("folder") : null;
   const [catalogRefreshKey, setCatalogRefreshKey] = useState(0);
-  const data = useCatalogPage(entry, search, page, catalogRefreshKey, folder);
+  const assetType = kind === "flexible-assets" ? params.get("assetType") : null;
+  const data = useCatalogPage(entry, search, page, catalogRefreshKey, folder, assetType);
   const navigate = useNavigate();
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[]>([]);
@@ -209,10 +214,12 @@ function BrowseCatalog({ canWrite, isAdmin }: { canWrite: boolean; isAdmin: bool
   const [bulkArchiveNotice, setBulkArchiveNotice] = useState("");
   const [bulkArchiving, setBulkArchiving] = useState(false);
   const bulkArchive = useWorkflowMutation<BulkArchiveResult>(documentMutationRefs.bulkArchive);
-  const change = (next: Partial<{ type: CatalogKind; q: string; page: number; folder: string | null }>) => {
+  const change = (next: Partial<{ type: CatalogKind; q: string; page: number; folder: string | null; assetType: string | null }>) => {
     const value = new URLSearchParams(params); const nextType = next.type ?? kind; const nextQuery = next.q ?? search; const nextPage = next.page ?? page;
     value.set("type", nextType); if (nextQuery.trim()) value.set("q", nextQuery); else value.delete("q"); if (nextPage > 1) value.set("page", String(nextPage)); else value.delete("page");
     if (next.type && next.type !== "documents") value.delete("folder");
+    if (next.type && next.type !== "flexible-assets") value.delete("assetType");
+    if (next.assetType !== undefined) { if (next.assetType) value.set("assetType", next.assetType); else value.delete("assetType"); }
     if (next.folder !== undefined) { if (next.folder) value.set("folder", next.folder); else value.delete("folder"); }
     setParams(value, { replace: true });
   };
@@ -247,7 +254,7 @@ function BrowseCatalog({ canWrite, isAdmin }: { canWrite: boolean; isAdmin: bool
     <section className="page-heading"><div><p className="section-kicker">Bifrost Docs</p><h1>Browse and manage records</h1><p>Work with IT Glue imports and Bifrost-authored records in one place. Bifrost controls access; IT Glue remains the source of mapped records.</p></div><div className="scope-note"><ShieldCheck size={18} aria-hidden="true" /><span>Tenant access is enforced by Bifrost.</span></div></section>
     <section className="catalog-controls" aria-label="Catalog filters"><div className="catalog-tabs" role="tablist" aria-label="Record type">{catalogEntries.map((item) => { const TabIcon = kindIcon(item.kind); return <BfButton key={item.kind} role="tab" aria-selected={kind === item.kind} variant={kind === item.kind ? "primary" : "secondary"} onClick={() => change({ type: item.kind, page: 1, q: "" })} icon={<TabIcon size={15} />}>{item.label}</BfButton>; })}</div><BfTextField label={`Search ${entry.label.toLowerCase()}`} value={search} onChange={(event) => change({ q: event.target.value, page: 1 })} placeholder={`Search by ${entry.searchLabel}`} hint="Search runs against the imported catalog, not your current page." /></section>
     <section className="catalog-context"><Icon size={18} aria-hidden="true" /><div><strong>{entry.label}</strong><span>{entry.description}</span></div>{search.trim() && <BfButton variant="ghost" onClick={() => change({ q: "", page: 1 })}>Clear search</BfButton>}{canWrite && kind !== "passwords" && <BfButton icon={<Plus size={15} />} onClick={() => kind === "documents" ? navigate("/documents/new") : setCreateOpen(true)}>New {entry.singular.toLowerCase()}</BfButton>}</section>
-    <div className={kind === "documents" ? "documents-layout" : undefined}>{kind === "documents" && <DocumentSidebar selectedFolderId={folder} onSelect={(folderId) => change({ folder: folderId, page: 1 })} />}<div className={kind === "documents" ? "min-w-0" : undefined}><BfDataTable rows={data.rows} columns={columns} getRowId={(row) => row.id} ariaLabel={entry.label} caption={`${data.total} ${data.total === 1 ? entry.singular.toLowerCase() : entry.label.toLowerCase()} available in this Bifrost scope`} loading={data.loading} error={data.error ? { title: isDenied(data.error) ? "Catalog access denied" : "Catalog could not load", description: isDenied(data.error) ? "Your Bifrost role cannot read this record type." : errorText(data.error), onRetry: () => change({ page }) } : undefined} emptyState={{ title: search.trim() ? "No matching records" : "No records yet", description: search.trim() ? "Try a different name." : "Run an IT Glue migration to make records available here." }} pagination={{ page, pageSize: PAGE_SIZE, total: data.total, onPageChange: (nextPage) => change({ page: nextPage }) }} defaultSort={{ columnId: "updated", direction: "descending" }} selection={canBulkArchive ? "multiple" : "none"} selectedRowIds={selectedDocumentIds} onSelectionChange={canBulkArchive ? setSelectedDocumentIds : undefined} isRowSelectable={canBulkArchive ? (row) => row.source_system === "bifrost" && !row.archived : undefined} toolbar={canBulkArchive ? <><span>{selectedDocumentIds.length ? `${selectedDocumentIds.length} selected` : "Select native documents to archive"}</span><BfButton variant="danger" disabled={!selectedDocumentIds.length || bulkArchiving} icon={bulkArchiving ? <Loader2 className="spin" size={15} /> : <Trash2 size={15} />} onClick={() => setBulkArchiveOpen(true)}>{bulkArchiving ? "Archiving" : "Archive selected"}</BfButton></> : undefined} onRowActivate={(row) => navigate(`/${kind}/${row.id}`)} /></div></div>
+    <div className={kind === "documents" ? "documents-layout" : undefined}>{kind === "documents" && <DocumentSidebar selectedFolderId={folder} onSelect={(folderId) => change({ folder: folderId, page: 1 })} />}<div className={kind === "documents" ? "min-w-0" : undefined}>{kind === "flexible-assets" && assetType ? <p className="muted"><BfButton variant="ghost" onClick={() => change({ assetType: null, page: 1 })}>← All asset types</BfButton></p> : null}{kind === "flexible-assets" && !assetType ? <AssetTypeGrid onSelect={(typeId) => change({ assetType: typeId, page: 1 })} /> : <BfDataTable rows={data.rows} columns={columns} getRowId={(row) => row.id} ariaLabel={entry.label} caption={`${data.total} ${data.total === 1 ? entry.singular.toLowerCase() : entry.label.toLowerCase()} available in this Bifrost scope`} loading={data.loading} error={data.error ? { title: isDenied(data.error) ? "Catalog access denied" : "Catalog could not load", description: isDenied(data.error) ? "Your Bifrost role cannot read this record type." : errorText(data.error), onRetry: () => change({ page }) } : undefined} emptyState={{ title: search.trim() ? "No matching records" : "No records yet", description: search.trim() ? "Try a different name." : "Run an IT Glue migration to make records available here." }} pagination={{ page, pageSize: PAGE_SIZE, total: data.total, onPageChange: (nextPage) => change({ page: nextPage }) }} defaultSort={{ columnId: "updated", direction: "descending" }} selection={canBulkArchive ? "multiple" : "none"} selectedRowIds={selectedDocumentIds} onSelectionChange={canBulkArchive ? setSelectedDocumentIds : undefined} isRowSelectable={canBulkArchive ? (row) => row.source_system === "bifrost" && !row.archived : undefined} toolbar={canBulkArchive ? <><span>{selectedDocumentIds.length ? `${selectedDocumentIds.length} selected` : "Select native documents to archive"}</span><BfButton variant="danger" disabled={!selectedDocumentIds.length || bulkArchiving} icon={bulkArchiving ? <Loader2 className="spin" size={15} /> : <Trash2 size={15} />} onClick={() => setBulkArchiveOpen(true)}>{bulkArchiving ? "Archiving" : "Archive selected"}</BfButton></> : undefined} onRowActivate={(row) => navigate(`/${kind}/${row.id}`)} />}</div></div>
     {bulkArchiveNotice && <BfAlert tone="success" title="Document archive complete">{bulkArchiveNotice}</BfAlert>}
     {bulkArchiveError && <BfAlert tone="danger" title="Document archive failed">{bulkArchiveError}</BfAlert>}
     {canWrite && createOpen && <CreateRecordDialog entry={entry} onClose={() => setCreateOpen(false)} onCreated={(id) => navigate(`/${kind}/${id}`)} />}
@@ -286,14 +293,57 @@ function MermaidDiagram({ source }: { source: string }) {
 function DocumentBody({ content }: { content: string }) {
   return <div className="document-body">{splitDocumentContent(content).map((block, index) => block.kind === "mermaid" ? <MermaidDiagram key={`${index}-${block.value}`} source={block.value} /> : <span key={`${index}-${block.value}`} className="document-text">{block.value}</span>)}</div>;
 }
+function MetadataCard({ icon: Icon, title, fields }: { icon: React.ComponentType<{ size?: number | string; className?: string; ["aria-hidden"]?: boolean | "true" | "false" }>; title: string; fields: Array<[string, unknown]> }) {
+  return <section className="record-content"><h2><Icon size={18} aria-hidden="true" />{title}</h2><div className="metadata-grid">{fields.map(([label, value]) => <dl key={label}><dt>{label}</dt><dd>{isValidElement(value) ? value : asText(value)}</dd></dl>)}</div></section>;
+}
+function TraitValue({ value }: { value: unknown }) {
+  if (value === null || value === undefined || value === "") return <>—</>;
+  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return <>{String(value)}</>;
+  return <>{JSON.stringify(value)}</>;
+}
 function Metadata({ entry, row }: { entry: CatalogEntry; row: Row }) {
   if (entry.kind === "documents") return <article className="record-content"><h2><FileText size={18} aria-hidden="true" />Content</h2><DocumentBody content={asText(row.rendered_content, asText(row.content, "No document content was returned by the source."))} /></article>;
-  const fields: Array<[string, unknown]> = entry.kind === "passwords" ? [["Username", row.username], ["Website", row.url], ["Category", row.category_name], ["Folder ID", row.folder_id], ["Protected value", "Open this record in IT Glue to view protected values. They are not stored or revealed in Bifrost Docs."], ["Notes", row.notes]]
-    : entry.kind === "configurations" ? [["Hostname", row.hostname], ["Serial number", row.serial_number], ["Manufacturer", row.manufacturer_name], ["Model", row.model_name], ["Type", row.configuration_type_name], ["Status", row.configuration_status_name], ["Interfaces", Array.isArray(row.interfaces) ? `${row.interfaces.length} imported interface${row.interfaces.length === 1 ? "" : "s"}` : "No interface data"]]
-      : entry.kind === "locations" ? [["Address", [asText(row.address_1, ""), asText(row.address_2, "")].filter(Boolean).join(", ")], ["City", row.city], ["Region", row.region], ["Postal code", row.postal_code], ["Country", row.country], ["Phone", row.phone]]
-        : entry.kind === "flexible-assets" ? [["Asset type ID", row.flexible_asset_type_id], ["Imported traits", typeof row.traits === "object" && row.traits !== null ? `${Object.keys(row.traits as object).length} safe trait${Object.keys(row.traits as object).length === 1 ? "" : "s"} imported` : "No safe traits returned"], ["Protected fields", Array.isArray(row.secret_fields) && row.secret_fields.length ? "Protected fields remain in IT Glue." : "None recorded"], ["Source updated", timeLabel(row.source_updated_at)]]
-          : entry.kind === "flexible-asset-types" ? [["Icon", row.icon], ["Field definitions", Array.isArray(row.fields) ? `${row.fields.length} field definition${row.fields.length === 1 ? "" : "s"}` : "No field definitions returned"]]
-          : [["Parent folder ID", row.parent_id], ["Hierarchy", Array.isArray(row.ancestor_ids) ? `${row.ancestor_ids.length} ancestor${row.ancestor_ids.length === 1 ? "" : "s"}` : "Top-level folder"], ["Restricted", row.restricted ? "Yes" : "No"]];
+  if (entry.kind === "passwords") return <><MetadataCard icon={KeyRound} title="Credentials" fields={[["Username", row.username], ["Category", row.category_name], ["Folder ID", row.folder_id]]} /><MetadataCard icon={Link2} title="Website" fields={[["URL", row.url]]} /><MetadataCard icon={ShieldCheck} title="Protected value" fields={[["Value", "Open this record in IT Glue to view protected values. They are not stored or revealed in Bifrost Docs."]]} /><MetadataCard icon={FileText} title="Notes" fields={[["Notes", row.notes]]} /></>;
+  if (entry.kind === "configurations") return <><MetadataCard icon={Server} title="Hardware" fields={[["Hostname", row.hostname], ["Serial number", row.serial_number], ["Manufacturer", row.manufacturer_name], ["Model", row.model_name], ["Type", row.configuration_type_name], ["Status", row.configuration_status_name]]} /><MetadataCard icon={Network} title="Network" fields={[["Primary IP", row.primary_ip], ["Interfaces", Array.isArray(row.interfaces) ? `${row.interfaces.length} imported interface${row.interfaces.length === 1 ? "" : "s"}` : "No interface data"]]} /><MetadataCard icon={FileText} title="Notes" fields={[["Notes", row.notes]]} /></>;
+  if (entry.kind === "locations") return <><MetadataCard icon={MapPin} title="Address" fields={[["Street", [asText(row.address_1, ""), asText(row.address_2, "")].filter(Boolean).join(", ")], ["City", row.city], ["Region", row.region], ["Postal code", row.postal_code], ["Country", row.country]]} /><MetadataCard icon={FileText} title="Contact and notes" fields={[["Phone", row.phone], ["Notes", row.notes]]} /></>;
+  if (entry.kind === "flexible-assets") {
+    const traits = typeof row.traits === "object" && row.traits !== null ? row.traits as Record<string, unknown> : {};
+    const names = Object.keys(traits);
+    return <>
+      <MetadataCard icon={Layers} title="Asset" fields={[["Type", row.flexible_asset_type_id ? <AssetTypeLink typeId={String(row.flexible_asset_type_id)} fallback={asText(row.flexible_asset_type_id)} /> : "—"], ["Protected fields", Array.isArray(row.secret_fields) && row.secret_fields.length ? "Protected fields remain in IT Glue." : "None recorded"], ["Source updated", timeLabel(row.source_updated_at)]]} />
+      <section className="record-content"><h2><FileText size={18} aria-hidden="true" />Traits</h2>{names.length ? <div className="metadata-grid">{names.map((name) => <dl key={name}><dt>{name}</dt><dd><TraitValue value={traits[name]} /></dd></dl>)}</div> : <p className="muted">No safe traits returned.</p>}</section>
+    </>;
+  }
+  if (entry.kind === "flexible-asset-types") {
+    const fields = Array.isArray(row.fields) ? row.fields as Array<Record<string, unknown>> : [];
+    const sections: Array<{ title: string; fields: Array<Record<string, unknown>> }> = [];
+    let current: Array<Record<string, unknown>> = [];
+    let untitled = 0;
+    const flush = (title?: string) => {
+      if (current.length) sections.push({ title: title ?? `Section ${++untitled}`, fields: current });
+      current = [];
+    };
+    for (const field of fields) {
+      const attrs = (field.attributes ?? field) as Record<string, unknown>;
+      if (String(attrs.kind ?? "") === "Header") {
+        flush(typeof attrs.name === "string" && attrs.name ? attrs.name : undefined);
+        continue;
+      }
+      current.push(attrs);
+    }
+    flush();
+    return <>
+      <MetadataCard icon={Layers} title="Asset type" fields={[["Icon", row.icon], ["Fields", `${fields.length} field definition${fields.length === 1 ? "" : "s"}`]]} />
+      {sections.length ? sections.map((section) => (
+        <section key={section.title} className="record-content"><h2>{section.title}</h2><div className="metadata-grid">{section.fields.map((field, index) => {
+          const name = typeof field.name === "string" && field.name ? field.name : `Field ${index + 1}`;
+          const detail = [String(field.kind ?? "field"), field.required ? "required" : null, typeof field.hint === "string" && field.hint ? field.hint : null].filter(Boolean).join(" · ");
+          return <dl key={`${name}-${index}`}><dt>{name}</dt><dd>{detail || "—"}</dd></dl>;
+        })}</div></section>
+      )) : <p className="muted">No field definitions returned.</p>}
+    </>;
+  }
+  const fields: Array<[string, unknown]> = [["Parent folder ID", row.parent_id], ["Hierarchy", Array.isArray(row.ancestor_ids) ? `${row.ancestor_ids.length} ancestor${row.ancestor_ids.length === 1 ? "" : "s"}` : "Top-level folder"], ["Restricted", row.restricted ? "Yes" : "No"]];
   return <section className="metadata-grid" aria-label={`${entry.singular} metadata`}>{fields.map(([label, value]) => <dl key={label}><dt>{label}</dt><dd>{asText(value)}</dd></dl>)}</section>;
 }
 
