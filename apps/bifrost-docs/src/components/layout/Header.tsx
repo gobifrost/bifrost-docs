@@ -25,7 +25,7 @@ function SearchDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (op
     event.preventDefault();
     const params = new URLSearchParams({ type: kind });
     if (query.trim()) params.set("q", query.trim());
-    navigate(`/?${params.toString()}`);
+    navigate(`/browse?${params.toString()}`);
     onOpenChange(false);
   }
 

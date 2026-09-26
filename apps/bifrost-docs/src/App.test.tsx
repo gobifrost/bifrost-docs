@@ -80,10 +80,21 @@ describe("Bifrost Docs write access and confirmations", () => {
   });
 
   it("hides catalog creation from readers", async () => {
-    renderApp("/?type=documents");
+    renderApp("/browse?type=documents");
 
     await screen.findByRole("heading", { name: "Browse and manage records" });
     expect(screen.queryByRole("button", { name: "New Document" })).not.toBeInTheDocument();
+  });
+
+  it("renders the dashboard with quick links and counts", async () => {
+    mocks.query.mockImplementation(async () => ({ documents: [], total: 7 }));
+    renderApp("/");
+
+    await screen.findByRole("heading", { name: "Dashboard" });
+    const main = screen.getByRole("main");
+    const { getByRole, getAllByText } = within(main);
+    expect(getByRole("link", { name: /Documents/ })).toHaveAttribute("href", "/browse?type=documents");
+    expect(getAllByText("7")[0]).toBeInTheDocument();
   });
 
   it("confirms a selected document archive before invoking the native-only bulk workflow", async () => {
@@ -94,7 +105,7 @@ describe("Bifrost Docs write access and confirmations", () => {
         { id: "source-document", data: { name: "Imported runbook", source_system: "itglue", archived: false } },
       ], total: 2 }
       : { documents: [], total: 0 });
-    renderApp("/?type=documents");
+    renderApp("/browse?type=documents");
 
     await screen.findByText("Native runbook");
     fireEvent.click(screen.getByRole("checkbox", { name: "Select row native-document" }));
@@ -117,7 +128,7 @@ describe("Bifrost Docs write access and confirmations", () => {
         { id: "password-metadata", data: { name: "VPN account", username: "operator" } },
       ], total: 1 }
       : { documents: [], total: 0 });
-    renderApp("/?type=passwords");
+    renderApp("/browse?type=passwords");
 
     await screen.findByText("VPN account");
     expect(screen.queryByRole("button", { name: "Archive selected" })).not.toBeInTheDocument();

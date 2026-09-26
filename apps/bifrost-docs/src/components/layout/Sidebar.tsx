@@ -233,10 +233,10 @@ export function Sidebar({
             <div className="space-y-6">
               <NavItem name="Home" href="/" icon={Home} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
               <NavSection title="Core" isCollapsed={isCollapsed}>
-                <NavItem name="Passwords" href="/?type=passwords" icon={KeyRound} count={counts.passwords} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-                <NavItem name="Locations" href="/?type=locations" icon={MapPin} count={counts.locations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-                <NavItem name="Documents" href="/?type=documents" icon={FileText} count={counts.documents} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-                <NavItem name="Configurations" href="/?type=configurations" icon={Server} count={counts.configurations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                <NavItem name="Passwords" href="/browse?type=passwords" icon={KeyRound} count={counts.passwords} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                <NavItem name="Locations" href="/browse?type=locations" icon={MapPin} count={counts.locations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                <NavItem name="Documents" href="/browse?type=documents" icon={FileText} count={counts.documents} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                <NavItem name="Configurations" href="/browse?type=configurations" icon={Server} count={counts.configurations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
                 <NavItem name="Audit Trail" href="/audit-trail" icon={History} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
               </NavSection>
               {isAdmin && (
@@ -250,7 +250,7 @@ export function Sidebar({
                   !isCollapsed && <div className="px-3 py-2 text-sm text-muted-foreground">No custom asset types</div>
                 ) : (
                   types.map((item) => (
-                    <NavItem key={item.id} name={item.name} href="/?type=flexible-assets" icon={Layers} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                    <NavItem key={item.id} name={item.name} href="/browse?type=flexible-assets" icon={Layers} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
                   ))
                 )}
               </NavSection>
