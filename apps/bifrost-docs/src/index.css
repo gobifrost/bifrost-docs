@@ -133,7 +133,8 @@
 
 /* ---- Bifrost Docs page styles (DS tokens) ---- */
 @import "./components/bifrost/tokens.css";
-@import "./components/bifrost/components.css";
+@import "./components/bifrost/components.css" layer(components);
+@import "./components/bifrost/execution.css" layer(components);
 
 * { box-sizing: border-box; }
 body { min-width: 320px; margin: 0; background: var(--bf-canvas); color: var(--bf-text); font-family: Inter, ui-sans-serif, system-ui, sans-serif; }

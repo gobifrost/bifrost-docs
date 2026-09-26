@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ArrowDown, Check, Circle, Square, Terminal, TriangleAlert, X } from "lucide-react";
 import { BfButton } from "./BfButton";
-import "./execution.css";
 
 export type ExecutionStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 export type StreamConnection = "connected" | "reconnecting" | "disconnected";

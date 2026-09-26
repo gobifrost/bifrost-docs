@@ -88,10 +88,12 @@ describe("Bifrost Docs write access and confirmations", () => {
 
   it("confirms a selected document archive before invoking the native-only bulk workflow", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Administrator"] };
-    mocks.query.mockResolvedValue({ documents: [
-      { id: "native-document", data: { name: "Native runbook", source_system: "bifrost", archived: false } },
-      { id: "source-document", data: { name: "Imported runbook", source_system: "itglue", archived: false } },
-    ], total: 2 });
+    mocks.query.mockImplementation(async (table: string) => table === "docs-documents"
+      ? { documents: [
+        { id: "native-document", data: { name: "Native runbook", source_system: "bifrost", archived: false } },
+        { id: "source-document", data: { name: "Imported runbook", source_system: "itglue", archived: false } },
+      ], total: 2 }
+      : { documents: [], total: 0 });
     renderApp("/?type=documents");
 
     await screen.findByText("Native runbook");
@@ -110,9 +112,11 @@ describe("Bifrost Docs write access and confirmations", () => {
 
   it("does not expose bulk actions for password metadata", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Administrator"] };
-    mocks.query.mockResolvedValue({ documents: [
-      { id: "password-metadata", data: { name: "VPN account", username: "operator" } },
-    ], total: 1 });
+    mocks.query.mockImplementation(async (table: string) => table === "docs-passwords"
+      ? { documents: [
+        { id: "password-metadata", data: { name: "VPN account", username: "operator" } },
+      ], total: 1 }
+      : { documents: [], total: 0 });
     renderApp("/?type=passwords");
 
     await screen.findByText("VPN account");

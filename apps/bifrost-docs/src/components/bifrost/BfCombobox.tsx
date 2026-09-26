@@ -12,7 +12,6 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, LoaderCircle, Search, X } from "lucide-react";
-import "./components.css";
 
 export interface BfComboboxOption {
   value: string;
