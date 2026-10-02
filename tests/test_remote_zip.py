@@ -87,6 +87,83 @@ def _sparse_zip() -> tuple[int, dict[int, bytes]]:
     }
 
 
+def _sparse_zip64() -> tuple[int, dict[int, bytes]]:
+    """Return a ZIP64 archive with one small entry beyond six logical GiB."""
+    name = b"selected-zip64.txt"
+    body = b"ZIP64 selected entry bytes"
+    offset = 6 * 1024 * 1024 * 1024
+    crc = __import__("zlib").crc32(body) & 0xFFFFFFFF
+    local = struct.pack(
+        "<IHHHHHIIIHH",
+        0x04034B50,
+        45,
+        0,
+        0,
+        0,
+        0,
+        crc,
+        len(body),
+        len(body),
+        len(name),
+        0,
+    ) + name + body
+    central_offset = offset + len(local)
+    zip64_offset_extra = struct.pack("<HHQ", 0x0001, 8, offset)
+    central = struct.pack(
+        "<IHHHHHHIIIHHHHHII",
+        0x02014B50,
+        45,
+        45,
+        0,
+        0,
+        0,
+        0,
+        crc,
+        len(body),
+        len(body),
+        len(name),
+        len(zip64_offset_extra),
+        0,
+        0,
+        0,
+        0,
+        0xFFFFFFFF,
+    ) + name + zip64_offset_extra
+    zip64_end_offset = central_offset + len(central)
+    zip64_end = struct.pack(
+        "<IQHHIIQQQQ",
+        0x06064B50,
+        44,
+        45,
+        45,
+        0,
+        0,
+        1,
+        1,
+        len(central),
+        central_offset,
+    )
+    zip64_locator = struct.pack("<IIQI", 0x07064B50, 0, zip64_end_offset, 1)
+    end = struct.pack(
+        "<IHHHHIIH",
+        0x06054B50,
+        0,
+        0,
+        0xFFFF,
+        0xFFFF,
+        0xFFFFFFFF,
+        0xFFFFFFFF,
+        0,
+    )
+    return zip64_end_offset + len(zip64_end) + len(zip64_locator) + len(end), {
+        offset: local,
+        central_offset: central,
+        zip64_end_offset: zip64_end,
+        zip64_end_offset + len(zip64_end): zip64_locator,
+        zip64_end_offset + len(zip64_end) + len(zip64_locator): end,
+    }
+
+
 def _sparse_slice(segments: dict[int, bytes], start: int, end: int) -> bytes:
     result = bytearray(end - start + 1)
     for offset, data in segments.items():
@@ -161,6 +238,47 @@ def test_zipfile_reads_sparse_multi_gib_archive_in_bounded_ranges() -> None:
     assert requests
     assert all(end - start + 1 <= MAX_NETWORK_RANGE for start, end in map(_range_bounds, requests))
     assert sum(end - start + 1 for start, end in map(_range_bounds, requests)) < 4 * MAX_NETWORK_RANGE
+    assert all(response.is_closed for response in responses)
+
+
+def test_zipfile_reads_sparse_zip64_archive_in_bounded_ranges() -> None:
+    archive_size, segments = _sparse_zip64()
+    requests: list[httpx.Request] = []
+    responses: list[httpx.Response] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        start, end = _range_bounds(request)
+        requests.append(request)
+        response = _range_response(
+            request,
+            body=_sparse_slice(segments, start, end),
+            start=start,
+            end=end,
+            archive_size=archive_size,
+        )
+        responses.append(response)
+        return response
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        reader = RemoteZipReader(
+            "https://api.example.test/exports/zip64/download?temporary=ignored",
+            api_origin="https://api.example.test",
+            api_key="test-api-key",
+            client=client,
+        )
+        with zipfile.ZipFile(reader) as archive:
+            assert archive.namelist() == ["selected-zip64.txt"]
+            assert archive.getinfo("selected-zip64.txt").header_offset == 6 * 1024 * 1024 * 1024
+            assert archive.read("selected-zip64.txt") == b"ZIP64 selected entry bytes"
+        assert reader.archive_size == archive_size
+        assert reader.etag == '"stable-v1"'
+        reader.close()
+
+    assert archive_size > 2**32
+    assert requests
+    assert all(end - start + 1 <= MAX_NETWORK_RANGE for start, end in map(_range_bounds, requests))
+    assert sum(end - start + 1 for start, end in map(_range_bounds, requests)) < 6 * MAX_NETWORK_RANGE
+    assert all(request.headers["If-Match"] == '"stable-v1"' for request in requests[1:])
     assert all(response.is_closed for response in responses)
 
 
