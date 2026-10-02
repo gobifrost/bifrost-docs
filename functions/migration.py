@@ -1273,7 +1273,7 @@ async def _legacy_inline_images(
     source_document_id: str,
     source_updated_at: Any,
 ) -> list[dict[str, Any]]:
-    """Build children only where one source section proves an exact root/S3 identity pair."""
+    """Build children only where source sections prove an exact legacy root/S3 pair."""
     candidates: dict[tuple[str, str], dict[str, Any]] = {}
     owner_proofs: dict[str, bool] = {}
 
@@ -1294,9 +1294,7 @@ async def _legacy_inline_images(
 
     for section in sections:
         section_attrs = attributes(section)
-        section_updated_at = attr(
-            section_attrs, "updated_at", default=source_updated_at
-        )
+        section_updated_at = attr(section_attrs, "updated_at", default=source_updated_at)
         root_paths: dict[tuple[str, str], set[str]] = {}
         for match in _IMAGE_ATTRIBUTE.finditer(
             str(attr(section_attrs, "content", default="") or "")
@@ -1313,52 +1311,79 @@ async def _legacy_inline_images(
             if image_id is not None:
                 rendered_urls.setdefault(image_id, set()).add(source_url)
         for (owner_id, image_id), aliases in root_paths.items():
-            source_urls = rendered_urls.get(image_id, set())
+            # One identity has one canonical root path. Do not manufacture a child from
+            # a malformed section that offers alternatives for that same identity.
             if len(aliases) != 1:
                 continue
             alias = next(iter(aliases))
-            synthetic_id = f"legacy-image:{source_document_id}:{image_id}"
-            owner_valid = owner_id == source_document_id or owner_proofs.setdefault(
-                owner_id, await _legacy_owner_is_unrestricted(client, source_org_id, owner_id)
-            )
-            if not owner_valid:
-                candidates[(owner_id, image_id)] = missing_child(
-                    owner_id, image_id, alias, section_updated_at, owner_valid=False
-                )
-                continue
-            if len(source_urls) == 1:
-                source_url = next(iter(source_urls))
-                file_name, content_type = _legacy_image_file_details(
-                    source_url, image_id
-                )
-                child: dict[str, Any] = {
-                    "id": synthetic_id,
-                    "type": "document_images",
-                    "attributes": {
-                        # This alias is an exact path without a query or host. It is safe to retain
-                        # with metadata and is never used as a source download URL.
-                        "legacy-image-aliases": [alias],
-                        "legacy-image-owner-document-id": owner_id,
-                        "legacy-image-owner-validated": True,
-                        "updated-at": section_updated_at,
-                        "original-src": source_url,
-                        "attachment-file-name": file_name,
-                        "attachment-content-type": content_type,
-                    },
-                }
+            if owner_id == source_document_id:
+                owner_valid = True
             else:
-                # Retain the source identity in child reconciliation so this cannot be marked
-                # complete merely because an old inline route is absent or ambiguous.
-                child = missing_child(owner_id, image_id, alias, section_updated_at, owner_valid=True)
+                if owner_id not in owner_proofs:
+                    owner_proofs[owner_id] = await _legacy_owner_is_unrestricted(
+                        client, source_org_id, owner_id
+                    )
+                owner_valid = owner_proofs[owner_id]
             key = (owner_id, image_id)
-            prior = candidates.get(key)
-            if prior is not None and prior != child:
-                # Conflicting source URLs (including query variants) cannot select a download
-                # by position or filename. Keep a missing child for the normal failure ledger.
-                candidates[key] = missing_child(owner_id, image_id, alias, section_updated_at, owner_valid=True)
-            else:
-                candidates[key] = child
-    return list(candidates.values())
+            evidence = candidates.setdefault(
+                key,
+                {
+                    "aliases": set(),
+                    "owner-valid": owner_valid,
+                    "updated-at": [],
+                    "source-urls": set(),
+                    "ambiguous": False,
+                },
+            )
+            evidence["aliases"].add(alias)
+            evidence["updated-at"].append(section_updated_at)
+            # A newly failed owner proof must never be outweighed by a prior match.
+            evidence["owner-valid"] = bool(evidence["owner-valid"]) and owner_valid
+            source_urls = rendered_urls.get(image_id, set())
+            if len(source_urls) == 1:
+                evidence["source-urls"].update(source_urls)
+            elif len(source_urls) > 1:
+                # Multiple independently possible S3 sources remain ambiguous even if
+                # another section later supplies a unique URL.
+                evidence["ambiguous"] = True
+
+    children: list[dict[str, Any]] = []
+    for (owner_id, image_id), evidence in candidates.items():
+        aliases = evidence["aliases"]
+        alias = min(aliases)
+        updated_at = max(evidence["updated-at"], key=lambda value: str(value))
+        source_urls = evidence["source-urls"]
+        owner_valid = bool(evidence["owner-valid"])
+        if (
+            not owner_valid
+            or len(aliases) != 1
+            or evidence["ambiguous"]
+            or len(source_urls) != 1
+        ):
+            children.append(
+                missing_child(owner_id, image_id, alias, updated_at, owner_valid=owner_valid)
+            )
+            continue
+        source_url = next(iter(source_urls))
+        file_name, content_type = _legacy_image_file_details(source_url, image_id)
+        children.append(
+            {
+                "id": f"legacy-image:{source_document_id}:{image_id}",
+                "type": "document_images",
+                "attributes": {
+                    # This alias is an exact path without a query or host. It is safe to retain
+                    # with metadata and is never used as a source download URL.
+                    "legacy-image-aliases": [alias],
+                    "legacy-image-owner-document-id": owner_id,
+                    "legacy-image-owner-validated": True,
+                    "updated-at": updated_at,
+                    "original-src": source_url,
+                    "attachment-file-name": file_name,
+                    "attachment-content-type": content_type,
+                },
+            }
+        )
+    return children
 
 
 def _legacy_inline_alias(value: Any, expected_owner_id: str, expected_image_id: str) -> str | None:

@@ -320,3 +320,112 @@ async def test_same_image_id_in_two_current_documents_has_distinct_attachment_id
     assert stable_id("org-a", "document_image", first_images[0]["id"]) != stable_id(
         "org-a", "document_image", second_images[0]["id"]
     )
+
+
+def _unpaired_duplicate_section() -> dict:
+    section = _paired_section()
+    section["id"] = "section-unpaired"
+    section["attributes"] = {
+        **section["attributes"],
+        "rendered-content": "<p>No source media URL</p>",
+    }
+    return section
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "unpaired_first",
+    [False, True],
+    ids=["verified-then-unpaired", "unpaired-then-verified"],
+)
+async def test_verified_legacy_pair_survives_an_unpaired_duplicate_occurrence(
+    unpaired_first: bool,
+) -> None:
+    verified = _paired_section()
+    unpaired = _unpaired_duplicate_section()
+    client = _DocumentClient(
+        [unpaired, verified] if unpaired_first else [verified, unpaired]
+    )
+
+    _source, _, images = await migration._hydrate_resource(
+        client, _spec("documents"), {"id": "741856"}, source_org_id="1774800"
+    )
+
+    assert [image["id"] for image in images] == ["legacy-image:741856:123456"]
+    assert images[0].get("_source_missing") is None
+    assert images[0]["attributes"]["legacy-image-aliases"] == [
+        "/1774800/docs/741856/images/123456"
+    ]
+    assert "original-src" in images[0]["attributes"]
+
+
+@pytest.mark.asyncio
+async def test_conflicting_independently_verified_legacy_pairs_fail_closed() -> None:
+    conflicting = _paired_section()
+    conflicting["id"] = "section-conflicting"
+    conflicting["attributes"] = {
+        **conflicting["attributes"],
+        "rendered-content": conflicting["attributes"]["rendered-content"].replace(
+            "diagram.png", "other.png"
+        ),
+    }
+    client = _DocumentClient([_paired_section(), conflicting])
+
+    _source, _, images = await migration._hydrate_resource(
+        client, _spec("documents"), {"id": "741856"}, source_org_id="1774800"
+    )
+
+    assert [image["id"] for image in images] == ["legacy-image:741856:123456"]
+    assert images[0]["_source_missing"] is True
+    assert "original-src" not in images[0]["attributes"]
+
+
+@pytest.mark.asyncio
+async def test_identical_verified_legacy_pair_with_different_section_metadata_remains_verified() -> None:
+    repeated = _paired_section()
+    repeated["id"] = "section-repeat"
+    repeated["attributes"] = {
+        **repeated["attributes"],
+        "updated-at": "2026-10-02T01:02:04Z",
+    }
+    client = _DocumentClient([_paired_section(), repeated])
+
+    _source, _, images = await migration._hydrate_resource(
+        client, _spec("documents"), {"id": "741856"}, source_org_id="1774800"
+    )
+
+    assert [image["id"] for image in images] == ["legacy-image:741856:123456"]
+    assert images[0].get("_source_missing") is None
+    assert "original-src" in images[0]["attributes"]
+
+
+def _live_duplicate_identity_section(section_id: str, updated_at: str) -> dict:
+    return {
+        "id": section_id,
+        "attributes": {
+            "updated-at": updated_at,
+            "content": '<img src="/1774800/docs/7268735/images/10161979">',
+            "rendered-content": (
+                '<img src="https://bucket.s3.amazonaws.com/archive/images/images/'
+                '10/161/979/original/diagram.png?temporary=redacted">'
+            ),
+        },
+    }
+
+
+@pytest.mark.asyncio
+async def test_live_duplicate_identity_with_different_section_timestamps_remains_verified() -> None:
+    client = _DocumentClient([])
+    sections = [
+        _live_duplicate_identity_section("16452890", "2021-04-13T19:15:24.000Z"),
+        _live_duplicate_identity_section("16454565", "2021-04-13T20:02:50.000Z"),
+    ]
+
+    images = await migration._legacy_inline_images(
+        client, sections, "1774800", "7268735", "2021-04-13T20:02:50.000Z"
+    )
+
+    assert [image["id"] for image in images] == ["legacy-image:7268735:10161979"]
+    assert images[0].get("_source_missing") is None
+    assert images[0]["attributes"]["updated-at"] == "2021-04-13T20:02:50.000Z"
+    assert "original-src" in images[0]["attributes"]
