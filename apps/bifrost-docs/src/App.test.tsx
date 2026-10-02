@@ -499,3 +499,36 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(screen.getByRole("link", { name: "Knowledge & agent" })).toHaveAttribute("href", "/settings/knowledge");
   });
 });
+
+describe("document folder catalog status", () => {
+  afterEach(cleanup);
+  it("labels a retained document's missing folder as unavailable once the catalog settles", async () => {
+    mocks.query.mockImplementation(async (table: string) => table === "docs-document-folders"
+      ? { documents: [], total: 0 }
+      : { documents: [{ id: "document-with-missing-folder", data: { name: "Retained document", folder_id: "missing-folder", organization_id: "org-1", source_system: "itglue" } }], total: 1 });
+
+    renderApp("/org/org-1/documents");
+
+    expect(await screen.findByText("Retained document")).toBeInTheDocument();
+    expect(await screen.findByText("Folder unavailable")).toBeInTheDocument();
+    expect(screen.queryByText("Loading folder…")).not.toBeInTheDocument();
+    expect(mocks.query.mock.calls.some(([table, options]) => table === "docs-documents"
+      && options?.limit === 25
+      && JSON.stringify(options.where) === JSON.stringify({ organization_id: "org-1" }))).toBe(true);
+  });
+
+  it("keeps the folder cell loading while its scoped catalog request is pending", async () => {
+    let resolveFolders!: (value: { documents: never[]; total: number }) => void;
+    const folders = new Promise<{ documents: never[]; total: number }>((resolve) => { resolveFolders = resolve; });
+    mocks.query.mockImplementation((table: string) => table === "docs-document-folders"
+      ? folders
+      : Promise.resolve({ documents: [{ id: "document-with-pending-folder", data: { name: "Pending document", folder_id: "pending-folder", organization_id: "org-1", source_system: "itglue" } }], total: 1 }));
+
+    renderApp("/org/org-1/documents");
+
+    expect(await screen.findByText("Pending document")).toBeInTheDocument();
+    expect(screen.getByText("Loading folder…")).toBeInTheDocument();
+    resolveFolders({ documents: [], total: 0 });
+    expect(await screen.findByText("Folder unavailable")).toBeInTheDocument();
+  });
+});

@@ -463,7 +463,12 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId }: { c
   const columns: BfDataColumn<Row>[] = useMemo(() => {
     const supportsEnabledState = ["configurations", "locations", "flexible-assets"].includes(kind);
     const shared: BfDataColumn<Row>[] = [{ id: "name", header: supportsEnabledState ? "Name" : entry.singular, accessor: (row) => supportsEnabledState && row.is_enabled === false ? <span className="inline-flex items-center gap-2 opacity-60"><span className="line-through">{asText(row.name)}</span><BfChip tone="warning">Disabled</BfChip></span> : asText(row.name), sortable: true, sortValue: (row) => asText(row.name, "") }];
-    if (kind === "documents") shared.push({ id: "folder", header: "Folder", accessor: (row) => row.folder_id ? documentFolderNames[String(row.folder_id)] ?? (scopedOrganizationId ? documentFolders.error ? "Folder unavailable" : "Loading folder…" : "Filed") : "Unfiled", width: "20%" });
+    if (kind === "documents") shared.push({ id: "folder", header: "Folder", accessor: (row) => {
+      if (!row.folder_id) return "Unfiled";
+      const folderName = documentFolderNames[String(row.folder_id)];
+      if (folderName) return folderName;
+      return documentFolders.loading ? "Loading folder…" : "Folder unavailable";
+    }, width: "20%" });
     if (kind === "passwords") shared.push({ id: "username", header: "Username", accessor: (row) => asText(row.username), width: "22%" }, { id: "category", header: "Category", accessor: (row) => asText(row.category_name), width: "18%" });
     if (kind === "configurations") shared.push({ id: "type", header: "Type", accessor: (row) => asText(row.configuration_type_name), width: "15%" }, { id: "status", header: "Status", accessor: (row) => asText(row.configuration_status_name), width: "14%" }, { id: "manufacturer", header: "Manufacturer", accessor: (row) => asText(row.manufacturer_name ?? row.manufacturer), width: "15%" }, { id: "ip", header: "IP Address", accessor: (row) => asText(row.ip_address ?? row.primary_ip), width: "15%" });
     if (kind === "locations") shared.push({ id: "address", header: "Address", accessor: (row) => [asText(row.address_1, ""), asText(row.city, ""), asText(row.region, ""), asText(row.postal_code, "")].filter(Boolean).join(", ") || "—", width: "25%" }, { id: "notes", header: "Notes", accessor: (row) => asText(row.notes).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 100), width: "20%" });
@@ -476,7 +481,7 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId }: { c
     if (entry.folder) shared.push({ id: "parent", header: "Parent folder ID", accessor: (row) => asText(row.parent_id), width: "28%" });
     shared.push({ id: "updated", header: "Updated", accessor: (row) => timeLabel(row.source_updated_at ?? row.updated_at), sortable: true, sortValue: (row) => asText(row.source_updated_at ?? row.updated_at, ""), width: "18%" });
     return shared;
-  }, [entry.folder, entry.singular, kind, assetTypeNames, assetFields, documentFolderNames, documentFolders.error, scopedOrganizationId]);
+  }, [entry.folder, entry.singular, kind, assetTypeNames, assetFields, documentFolderNames, documentFolders.loading]);
   const Icon = kindIcon(kind);
   const canBulkArchive = isAdmin && kind === "documents";
   const canBulkMove = canWrite && kind === "documents" && Boolean(scopedOrganizationId);
