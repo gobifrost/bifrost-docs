@@ -1,10 +1,26 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { useState } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { RichEditor } from "./RichEditor";
+
+const managedImageMocks = vi.hoisted(() => ({
+  get: vi.fn(),
+  download: vi.fn(),
+}));
+
+vi.mock("bifrost", () => ({
+  tables: { get: managedImageMocks.get },
+  files: { download: managedImageMocks.download },
+}));
 
 describe("RichEditor", () => {
   afterEach(cleanup);
+
+  beforeEach(() => {
+    managedImageMocks.get.mockReset();
+    managedImageMocks.download.mockReset();
+  });
 
   it("renders the toolbar and initial content", async () => {
     const onChange = vi.fn();
@@ -49,6 +65,80 @@ describe("RichEditor", () => {
     } finally {
       Object.defineProperty(URL, "createObjectURL", { configurable: true, value: original });
     }
+  });
+
+  it("keeps a local upload preview when the controlled parent rerenders while the editor is blurred", async () => {
+    const onImageUpload = vi.fn().mockResolvedValue("bifrost-attachment:pasted-1");
+    const createObjectURL = vi.fn(() => "blob:controlled-preview");
+    const original = URL.createObjectURL;
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createObjectURL });
+    function ControlledEditor() {
+      const [value, setValue] = useState("<p>Paste target</p>");
+      return <RichEditor label="Content" value={value} onChange={setValue} onImageUpload={onImageUpload} />;
+    }
+    try {
+      const { container } = render(<ControlledEditor />);
+      const target = (await screen.findByText("Paste target")).closest(".tiptap")!;
+      fireEvent.blur(target);
+      const file = new File(["fake-png-bytes"], "screenshot.png", { type: "image/png" });
+      const paste = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(paste, "clipboardData", { value: { files: [file], types: ["Files"], getData: () => "" } });
+      fireEvent(target, paste);
+
+      await waitFor(() => expect(onImageUpload).toHaveBeenCalledWith(file));
+      await waitFor(() => expect(container.querySelector('img[src="blob:controlled-preview"]')).not.toBeNull());
+      expect(container.querySelector('img[src="bifrost-attachment:pasted-1"]')).toBeNull();
+    } finally {
+      Object.defineProperty(URL, "createObjectURL", { configurable: true, value: original });
+    }
+  });
+
+  it("hydrates managed images through scoped metadata and serializes the attachment reference", async () => {
+    managedImageMocks.get.mockResolvedValue({ id: "image-1", data: { organization_id: "org-1", storage_path: "org-1/itglue/documents/doc-1/image-1/network.png", storage_location: "docs-attachments" } });
+    managedImageMocks.download.mockResolvedValue(new Blob(["image-bytes"], { type: "image/png" }));
+    const onChange = vi.fn();
+    const createObjectURL = vi.fn(() => "blob:hydrated-preview");
+    const revokeObjectURL = vi.fn();
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createObjectURL });
+    Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: revokeObjectURL });
+    try {
+      const { container, unmount } = render(<RichEditor label="Content" organizationId="org-1" value={'<p>Diagram</p><img src="bifrost-attachment:image-1" alt="Network map">'} onChange={onChange} />);
+      await waitFor(() => expect(container.querySelector("img")).not.toBeNull());
+      const image = container.querySelector("img")!;
+      expect(image).not.toHaveAttribute("src", "bifrost-attachment:image-1");
+
+      await waitFor(() => expect(image).toHaveAttribute("src", "blob:hydrated-preview"));
+      expect(managedImageMocks.get).toHaveBeenCalledWith("docs-attachments", "image-1", "org-1");
+      expect(managedImageMocks.download).toHaveBeenCalledWith("org-1/itglue/documents/doc-1/image-1/network.png", { location: "docs-attachments", scope: "org-1" });
+
+      fireEvent.click(screen.getByRole("button", { name: "Insert table" }));
+      await waitFor(() => expect(onChange).toHaveBeenCalled());
+      const serialized = String(onChange.mock.calls.at(-1)?.[0]);
+      expect(serialized).toContain('src="bifrost-attachment:image-1"');
+      expect(serialized).not.toContain("blob:hydrated-preview");
+      expect(serialized).not.toContain("data:image/");
+
+      unmount();
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:hydrated-preview");
+    } finally {
+      Object.defineProperty(URL, "createObjectURL", { configurable: true, value: originalCreate });
+      Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: originalRevoke });
+    }
+  });
+
+  it("keeps quarantined or foreign managed images unavailable without downloading them", async () => {
+    managedImageMocks.get.mockResolvedValue({ id: "image-1", data: { organization_id: "org-2", quarantined: true, storage_path: "org-2/secret.png", storage_location: "docs-attachments" } });
+    const { container } = render(<RichEditor label="Content" organizationId="org-1" value={'<p><img src="bifrost-attachment:image-1" alt="Network map"></p>'} onChange={vi.fn()} />);
+
+    await waitFor(() => expect(container.querySelector("img")).not.toBeNull());
+    const image = container.querySelector("img")!;
+    await waitFor(() => expect(image).toHaveAttribute("alt", "Network map — image unavailable"));
+    expect(image).not.toHaveAttribute("src", "bifrost-attachment:image-1");
+    expect(managedImageMocks.get).toHaveBeenCalledWith("docs-attachments", "image-1", "org-1");
+    expect(managedImageMocks.download).not.toHaveBeenCalled();
+    expect(container.querySelector('img[src^="bifrost-"]')).toBeNull();
   });
 
   it("uploads a dropped image once through the uploader", async () => {

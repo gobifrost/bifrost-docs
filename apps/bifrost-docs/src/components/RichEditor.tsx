@@ -8,6 +8,7 @@ import { TableRow } from "@tiptap/extension-table-row";
 import { useEditor, EditorContent, type Editor } from "@tiptap/react";
 import Image from "@tiptap/extension-image";
 import StarterKit from "@tiptap/starter-kit";
+import { files, tables } from "bifrost";
 import {
   Bold,
   Code,
@@ -31,6 +32,57 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/ds-utils";
 import { richImageError } from "@/lib/rich-image";
+
+const MANAGED_IMAGE_REFERENCE = /^bifrost-(?:attachment|pending):[^\s"'<>]+$/;
+const MANAGED_ATTACHMENT_REFERENCE = /^bifrost-attachment:([^\s"'<>]+)$/;
+const MANAGED_IMAGE_ATTRIBUTE = /\b(?:src|data-src)\s*=\s*(["'])(bifrost-(?:attachment|pending):[^\s"'<>]+)\1/gi;
+const MANAGED_IMAGE_PLACEHOLDER = "about:blank#bifrost-image-";
+
+function imagePlaceholder(reference: string) {
+  return `${MANAGED_IMAGE_PLACEHOLDER}${encodeURIComponent(reference)}`;
+}
+
+function managedImageReferences(html: string) {
+  const references = new Set<string>();
+  for (const match of html.matchAll(MANAGED_IMAGE_ATTRIBUTE)) references.add(match[2]);
+  return references;
+}
+
+function editorHtmlForManagedImages(html: string, previews: Map<string, string>) {
+  return html.replace(MANAGED_IMAGE_ATTRIBUTE, (_match, quote: string, reference: string) => {
+    const preview = previews.get(reference) ?? imagePlaceholder(reference);
+    previews.set(reference, preview);
+    return `src=${quote}${preview}${quote}`;
+  });
+}
+
+function serializedManagedImageHtml(html: string, previews: ReadonlyMap<string, string>) {
+  let serialized = html;
+  for (const [reference, preview] of previews) serialized = serialized.split(preview).join(reference);
+  return serialized;
+}
+
+function unavailableImageAlt(alt: string | null | undefined) {
+  const label = alt?.trim() || "Image";
+  return label.endsWith(" — image unavailable") ? label : `${label} — image unavailable`;
+}
+
+function revokeObjectUrl(url: string) {
+  if (typeof URL.revokeObjectURL === "function") URL.revokeObjectURL(url);
+}
+
+function replaceEditorImageSource(editor: Editor, previousSource: string, source: string, markUnavailable = false) {
+  let transaction = editor.state.tr;
+  editor.state.doc.descendants((node, position) => {
+    if (node.type.name !== "image" || node.attrs.src !== previousSource) return;
+    transaction = transaction.setNodeMarkup(position, node.type, {
+      ...node.attrs,
+      src: source,
+      ...(markUnavailable ? { alt: unavailableImageAlt(node.attrs.alt) } : {}),
+    }, node.marks);
+  });
+  if (transaction.docChanged) editor.view.dispatch(transaction);
+}
 
 function ToolButton({
   editor,
@@ -127,18 +179,36 @@ export function RichEditor({
   onChange,
   placeholder = "Start writing...",
   onImageUpload,
+  organizationId,
 }: {
   label: string;
   value: string;
   onChange: (html: string) => void;
   placeholder?: string;
   onImageUpload?: (file: File) => Promise<string>;
+  organizationId?: string;
 }) {
   const previewMap = useRef(new Map<string, string>());
+  const objectUrls = useRef(new Set<string>());
+  const hydrationVersion = useRef(0);
+  const previousOrganizationId = useRef(organizationId);
+  const suppressUpdate = useRef(false);
   const uploadRef = useRef(onImageUpload);
   const [imageError, setImageError] = useState("");
   const [imageBusy, setImageBusy] = useState(false);
   uploadRef.current = onImageUpload;
+  const rememberPreview = (reference: string, preview: string) => {
+    const previous = previewMap.current.get(reference);
+    if (previous && objectUrls.current.delete(previous)) revokeObjectUrl(previous);
+    previewMap.current.set(reference, preview);
+    objectUrls.current.add(preview);
+  };
+  const releasePreview = (reference: string) => {
+    const preview = previewMap.current.get(reference);
+    if (preview && objectUrls.current.delete(preview)) revokeObjectUrl(preview);
+    previewMap.current.delete(reference);
+  };
+  const initialContent = editorHtmlForManagedImages(value, previewMap.current);
   const insertImageFiles = async (view: Editor["view"], files: File[]) => {
     const upload = uploadRef.current;
     if (!upload || !files.length) return;
@@ -148,10 +218,11 @@ export function RichEditor({
     try {
       for (const file of files) {
         const src = await upload(file);
+        if (!MANAGED_IMAGE_REFERENCE.test(src)) throw new Error("The image upload did not return a managed attachment reference.");
         // The DOM renders a local preview; onUpdate replaces it with the
         // attachment reference before draft content is persisted.
         const preview = URL.createObjectURL(file);
-        previewMap.current.set(src, preview);
+        rememberPreview(src, preview);
         view.dispatch(view.state.tr.replaceSelectionWith(view.state.schema.nodes.image.create({ src: preview })));
       }
     } catch (uploadError) {
@@ -172,15 +243,11 @@ export function RichEditor({
         TableCell,
         Placeholder.configure({ placeholder }),
       ],
-      content: value,
+      content: initialContent,
       editable: true,
       immediatelyRender: false,
       onUpdate: ({ editor: updated }) => {
-        let html = updated.getHTML();
-        for (const [src, preview] of previewMap.current.entries()) {
-          html = html.split(preview).join(src);
-        }
-        onChange(html);
+        if (!suppressUpdate.current) onChange(serializedManagedImageHtml(updated.getHTML(), previewMap.current));
       },
       editorProps: {
         attributes: { "aria-label": label },
@@ -198,10 +265,70 @@ export function RichEditor({
   );
 
   useEffect(() => {
-    if (editor && editor.getHTML() !== value && !editor.isFocused) {
-      editor.commands.setContent(value, false);
+    if (!editor) return;
+    if (previousOrganizationId.current !== organizationId) {
+      for (const reference of [...previewMap.current.keys()]) releasePreview(reference);
+      previousOrganizationId.current = organizationId;
     }
-  }, [editor, value]);
+    if (serializedManagedImageHtml(editor.getHTML(), previewMap.current) !== value && !editor.isFocused) {
+      suppressUpdate.current = true;
+      editor.commands.setContent(editorHtmlForManagedImages(value, previewMap.current), false);
+      suppressUpdate.current = false;
+    }
+    const currentReferences = managedImageReferences(value);
+    for (const reference of [...previewMap.current.keys()]) {
+      if (!currentReferences.has(reference)) releasePreview(reference);
+    }
+  }, [editor, organizationId, value]);
+
+  useEffect(() => {
+    if (!editor) return;
+    const version = hydrationVersion.current + 1;
+    hydrationVersion.current = version;
+    let active = true;
+    const attachmentReferences = [...managedImageReferences(value)].flatMap((reference) => {
+      const match = reference.match(MANAGED_ATTACHMENT_REFERENCE);
+      return match ? [{ reference, attachmentId: match[1] }] : [];
+    });
+    const canApply = () => active && hydrationVersion.current === version;
+    const unavailable = (reference: string) => {
+      if (!canApply()) return;
+      const preview = previewMap.current.get(reference);
+      if (!preview) return;
+      suppressUpdate.current = true;
+      replaceEditorImageSource(editor, preview, preview, true);
+      suppressUpdate.current = false;
+    };
+    if (!organizationId) {
+      attachmentReferences.forEach(({ reference }) => unavailable(reference));
+      return () => { active = false; };
+    }
+    attachmentReferences.forEach(({ reference, attachmentId }) => {
+      const existing = previewMap.current.get(reference);
+      if (existing && objectUrls.current.has(existing)) return;
+      tables.get("docs-attachments", attachmentId, organizationId).then((row) => {
+        const data = row?.data ?? {};
+        const path = typeof data.storage_path === "string" ? data.storage_path : "";
+        const location = typeof data.storage_location === "string" ? data.storage_location : "";
+        if (data.quarantined === true || data.organization_id !== organizationId || !path.startsWith(`${organizationId}/`) || !location) {
+          unavailable(reference);
+          return undefined;
+        }
+        return files.download(path, { location, scope: organizationId });
+      }).then((blob) => {
+        if (!blob || !canApply()) return;
+        const previous = previewMap.current.get(reference);
+        if (!previous) return;
+        const preview = URL.createObjectURL(blob);
+        if (!canApply()) { revokeObjectUrl(preview); return; }
+        rememberPreview(reference, preview);
+        suppressUpdate.current = true;
+        replaceEditorImageSource(editor, previous, preview);
+        suppressUpdate.current = false;
+      }).catch(() => unavailable(reference));
+    });
+    return () => { active = false; };
+  }, [editor, organizationId, value]);
 
   useEffect(() => {
     if (!editor) return;
@@ -221,12 +348,11 @@ export function RichEditor({
   }, [editor]);
 
   useEffect(() => {
-    const previews = previewMap.current;
     return () => {
-      if (typeof URL.revokeObjectURL === "function") {
-        previews.forEach((url) => URL.revokeObjectURL(url));
-      }
-      previews.clear();
+      hydrationVersion.current += 1;
+      objectUrls.current.forEach(revokeObjectUrl);
+      objectUrls.current.clear();
+      previewMap.current.clear();
     };
   }, []);
 

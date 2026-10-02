@@ -556,3 +556,152 @@ def test_http_gzip_is_decoded_before_file_validation_and_storage(monkeypatch: An
         size, digest, verified = asyncio.run(copy())
         assert (size, digest, verified) == (len(payload), hashlib.sha256(payload).hexdigest(), True)
         assert uploaded == [payload]
+
+
+def test_file_copy_maps_a_source_fetch_read_timeout_to_a_safe_gateway_error(monkeypatch: Any) -> None:
+    real_client = httpx.AsyncClient
+    created: list[Any] = []
+
+    class SourceTimeoutClient:
+        def __init__(self, **kwargs: Any) -> None:
+            self.timeout = kwargs["timeout"]
+            self.closed = False
+            created.append(self)
+
+        def build_request(self, *args: Any, **kwargs: Any) -> httpx.Request:
+            return httpx.Request(*args, **kwargs)
+
+        async def send(self, request: httpx.Request, **_: Any) -> httpx.Response:
+            raise httpx.ReadTimeout("source body stalled", request=request)
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    async def copy() -> None:
+        async with real_client(transport=httpx.MockTransport(lambda request: httpx.Response(200))) as raw_client:
+            client = ITGlueClient("test-key", base_url="https://api.itglue.test", client=raw_client)
+            await client.stream_to_signed_url(
+                "https://api.itglue.test/download/secret-source",
+                "https://storage.test/upload/secret-destination",
+            )
+
+    monkeypatch.setattr("modules.itglue_api.httpx.AsyncClient", SourceTimeoutClient)
+    with pytest.raises(ITGlueError) as exc_info:
+        asyncio.run(copy())
+
+    assert exc_info.value.status_code == 504
+    assert "timeout" in str(exc_info.value).lower()
+    assert "secret-source" not in str(exc_info.value)
+    assert "secret-destination" not in str(exc_info.value)
+    assert "test-key" not in str(exc_info.value)
+    assert len(created) == 1 and created[0].closed
+    assert created[0].timeout.connect == 20.0
+    assert created[0].timeout.read == 120.0
+    assert created[0].timeout.write == 120.0
+    assert created[0].timeout.pool == 20.0
+
+
+def test_file_copy_maps_midstream_read_and_destination_write_failures_and_closes_clients(monkeypatch: Any) -> None:
+    real_client = httpx.AsyncClient
+
+    class StallingStream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield b"source bytes"
+            raise httpx.ReadTimeout("source body stalled")
+
+    def run_failure(destination_fails: bool) -> tuple[ITGlueError, list[Any]]:
+        created: list[Any] = []
+
+        class TransferClient:
+            def __init__(self, **kwargs: Any) -> None:
+                self.closed = False
+                self.timeout = kwargs["timeout"]
+                created.append(self)
+
+            async def __aenter__(self) -> "TransferClient":
+                return self
+
+            async def __aexit__(self, *_: object) -> None:
+                await self.aclose()
+
+            def build_request(self, *args: Any, **kwargs: Any) -> httpx.Request:
+                return httpx.Request(*args, **kwargs)
+
+            async def send(self, request: httpx.Request, **_: Any) -> httpx.Response:
+                stream: httpx.AsyncByteStream = StaticSourceStream(b"source bytes") if destination_fails else StallingStream()
+                return httpx.Response(200, headers={"Content-Length": "12"}, stream=stream, request=request)
+
+            async def put(self, url: str, *, content: Any, **_: Any) -> httpx.Response:
+                async for _ in content:
+                    break
+                if destination_fails:
+                    raise httpx.WriteTimeout("destination stalled", request=httpx.Request("PUT", url))
+                return httpx.Response(200, request=httpx.Request("PUT", url))
+
+            async def aclose(self) -> None:
+                self.closed = True
+
+        async def copy() -> None:
+            async with real_client(transport=httpx.MockTransport(lambda request: httpx.Response(200))) as raw_client:
+                client = ITGlueClient("test-key", base_url="https://api.itglue.test", client=raw_client)
+                await client.stream_to_signed_url("https://api.itglue.test/download/1", "https://storage.test/upload/1", size_bytes=12)
+
+        monkeypatch.setattr("modules.itglue_api.httpx.AsyncClient", TransferClient)
+        with pytest.raises(ITGlueError) as exc_info:
+            asyncio.run(copy())
+        return exc_info.value, created
+
+    midstream_error, midstream_clients = run_failure(destination_fails=False)
+    destination_error, destination_clients = run_failure(destination_fails=True)
+
+    assert midstream_error.status_code == 504
+    assert destination_error.status_code == 504
+    assert all(client.closed for client in midstream_clients)
+    assert all(client.closed for client in destination_clients)
+
+
+def test_file_copy_remeasure_timeout_closes_initial_source_and_destination_clients(monkeypatch: Any) -> None:
+    real_client = httpx.AsyncClient
+    created: list[Any] = []
+    source_requests = 0
+
+    class TransferClient:
+        def __init__(self, **_: Any) -> None:
+            self.closed = False
+            created.append(self)
+
+        async def __aenter__(self) -> "TransferClient":
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            await self.aclose()
+
+        def build_request(self, *args: Any, **kwargs: Any) -> httpx.Request:
+            return httpx.Request(*args, **kwargs)
+
+        async def send(self, request: httpx.Request, **_: Any) -> httpx.Response:
+            nonlocal source_requests
+            source_requests += 1
+            if source_requests == 2:
+                raise httpx.ReadTimeout("remeasure source stalled", request=request)
+            return httpx.Response(200, headers={"Content-Length": "11"}, stream=StaticSourceStream(b"ten-bytes!"), request=request)
+
+        async def put(self, url: str, **_: Any) -> httpx.Response:
+            return httpx.Response(200, request=httpx.Request("PUT", url))
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    async def copy() -> None:
+        async with real_client(transport=httpx.MockTransport(lambda request: httpx.Response(200))) as raw_client:
+            client = ITGlueClient("test-key", base_url="https://api.itglue.test", client=raw_client)
+            await client.stream_to_signed_url("https://api.itglue.test/download/1", "https://storage.test/upload/1", size_bytes=11)
+
+    monkeypatch.setattr("modules.itglue_api.httpx.AsyncClient", TransferClient)
+    with pytest.raises(ITGlueError) as exc_info:
+        asyncio.run(copy())
+
+    assert exc_info.value.status_code == 504
+    assert source_requests == 2
+    assert len(created) == 3
+    assert all(client.closed for client in created)

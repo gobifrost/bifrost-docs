@@ -106,5 +106,5 @@ See [the cutover runbook](docs/CUTOVER_RUNBOOK.md) before any live migration.
 The legacy CSV export is replaced by Bifrost's operator-managed Solution full
 backup; it is not exposed as a Docs app feature. Select configs, secrets,
 table data, and files, then verify export warnings. Current platform export
-limits are 50,000 rows per table and 1,000 files per Solution; a backup that
-hits those limits is not a complete disaster-recovery copy.
+captures all registered managed files and preserves table document IDs. Tables
+above 50,000 rows fail closed; use a larger recovery path for that scope.

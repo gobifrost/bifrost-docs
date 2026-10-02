@@ -17,6 +17,7 @@ import httpx
 
 _HTML_SIGNATURE_BYTES = 1024
 _HTML_SIGNATURES = (b"<!doctype html", b"<html", b"<head", b"<body")
+_TRANSFER_TIMEOUT = httpx.Timeout(connect=20.0, read=120.0, write=120.0, pool=20.0)
 
 
 class ITGlueError(RuntimeError):
@@ -29,6 +30,13 @@ class ITGlueError(RuntimeError):
 
 class SizeMismatchError(ITGlueError):
     """Declared file size disagreed with the transferred body (stale metadata)."""
+
+
+def _safe_transfer_request_error(exc: httpx.RequestError) -> ITGlueError:
+    """Classify stream transport failures without exposing signed URLs or bodies."""
+    if isinstance(exc, httpx.TimeoutException):
+        return ITGlueError("[xfer-v7] File transfer timeout", status_code=504)
+    return ITGlueError("[xfer-v7] File transfer network request failed", status_code=503)
 
 
 @dataclass(frozen=True)
@@ -259,50 +267,53 @@ class ITGlueClient:
         The stored row keeps both the declared and actual byte counts with
         ``size_verified=False``.
         """
-        attempt = await self._fetch_response(source_url)
         try:
+            attempt = await self._fetch_response(source_url)
             try:
-                transferred, digest = await self._forward_file_response(
-                    attempt.response, destination_url, content_type=content_type,
-                    size_bytes=size_bytes, chunk_size=chunk_size,
-                )
-                return transferred, digest, size_bytes is None or transferred == size_bytes
-            except (httpx.LocalProtocolError, httpcore.LocalProtocolError, h11.LocalProtocolError, SizeMismatchError) as first_exc:
-                # The body disagreed with the declared size — or with the
-                # source's own response headers when no metadata size exists.
-                # Measure the source body (still bounded-memory: stream, hash,
-                # discard), then PUT with the measured length.
-                measured, measured_digest = await self._measure_source(
-                    attempt.resolved_source, attempt.source_headers,
-                    expected_content_type=content_type,
-                    declared_size=size_bytes, chunk_size=chunk_size,
-                )
-                await attempt.response.aclose()
-                second = await self._fetch_response(
-                    source_url, resolved=attempt.resolved_source, headers=attempt.source_headers
-                )
                 try:
                     transferred, digest = await self._forward_file_response(
-                        second.response, destination_url, content_type=content_type,
-                        size_bytes=measured, chunk_size=chunk_size,
+                        attempt.response, destination_url, content_type=content_type,
+                        size_bytes=size_bytes, chunk_size=chunk_size,
                     )
-                except (httpx.LocalProtocolError, httpcore.LocalProtocolError, h11.LocalProtocolError, SizeMismatchError) as second_exc:
-                    raise ITGlueError(
-                        "[xfer-v7] File transfer failed after remeasuring "
-                        f"(metadata_bytes={size_bytes}, measured_bytes={measured}, "
-                        f"first_error={type(first_exc).__name__}, "
-                        f"retry_error={type(second_exc).__name__})"
-                    ) from second_exc
-                finally:
-                    await second.aclose()
-                if digest != measured_digest:
-                    raise ITGlueError(
-                        "[xfer-v7] File transfer retry body changed after measurement "
-                        f"(measured_bytes={measured}, retry_bytes={transferred})"
+                    return transferred, digest, size_bytes is None or transferred == size_bytes
+                except (httpx.LocalProtocolError, httpcore.LocalProtocolError, h11.LocalProtocolError, SizeMismatchError) as first_exc:
+                    # The body disagreed with the declared size — or with the
+                    # source's own response headers when no metadata size exists.
+                    # Measure the source body (still bounded-memory: stream, hash,
+                    # discard), then PUT with the measured length.
+                    measured, measured_digest = await self._measure_source(
+                        attempt.resolved_source, attempt.source_headers,
+                        expected_content_type=content_type,
+                        declared_size=size_bytes, chunk_size=chunk_size,
                     )
-                return transferred, digest, False
-        finally:
-            await attempt.aclose()
+                    await attempt.response.aclose()
+                    second = await self._fetch_response(
+                        source_url, resolved=attempt.resolved_source, headers=attempt.source_headers
+                    )
+                    try:
+                        transferred, digest = await self._forward_file_response(
+                            second.response, destination_url, content_type=content_type,
+                            size_bytes=measured, chunk_size=chunk_size,
+                        )
+                    except (httpx.LocalProtocolError, httpcore.LocalProtocolError, h11.LocalProtocolError, SizeMismatchError) as second_exc:
+                        raise ITGlueError(
+                            "[xfer-v7] File transfer failed after remeasuring "
+                            f"(metadata_bytes={size_bytes}, measured_bytes={measured}, "
+                            f"first_error={type(first_exc).__name__}, "
+                            f"retry_error={type(second_exc).__name__})"
+                        ) from second_exc
+                    finally:
+                        await second.aclose()
+                    if digest != measured_digest:
+                        raise ITGlueError(
+                            "[xfer-v7] File transfer retry body changed after measurement "
+                            f"(measured_bytes={measured}, retry_bytes={transferred})"
+                        )
+                    return transferred, digest, False
+            finally:
+                await attempt.aclose()
+        except httpx.RequestError as exc:
+            raise _safe_transfer_request_error(exc) from exc
 
     async def _fetch_response(
         self,
@@ -327,7 +338,7 @@ class ITGlueClient:
                 == (api_origin.scheme, api_origin.netloc)
                 else {}
             )
-        source_client = httpx.AsyncClient(timeout=None, follow_redirects=False)
+        source_client = httpx.AsyncClient(timeout=_TRANSFER_TIMEOUT, follow_redirects=False)
         try:
             for _ in range(5):
                 request = source_client.build_request(
@@ -441,7 +452,7 @@ class ITGlueClient:
             actual_size = _as_int(source.headers.get("Content-Length"))
         if actual_size is not None:
             headers["Content-Length"] = str(actual_size)
-        async with httpx.AsyncClient(timeout=None, follow_redirects=False) as destination_client:
+        async with httpx.AsyncClient(timeout=_TRANSFER_TIMEOUT, follow_redirects=False) as destination_client:
             response = await destination_client.put(destination_url, headers=headers, content=chunks())
             try:
                 if not response.is_success:

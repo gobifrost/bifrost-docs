@@ -4,14 +4,18 @@ import { useLocation } from "react-router-dom";
 import { organizationTargetMode } from "@/lib/organization-target";
 
 export type DocsOrganization = { id: string; name: string };
+export type DocsOrganizationViewer = { is_superuser?: boolean; organization_id?: string | null };
 const STORAGE_KEY = "bifrost-docs-org";
 function readStored(): string {
   try { return window.localStorage.getItem(STORAGE_KEY) ?? ""; } catch { return ""; }
 }
-function useOrganizationState() {
+function useOrganizationState(viewer?: DocsOrganizationViewer | null) {
   const { orgScope, authedFetch } = useBifrostContext();
   const { pathname } = useLocation();
-  const mode = organizationTargetMode(orgScope);
+  const identityScope = viewer && !viewer.is_superuser ? viewer.organization_id : null;
+  const mode = organizationTargetMode(orgScope || identityScope);
+  const awaitingViewer = viewer === null;
+  const missingCustomerScope = Boolean(viewer && !viewer.is_superuser && !identityScope && !orgScope);
   const fixedId = mode.kind === "fixed" ? mode.organizationId : "";
   const [organizations, setOrganizations] = useState<DocsOrganization[]>([]);
   const [selection, setSelection] = useState(readStored);
@@ -21,6 +25,12 @@ function useOrganizationState() {
   const fetchRef = useRef(authedFetch);
   fetchRef.current = authedFetch;
   useEffect(() => {
+    if (awaitingViewer || missingCustomerScope) {
+      setOrganizations([]);
+      setLoading(awaitingViewer);
+      setError(missingCustomerScope ? "Your Bifrost account has no assigned organization." : "");
+      return;
+    }
     if (fixedId) {
       // Customer scopes arrive from the host SDK and are already authoritative.
       // The organization directory is platform-admin-only, so never use it to
@@ -51,7 +61,7 @@ function useOrganizationState() {
       if (active) { setError(loadError instanceof Error ? loadError.message : String(loadError)); setLoading(false); }
     });
     return () => { active = false; };
-  }, [fixedId, attempt]);
+  }, [fixedId, attempt, awaitingViewer, missingCustomerScope]);
   const routeId = /^\/org\/([^/]+)/.exec(pathname)?.[1];
   // A deep link owns the visual filter synchronously; Bifrost still authorizes every query.
   const organizationId = fixedId || (routeId ? decodeURIComponent(routeId) : pathname.startsWith("/global") ? "" : selection);
@@ -69,8 +79,8 @@ function useOrganizationState() {
 }
 type OrganizationState = ReturnType<typeof useOrganizationState>;
 const OrganizationContext = createContext<OrganizationState | null>(null);
-export function DocsOrganizationsProvider({ children }: { children: ReactNode }) {
-  const state = useOrganizationState();
+export function DocsOrganizationsProvider({ children, viewer }: { children: ReactNode; viewer?: DocsOrganizationViewer | null }) {
+  const state = useOrganizationState(viewer);
   return createElement(OrganizationContext.Provider, { value: state }, children);
 }
 export function useDocsOrganizations(): OrganizationState {

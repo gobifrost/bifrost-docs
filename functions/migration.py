@@ -44,7 +44,7 @@ FINDINGS_TABLE = "docs-reconciliation-findings"
 DOCUMENTS_TABLE = "docs-documents"
 DOCUMENT_FOLDERS_TABLE = "docs-document-folders"
 FILE_ORG_GRANTS_TABLE = "docs-file-org-grants"
-RUNTIME_REVISION = "2026-10-02-child-files-images-v3"
+RUNTIME_REVISION = "2026-10-02-record-checkpoints-v4"
 TRANSFER_VERSION = "decoded-body-v2"
 RUN_REF = "functions/migration.py::docs_migration_run"
 ACTIVE_STATUSES = {"queued", "running", "cancelling"}
@@ -2295,6 +2295,20 @@ async def _lease_owned(run_id: str, lease_id: str) -> bool:
     return True
 
 
+async def _record_checkpoint(
+    run_id: str, lease_id: str, counters: dict[str, int]
+) -> dict[str, Any] | None:
+    """Stop between records while keeping the current page available for replay."""
+    _, current = await _get_run(run_id)
+    if current.get("lease_id") != lease_id:
+        return {"run_id": run_id, "status": "superseded"}
+    if current.get("cancel_requested"):
+        await _update_run(run_id, {"status": "cancelled", "completed_at": _now(), "counts": counters})
+        return {"run_id": run_id, "status": "cancelled", "counts": counters}
+    await _update_run(run_id, {"lease_heartbeat_at": _now(), "counts": counters})
+    return None
+
+
 async def _item_counts(run_id: str) -> dict[str, int]:
     return {
         status: await tables.count(ITEMS_TABLE, where={"run_id": run_id, "status": status})
@@ -2381,6 +2395,9 @@ async def docs_migration_run(run_id: str) -> dict[str, Any]:
                                 if not await _lease_owned(run_id, lease_id):
                                     return {"run_id": run_id, "status": "superseded"}
                                 for source in page.records:
+                                    stopped = await _record_checkpoint(run_id, lease_id, counters)
+                                    if stopped is not None:
+                                        return stopped
                                     result = await _process_resource(
                                         client,
                                         run_id,
@@ -2422,6 +2439,9 @@ async def docs_migration_run(run_id: str) -> dict[str, Any]:
                             if not await _lease_owned(run_id, lease_id):
                                 return {"run_id": run_id, "status": "superseded"}
                             for source in page.records:
+                                stopped = await _record_checkpoint(run_id, lease_id, counters)
+                                if stopped is not None:
+                                    return stopped
                                 result = await _process_resource(
                                     client,
                                     run_id,

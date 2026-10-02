@@ -134,8 +134,9 @@ The system remains correct if a worker stops between any two resources.
 ## Backup and recovery boundary
 
 Recovery uses Bifrost platform full backup rather than an app export. A backup is
-bounded to 50,000 rows per table and 1,000 managed files, and its restore artifact is
-available for seven days. Those limits must cover the selected cutover scope; a
+captures all registered managed files and preserves document IDs. Exports fail
+closed above 50,000 rows per table; the restore artifact is available for seven
+days. Verify the selected scope is supported; a
 restore rehearsal must also confirm that the restored IT Glue Integration credential
 is present and can authenticate before it is relied on for migration recovery. This
 is a documented recovery requirement, not a live-verified result.
