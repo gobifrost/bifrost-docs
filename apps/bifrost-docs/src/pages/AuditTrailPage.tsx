@@ -1,6 +1,9 @@
 import { useEffect, useState } from "react";
 import { tables } from "bifrost";
 import { BfAlert } from "@/components/bifrost/BfAlert";
+import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
+import { BfTextField } from "@/components/bifrost/BfField";
+import { BfButton } from "@/components/bifrost/BfButton";
 import { BfChip } from "@/components/bifrost/BfChip";
 import { BfDataTable, type BfDataColumn } from "@/components/bifrost/BfDataTable";
 
@@ -28,7 +31,11 @@ const columns: Array<BfDataColumn<Row>> = [
   { id: "when", header: "Occurred", accessor: (row) => timeLabel(row.occurred_at), width: "18%" },
 ];
 
-export function AuditTrailPage() {
+export function AuditTrailPage({ global = false }: { global?: boolean }) {
+  const { organizationId } = useDocsOrganizations();
+  const scope = global ? "" : organizationId;
+  const [search, setSearch] = useState("");
+  const [refresh, setRefresh] = useState(0);
   const [page, setPage] = useState(1);
   const [state, setState] = useState<{ rows: Row[]; total: number; loading: boolean; error: Error | null }>({
     rows: [],
@@ -41,7 +48,7 @@ export function AuditTrailPage() {
     let active = true;
     setState((current) => ({ ...current, loading: true, error: null }));
     tables
-      .query("docs-audit-events", { limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, order_by: "occurred_at", order_dir: "desc" })
+      .query("docs-audit-events", { where: { ...(scope ? { organization_id: scope } : {}), ...(search.trim() ? { event_type: { $ilike: `%${search.trim()}%` } } : {}) }, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, order_by: "occurred_at", order_dir: "desc" })
       .then((result) => {
         if (!active) return;
         const documents = Array.isArray(result.documents) ? result.documents : [];
@@ -58,22 +65,23 @@ export function AuditTrailPage() {
     return () => {
       active = false;
     };
-  }, [page]);
+  }, [page, scope, search, refresh]);
 
   return (
     <div className="docs-page">
       <section className="page-heading">
         <div>
           <p className="section-kicker">Activity</p>
-          <h1>Audit trail</h1>
+          <h1>{global ? "Global audit trail" : "Audit trail"}</h1>
           <p>Migration runs, documentation changes, and attachment actions in your Bifrost scope.</p>
         </div>
         <div className="scope-note">
           <BfChip>Policy-scoped</BfChip>
         </div>
       </section>
+      <div className="flex flex-wrap gap-3 items-end"><BfTextField label="Filter events" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Search event types…" /><BfButton variant="secondary" onClick={() => setRefresh((value) => value + 1)}>Refresh</BfButton></div>
       {state.error ? (
-        <BfAlert tone="danger" title="Audit trail could not load">{state.error.message}</BfAlert>
+        <BfAlert tone="danger" title="Audit trail could not load">{state.error.message}<BfButton variant="secondary" onClick={() => setRefresh((value) => value + 1)}>Retry</BfButton></BfAlert>
       ) : (
         <BfDataTable
           rows={state.rows}

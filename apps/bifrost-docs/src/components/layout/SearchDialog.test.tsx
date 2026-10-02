@@ -1,0 +1,33 @@
+import "@testing-library/jest-dom/vitest";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SearchDialog } from "./SearchDialog";
+const mocks = vi.hoisted(() => ({ query: vi.fn(), scope: { organizationId: "org-1", mode: { kind: "fixed" as "fixed" | "picker" }, organizations: [{ id: "org-1", name: "Contoso" }] } }));
+vi.mock("bifrost", () => ({ tables: { query: mocks.query } }));
+vi.mock("./useDocsOrganizations", () => ({ useDocsOrganizations: () => mocks.scope }));
+afterEach(cleanup);
+beforeEach(() => { mocks.scope.mode.kind = "fixed"; mocks.query.mockReset().mockImplementation(async (table, params) => table === "docs-documents" && params.where.content ? { documents: [{ id: "doc-1", data: { name: "Runbook", organization_id: "org-1", content: "<p>Find printer setup</p>" } }], total: 1 } : { documents: [], total: 0 }); });
+function openSearch() { render(<MemoryRouter><SearchDialog open onOpenChange={vi.fn()} /></MemoryRouter>); fireEvent.change(screen.getByLabelText("Search query"), { target: { value: "printer" } }); }
+describe("catalog search", () => {
+ it("finds body-only matches, groups them, and scopes every fixed-tenant query", async () => {
+  openSearch(); const link = await screen.findByRole("link", { name: "Runbook Contoso" });
+  expect(link).toHaveAttribute("href", "/org/org-1/documents/doc-1");
+  expect(mocks.query.mock.calls.every(([, params]) => params.where.organization_id === "org-1")).toBe(true);
+  expect(mocks.query.mock.calls.filter(([table]) => table === "docs-passwords").every(([, params]) => !params.where.password && !params.where.value)).toBe(true);
+  fireEvent.click(screen.getByRole("button", { name: "Preview Runbook" }));
+  expect(screen.getByText("Find printer setup")).toBeInTheDocument();
+ });
+ it("allows provider global search without carrying the prior tenant filter", async () => {
+  mocks.scope.mode.kind = "picker"; openSearch();
+  fireEvent.click(screen.getByRole("button", { name: "Contoso" }));
+  await waitFor(() => expect(mocks.query).toHaveBeenCalled());
+  expect(mocks.query.mock.calls.every(([, params]) => params.where.organization_id === undefined)).toBe(true);
+ });
+ it("reports a failed resource query without pretending there are no records", async () => {
+  mocks.query.mockRejectedValue(new Error("Disconnected")); openSearch();
+  expect(await screen.findByText("Some results could not load")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  expect(screen.queryByText("No matching records.")).not.toBeInTheDocument();
+ });
+});

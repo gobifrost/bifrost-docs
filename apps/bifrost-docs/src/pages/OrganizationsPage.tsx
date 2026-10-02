@@ -3,13 +3,15 @@ import { useNavigate } from "react-router-dom";
 import { Building2 } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { BfAlert } from "@/components/bifrost/BfAlert";
+import { BfButton } from "@/components/bifrost/BfButton";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
 
 /** Read-only organization directory. Management stays in Bifrost. */
 export function OrganizationsPage() {
   const navigate = useNavigate();
-  const { organizations, setOrganizationId, loading } = useDocsOrganizations();
+  const { organizations, setOrganizationId, loading, error, retry } = useDocsOrganizations();
   const [search, setSearch] = useState("");
 
   const matches = organizations.filter((org) =>
@@ -32,7 +34,7 @@ export function OrganizationsPage() {
         aria-label="Search organizations"
         className="max-w-md"
       />
-      {loading ? (
+      {error ? <BfAlert tone="danger" title="Organizations could not load">{error}<BfButton variant="secondary" onClick={retry}>Retry</BfButton></BfAlert> : loading ? (
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" aria-label="Loading organizations">
           {[0, 1, 2, 3, 4, 5].map((key) => (
             <Skeleton key={key} className="h-24 w-full" />
@@ -52,7 +54,7 @@ export function OrganizationsPage() {
               type="button"
               onClick={() => {
                 setOrganizationId(org.id);
-                navigate("/");
+                navigate(`/org/${org.id}`);
               }}
               className="rounded-[var(--bf-radius-surface)] text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--bf-primary)]"
             >

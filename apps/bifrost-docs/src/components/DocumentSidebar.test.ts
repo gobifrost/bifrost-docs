@@ -1,0 +1,158 @@
+import "@testing-library/jest-dom/vitest";
+import { createElement, Fragment } from "react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router-dom";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { buildFolderTree, canMoveFolder, DocumentSidebar } from "./DocumentSidebar";
+
+const mocks = vi.hoisted(() => ({
+  query: vi.fn(),
+  mutate: vi.fn(),
+}));
+
+vi.mock("bifrost", () => ({
+  tables: { query: mocks.query },
+  useWorkflowMutation: (reference: string) => ({
+    mutate: (values: unknown) => mocks.mutate(reference, values),
+  }),
+}));
+
+vi.mock("@/components/layout/useDocsOrganizations", () => ({
+  useDocsOrganizations: () => ({
+    organizationId: "org-acme",
+    selected: { id: "org-acme", name: "Acme" },
+  }),
+}));
+
+const folders = [
+  { id: "folder-runbooks", data: { name: "Runbooks", parent_id: "" } },
+  { id: "folder-network", data: { name: "Network", parent_id: "folder-runbooks" } },
+  { id: "folder-operations", data: { name: "Operations", parent_id: "" } },
+];
+const documents = [
+  { id: "document-network", data: { name: "Network runbook", folder_id: "folder-runbooks", source_system: "bifrost", status: "draft" } },
+  { id: "document-wifi", data: { name: "Wi-Fi setup", folder_id: "folder-network", source_system: "bifrost", status: "draft" } },
+  { id: "document-audit", data: { name: "Audit checklist", folder_id: "", source_system: "bifrost", status: "draft" } },
+];
+
+function renderSidebar() {
+  return render(createElement(
+    MemoryRouter,
+    { initialEntries: ["/org/org-acme/documents"] },
+    createElement(Fragment, null,
+      createElement(DocumentSidebar, { selectedFolderId: null, onSelect: vi.fn(), canWrite: true }),
+      createElement(LocationProbe),
+    ),
+  ));
+}
+
+function LocationProbe() {
+  const location = useLocation();
+  return createElement("output", { "data-testid": "location" }, location.pathname);
+}
+
+afterEach(() => {
+  cleanup();
+  mocks.query.mockReset();
+  mocks.mutate.mockReset();
+});
+
+describe("document folder tree helpers", () => {
+  it("keeps cyclic and orphaned folders reachable without creating recursive children", () => {
+    const roots = buildFolderTree([
+      { id: "a", name: "Alpha", parentId: "b" },
+      { id: "b", name: "Beta", parentId: "a" },
+      { id: "orphan", name: "Orphan", parentId: "missing" },
+      { id: "root", name: "Root", parentId: "" },
+      { id: "child", name: "Child", parentId: "root" },
+    ]);
+
+    expect(roots.map((node) => node.id)).toEqual(["a", "b", "orphan", "root"]);
+    expect(roots.find((node) => node.id === "root")?.children.map((node) => node.id)).toEqual(["child"]);
+  });
+
+  it("does not allow a folder to move into itself or one of its descendants", () => {
+    const rows = [
+      { id: "parent", name: "Parent", parentId: "" },
+      { id: "child", name: "Child", parentId: "parent" },
+      { id: "other", name: "Other", parentId: "" },
+    ];
+
+    expect(canMoveFolder(rows, "parent", "parent")).toBe(false);
+    expect(canMoveFolder(rows, "parent", "child")).toBe(false);
+    expect(canMoveFolder(rows, "parent", "other")).toBe(true);
+  });
+});
+
+describe("DocumentSidebar document navigation", () => {
+  function mockDocumentTree() {
+    mocks.query.mockImplementation((table: string) => Promise.resolve({
+      documents: table === "docs-document-folders" ? folders : documents,
+    }));
+  }
+
+  it("shows scoped documents in folders and filters by document title", async () => {
+    mockDocumentTree();
+    renderSidebar();
+
+    expect(await screen.findByRole("button", { name: "Network runbook" })).toBeInTheDocument();
+    expect(mocks.query).toHaveBeenCalledWith("docs-documents", expect.objectContaining({
+      where: { organization_id: "org-acme" },
+    }));
+
+    fireEvent.change(screen.getByLabelText("Filter documents"), { target: { value: "audit" } });
+
+    expect(screen.getByRole("button", { name: "Audit checklist" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Network runbook" })).not.toBeInTheDocument();
+  });
+
+  it("keeps documents in nested folders instead of flattening them into their parent", async () => {
+    mockDocumentTree();
+    renderSidebar();
+
+    expect(await screen.findByRole("button", { name: "Wi-Fi setup" })).toBeInTheDocument();
+  });
+
+  it("opens an organization-scoped document route from the sidebar", async () => {
+    mockDocumentTree();
+    renderSidebar();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Network runbook" }));
+
+    expect(screen.getByTestId("location")).toHaveTextContent("/org/org-acme/documents/document-network");
+  });
+
+  it("moves a document with an accessible menu without loading its body separately", async () => {
+    mockDocumentTree();
+    renderSidebar();
+
+    await screen.findByRole("button", { name: "Network runbook" });
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Network runbook" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Move to Operations" }));
+
+    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith(
+      "functions/authoring.py::docs_update_draft",
+      { document_id: "document-network", folder_id: "folder-operations" },
+    ));
+  });
+
+  it("moves a dragged folder through the existing scoped folder workflow", async () => {
+    mockDocumentTree();
+    renderSidebar();
+
+    const source = await screen.findByRole("button", { name: "Runbooks" });
+    const destination = screen.getByRole("button", { name: "Operations" });
+    const transfer = {
+      effectAllowed: "",
+      setData: vi.fn(),
+      getData: vi.fn(() => JSON.stringify({ kind: "folder", id: "folder-runbooks" })),
+    };
+    fireEvent.dragStart(source, { dataTransfer: transfer });
+    fireEvent.drop(destination, { dataTransfer: transfer });
+
+    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith(
+      "functions/folders.py::docs_move_document_folder",
+      { folder_id: "folder-runbooks", parent_id: "folder-operations" },
+    ));
+  });
+});

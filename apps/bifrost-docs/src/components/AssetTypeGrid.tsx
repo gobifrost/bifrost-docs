@@ -3,7 +3,11 @@ import { Link } from "react-router-dom";
 import { Layers } from "lucide-react";
 import { tables } from "bifrost";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
+import { BfAlert } from "@/components/bifrost/BfAlert";
+import { BfButton } from "@/components/bifrost/BfButton";
 import { Skeleton } from "@/components/ui/skeleton";
+import { loadTableCounts, queryAllPages, type TableQuery } from "@/lib/table-query";
 
 export type AssetTypeSummary = { id: string; name: string; fields: number; assets: number };
 
@@ -13,43 +17,48 @@ function fieldCount(data: Record<string, unknown>): number {
 
 /** Card grid of flexible asset types, mirroring the original assets index. */
 export function AssetTypeGrid({ onSelect }: { onSelect: (typeId: string) => void }) {
+  const { organizationId } = useDocsOrganizations();
+  const [error, setError] = useState("");
+  const [refresh, setRefresh] = useState(0);
   const [types, setTypes] = useState<AssetTypeSummary[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     let active = true;
-    tables
-      .query("docs-flexible-asset-types", { limit: 200, order_by: "name", order_dir: "asc" })
-      .then(async (result) => {
-        const rows = (Array.isArray(result.documents) ? result.documents : []).map((doc) => ({
+    setLoading(true); setError("");
+    setTypes([]);
+    queryAllPages(
+      tables.query as TableQuery,
+      "docs-flexible-asset-types",
+      { order_by: "name", order_dir: "asc", where: organizationId ? { organization_id: organizationId } : undefined },
+      { isCurrent: () => active },
+    )
+      .then(async (documents) => {
+        if (!active || documents === null) return;
+        const rows = documents.map((doc) => ({
           id: doc.id,
           name: typeof doc.data?.name === "string" && doc.data.name ? doc.data.name : doc.id,
           fields: fieldCount(doc.data ?? {}),
-        }));
-        const counts = await Promise.all(
-          rows.map(async (row) => {
-            try {
-              const counted = await tables.query("docs-flexible-assets", {
-                where: { flexible_asset_type_id: row.id },
-                limit: 1,
-              });
-              return Number(counted.total) || 0;
-            } catch {
-              return 0;
-            }
-          }),
+        })).sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
+        const counts = await loadTableCounts(
+          tables.query as TableQuery,
+          rows.map((row) => ({
+            key: row.id,
+            table: "docs-flexible-assets",
+            where: { flexible_asset_type_id: row.id, ...(organizationId ? { organization_id: organizationId } : {}) },
+          })),
         );
         if (!active) return;
-        setTypes(rows.map((row, index) => ({ ...row, assets: counts[index] ?? 0 })));
+        setTypes(rows.map((row) => ({ ...row, assets: counts[row.id] })));
         setLoading(false);
       })
-      .catch(() => {
-        if (active) setLoading(false);
+      .catch((failure) => {
+        if (active) { setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
       });
     return () => {
       active = false;
     };
-  }, []);
+  }, [organizationId, refresh]);
 
   if (loading) {
     return (
@@ -61,6 +70,7 @@ export function AssetTypeGrid({ onSelect }: { onSelect: (typeId: string) => void
     );
   }
 
+  if (error) return <BfAlert tone="danger" title="Asset types could not load">{error}<BfButton variant="secondary" onClick={() => setRefresh((value) => value + 1)}>Retry</BfButton></BfAlert>;
   if (types.length === 0) {
     return <p className="text-sm text-muted-foreground">No flexible asset types were imported for this scope.</p>;
   }

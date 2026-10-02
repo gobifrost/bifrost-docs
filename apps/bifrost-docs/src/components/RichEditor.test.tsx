@@ -51,6 +51,49 @@ describe("RichEditor", () => {
     }
   });
 
+  it("uploads a dropped image once through the uploader", async () => {
+    const onChange = vi.fn();
+    const onImageUpload = vi.fn().mockResolvedValue("bifrost-attachment:dropped-1");
+    const createObjectURL = vi.fn(() => "blob:dropped-preview");
+    const original = URL.createObjectURL;
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createObjectURL });
+    try {
+      const { container } = render(<RichEditor label="Content" value="<p>Drop target</p>" onChange={onChange} onImageUpload={onImageUpload} />);
+      const target = (await screen.findByText("Drop target")).closest(".tiptap")!;
+      const originalElementFromPoint = document.elementFromPoint;
+      Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => target });
+      const file = new File(["fake-png-bytes"], "dropped.png", { type: "image/png" });
+      const drop = new Event("drop", { bubbles: true, cancelable: true });
+      Object.defineProperty(drop, "dataTransfer", { value: { files: [file], types: ["Files"], getData: () => "" } });
+      fireEvent(target, drop);
+
+      await waitFor(() => expect(onImageUpload).toHaveBeenCalledTimes(1));
+      expect(onImageUpload).toHaveBeenCalledWith(file);
+      expect(container.querySelectorAll('img[src^="blob:"]')).toHaveLength(1);
+      Object.defineProperty(document, "elementFromPoint", { configurable: true, value: originalElementFromPoint });
+    } finally {
+      Object.defineProperty(URL, "createObjectURL", { configurable: true, value: original });
+    }
+  });
+
+  it("rejects unsafe dropped images before upload", async () => {
+    const onImageUpload = vi.fn().mockResolvedValue("bifrost-attachment:svg-1");
+    render(<RichEditor label="Content" value="<p>Drop target</p>" onChange={vi.fn()} onImageUpload={onImageUpload} />);
+    const target = (await screen.findByText("Drop target")).closest(".tiptap")!;
+    const originalElementFromPoint = document.elementFromPoint;
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => target });
+    const file = new File(["<svg />"], "unsafe.svg", { type: "image/svg+xml" });
+    const drop = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(drop, "dataTransfer", { value: { files: [file], types: ["Files"], getData: () => "" } });
+    try {
+      fireEvent(target, drop);
+      expect(await screen.findByRole("alert")).toHaveTextContent("PNG, JPEG, GIF, WebP, or AVIF");
+      expect(onImageUpload).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(document, "elementFromPoint", { configurable: true, value: originalElementFromPoint });
+    }
+  });
+
   it("ignores pastes without image files", async () => {
     const onChange = vi.fn();
     const onImageUpload = vi.fn().mockResolvedValue("bifrost-attachment:pasted-1");

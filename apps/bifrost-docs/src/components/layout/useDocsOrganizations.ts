@@ -1,95 +1,67 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBifrostContext } from "bifrost";
+import { useLocation } from "react-router-dom";
 import { organizationTargetMode } from "@/lib/organization-target";
 
 export type DocsOrganization = { id: string; name: string };
-
 const STORAGE_KEY = "bifrost-docs-org";
-
 function readStored(): string {
-  try {
-    return window.localStorage.getItem(STORAGE_KEY) ?? "";
-  } catch {
-    return "";
-  }
+  try { return window.localStorage.getItem(STORAGE_KEY) ?? ""; } catch { return ""; }
 }
-
-/** Bifrost organizations visible to the viewer, plus a persisted selection. */
-export function useDocsOrganizations() {
+function useOrganizationState() {
   const { orgScope, authedFetch } = useBifrostContext();
+  const { pathname } = useLocation();
   const mode = organizationTargetMode(orgScope);
   const [organizations, setOrganizations] = useState<DocsOrganization[]>([]);
-  const [organizationId, setOrganizationIdState] = useState(() =>
-    mode.kind === "fixed" ? mode.organizationId : readStored(),
-  );
-  const [loading, setLoading] = useState(mode.kind !== "fixed");
+  const [selection, setSelection] = useState(readStored);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const loadedKey = useRef<string | null>(mode.kind === "fixed" ? `fixed:${mode.organizationId}` : null);
-
+  const [attempt, setAttempt] = useState(0);
+  const fetchRef = useRef(authedFetch);
+  fetchRef.current = authedFetch;
+  const fixedId = mode.kind === "fixed" ? mode.organizationId : "";
   useEffect(() => {
-    if (mode.kind === "fixed") {
-      setOrganizationIdState(mode.organizationId);
-      setLoading(false);
-      return;
-    }
-    // Load once per scope: an unstable fetch function must not refetch forever.
-    const key = "picker";
-    if (loadedKey.current === key) return;
     let active = true;
-    setLoading(true);
-    authedFetch("/api/organizations")
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`Unable to load organizations (${response.status}).`);
-        return response.json() as Promise<unknown>;
-      })
-      .then((response) => {
-        if (!active) return;
-        loadedKey.current = key;
-        const items = Array.isArray(response) ? response : [];
-        const available = items
-          .map((item): DocsOrganization | null => {
-            if (!item || typeof item !== "object") return null;
-            const value = item as Record<string, unknown>;
-            const id = typeof value.id === "string" ? value.id : "";
-            return id ? { id, name: typeof value.name === "string" && value.name ? value.name : id } : null;
-          })
-          .filter((item): item is DocsOrganization => item !== null);
-        // Idempotent updates: a fresh-but-equal list must not retrigger renders.
-        setOrganizations((current) =>
-          JSON.stringify(current) === JSON.stringify(available) ? current : available,
-        );
-        setOrganizationIdState((current) => {
-          if (current && available.some((org) => org.id === current)) return current;
-          const stored = readStored();
-          if (stored && available.some((org) => org.id === stored)) return stored;
-          return "";
-        });
-        setLoading(false);
-      })
-      .catch((loadError: unknown) => {
-        if (active) {
-          setError(loadError instanceof Error ? loadError.message : String(loadError));
-          setLoading(false);
-        }
+    setLoading(true); setError("");
+    fetchRef.current("/api/organizations").then(async (response) => {
+      if (!response.ok) throw new Error(`Unable to load organizations (${response.status}).`);
+      return response.json() as Promise<unknown>;
+    }).then((response) => {
+      if (!active) return;
+      const rows = Array.isArray(response) ? response : [];
+      const available = rows.flatMap((item): DocsOrganization[] => {
+        if (!item || typeof item !== "object") return [];
+        const value = item as Record<string, unknown>;
+        if (typeof value.id !== "string" || !value.id || (fixedId && value.id !== fixedId)) return [];
+        return [{ id: value.id, name: typeof value.name === "string" && value.name ? value.name : value.id }];
       });
-    return () => {
-      active = false;
-    };
-  }, [authedFetch, mode.kind, mode.kind === "fixed" ? mode.organizationId : ""]);
-
-  const setOrganizationId = useCallback(
-    (id: string) => {
-      setOrganizationIdState(id);
-      try {
-        if (id) window.localStorage.setItem(STORAGE_KEY, id);
-        else window.localStorage.removeItem(STORAGE_KEY);
-      } catch {
-        /* persistence is best-effort */
-      }
-    },
-    [],
-  );
-
-  const selected = organizations.find((org) => org.id === organizationId) ?? null;
-  return { mode, organizations, organizationId, selected, setOrganizationId, loading, error };
+      setOrganizations(available);
+      setSelection((current) => current && available.some((org) => org.id === current) ? current : "");
+      setLoading(false);
+    }).catch((loadError: unknown) => {
+      if (active) { setError(loadError instanceof Error ? loadError.message : String(loadError)); setLoading(false); }
+    });
+    return () => { active = false; };
+  }, [fixedId, attempt]);
+  const routeId = /^\/org\/([^/]+)/.exec(pathname)?.[1];
+  // A deep link owns the visual filter synchronously; Bifrost still authorizes every query.
+  const organizationId = fixedId || (routeId ? decodeURIComponent(routeId) : pathname.startsWith("/global") ? "" : selection);
+  const setOrganizationId = useCallback((id: string) => {
+    if (fixedId && id !== fixedId) return;
+    setSelection(id);
+    try { if (id) window.localStorage.setItem(STORAGE_KEY, id); else window.localStorage.removeItem(STORAGE_KEY); } catch { /* best effort */ }
+  }, [fixedId]);
+  const selected = organizations.find((org) => org.id === organizationId) ?? (fixedId && fixedId === organizationId ? { id: fixedId, name: "Your organization" } : null);
+  return useMemo(() => ({ mode, organizations, organizationId, selected, setOrganizationId, loading, error, retry: () => setAttempt((value) => value + 1) }), [mode.kind, fixedId, organizations, organizationId, selected, setOrganizationId, loading, error]);
+}
+type OrganizationState = ReturnType<typeof useOrganizationState>;
+const OrganizationContext = createContext<OrganizationState | null>(null);
+export function DocsOrganizationsProvider({ children }: { children: ReactNode }) {
+  const state = useOrganizationState();
+  return createElement(OrganizationContext.Provider, { value: state }, children);
+}
+export function useDocsOrganizations(): OrganizationState {
+  const state = useContext(OrganizationContext);
+  if (!state) throw new Error("Docs organization selection requires DocsOrganizationsProvider.");
+  return state;
 }

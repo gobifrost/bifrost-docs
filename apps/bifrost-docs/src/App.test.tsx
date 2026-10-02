@@ -82,11 +82,44 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(screen.queryByRole("button", { name: /upload attachment/i })).not.toBeInTheDocument();
   });
 
+  it("provides a phone-friendly document section jump", async () => {
+    mocks.get.mockResolvedValue({ id: "document-1", data: { name: "Runbook", content: "<h2>Install agent</h2><p>Steps</p>", source_system: "bifrost", status: "draft", organization_id: "org-1", restricted: false } });
+    renderApp("/org/org-1/documents/document-1");
+
+    expect(await screen.findByText("Jump to section")).toBeInTheDocument();
+    const mobileNav = screen.getByRole("navigation", { name: "Document sections" });
+    expect(within(mobileNav).getByRole("link", { name: "Install agent" })).toHaveAttribute("href", "#doc-heading-1-install-agent");
+  });
+
+  it("quarantines unverifiable attachments instead of offering a download", async () => {
+    mocks.query.mockImplementation(async (table: string) => table === "docs-attachments"
+      ? { documents: [{ id: "attachment-bad", data: { file_name: "example.pem", content_type: "application/x-pem", size_bytes: 19419, quarantined: true, integrity_error: "Stored content is HTML, not a PEM file." } }], total: 1 }
+      : { documents: [], total: 0 });
+    renderApp("/documents/document-1");
+
+    expect(await screen.findByText(/Quarantined: Stored content is HTML/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Download" })).not.toBeInTheDocument();
+  });
+
   it("hides catalog creation from readers", async () => {
     renderApp("/browse?type=documents");
 
     await screen.findByRole("heading", { name: "Browse and manage records" });
     expect(screen.queryByRole("button", { name: "New Document" })).not.toBeInTheDocument();
+  });
+
+  it("uses an organization-scoped folder picker for a new document draft", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
+    mocks.query.mockImplementation(async (table: string) => table === "docs-document-folders"
+      ? { documents: [{ id: "folder-1", data: { name: "Runbooks", organization_id: "org-1" } }], total: 1 }
+      : { documents: [], total: 0 });
+    renderApp("/org/org-1/documents/new");
+
+    const picker = await screen.findByRole("combobox", { name: "Document folder" });
+    expect(screen.queryByLabelText("Folder ID")).not.toBeInTheDocument();
+    fireEvent.click(picker);
+    fireEvent.click(await screen.findByRole("option", { name: "Runbooks" }));
+    expect(picker).toHaveTextContent("Runbooks");
   });
 
   it("renders the dashboard with quick links and counts", async () => {    mocks.query.mockImplementation(async () => ({ documents: [], total: 7 }));
@@ -116,6 +149,62 @@ describe("Bifrost Docs write access and confirmations", () => {
         expect.objectContaining({ where: expect.objectContaining({ folder_id: "folder-1" }) }),
       );
     });
+  });
+
+  it("scopes an organization configuration list and exposes named taxonomy filters", async () => {
+    mocks.query.mockImplementation(async (table: string) => {
+      if (table === "docs-configurations") return { documents: [{ id: "config-1", data: { name: "Edge firewall", configuration_type_name: "Firewall", configuration_status_name: "Active", organization_id: "org-1" } }], total: 1 };
+      if (table === "docs-configuration-types") return { documents: [{ id: "type-1", data: { name: "Firewall", active: true } }], total: 1 };
+      if (table === "docs-configuration-statuses") return { documents: [{ id: "status-1", data: { name: "Active", active: true } }], total: 1 };
+      return { documents: [], total: 0 };
+    });
+    renderApp("/org/org-1/configurations");
+
+    expect(await screen.findByRole("heading", { name: "Configurations" })).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Type" })).toHaveTextContent("Firewall");
+    await waitFor(() => expect(mocks.query).toHaveBeenCalledWith(
+      "docs-configurations",
+      expect.objectContaining({ where: expect.objectContaining({ organization_id: "org-1" }) }),
+    ));
+  });
+
+  it("sorts catalog pages through the table query before changing pages", async () => {
+    mocks.query.mockImplementation(async (table: string) => table === "docs-configurations"
+      ? { documents: [{ id: "config-1", data: { name: "Edge firewall", organization_id: "org-1" } }], total: 1 }
+      : { documents: [], total: 0 });
+    renderApp("/org/org-1/configurations");
+
+    await screen.findByText("Edge firewall");
+    mocks.query.mockClear();
+    fireEvent.click(screen.getByRole("button", { name: /Name/ }));
+    await waitFor(() => expect(mocks.query).toHaveBeenCalledWith(
+      "docs-configurations",
+      expect.objectContaining({ order_by: "name", order_dir: "asc" }),
+    ));
+  });
+
+  it("persists the legacy configuration metadata fields on creation", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
+    renderApp("/org/org-1/configurations");
+
+    fireEvent.click(await screen.findByRole("button", { name: "New configuration" }));
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Edge firewall" } });
+    fireEvent.change(screen.getByLabelText("Asset tag"), { target: { value: "IT-99" } });
+    fireEvent.change(screen.getByLabelText("IP address"), { target: { value: "10.0.0.1" } });
+    fireEvent.change(screen.getByLabelText("MAC address"), { target: { value: "00:11:22:33:44:55" } });
+    fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "Perimeter device" } });
+    fireEvent.click(screen.getByRole("button", { name: "Create record" }));
+
+    await waitFor(() => expect(mocks.insert).toHaveBeenCalledWith(
+      "docs-configurations",
+      expect.objectContaining({
+        organization_id: "org-1",
+        asset_tag: "IT-99",
+        ip_address: "10.0.0.1",
+        mac_address: "00:11:22:33:44:55",
+        notes: "Perimeter device",
+      }),
+    ));
   });
 
   it("shows flexible asset type cards before choosing a type", async () => {
@@ -149,7 +238,9 @@ describe("Bifrost Docs write access and confirmations", () => {
 
     await screen.findByText("Native runbook");
     fireEvent.click(screen.getByRole("checkbox", { name: "Select row native-document" }));
-    expect(screen.getByRole("checkbox", { name: "Select row source-document" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select row source-document" }));
+    expect(screen.getByRole("button", { name: "Archive selected" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select row source-document" }));
     fireEvent.click(screen.getByRole("button", { name: "Archive selected" }));
 
     const confirmation = await screen.findByRole("dialog", { name: "Archive selected documents?" });
@@ -159,6 +250,28 @@ describe("Bifrost Docs write access and confirmations", () => {
       "functions/document_mutations.py::docs_bulk_archive_documents",
       { document_ids: ["native-document"] },
     );
+  });
+
+  it("moves selected native drafts through the scoped folder picker", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
+    mocks.query.mockImplementation(async (table: string) => {
+      if (table === "docs-documents") return { documents: [{ id: "native-document", data: { name: "Native runbook", content: "Draft content", source_system: "bifrost", status: "draft", organization_id: "org-1", archived: false } }], total: 1 };
+      if (table === "docs-document-folders") return { documents: [{ id: "folder-2", data: { name: "Network", organization_id: "org-1" } }], total: 1 };
+      return { documents: [], total: 0 };
+    });
+    renderApp("/org/org-1/documents");
+
+    await screen.findByText("Native runbook");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select row native-document" }));
+    fireEvent.click(screen.getByRole("button", { name: "Move selected" }));
+    const confirmation = await screen.findByRole("dialog", { name: "Move selected documents?" });
+    fireEvent.click(within(confirmation).getByRole("combobox", { name: "Destination folder" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Network" }));
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Move 1 document" }));
+    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith(
+      "functions/authoring.py::docs_update_draft",
+      { document_id: "native-document", folder_id: "folder-2" },
+    ));
   });
 
   it("does not expose bulk actions for password metadata", async () => {
@@ -173,6 +286,24 @@ describe("Bifrost Docs write access and confirmations", () => {
     await screen.findByText("VPN account");
     expect(screen.queryByRole("button", { name: "Archive selected" })).not.toBeInTheDocument();
     expect(screen.queryByRole("checkbox", { name: "Select row password-metadata" })).not.toBeInTheDocument();
+  });
+
+  it("confirms a bounded configuration disable before table updates", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
+    mocks.query.mockImplementation(async (table: string) => table === "docs-configurations"
+      ? { documents: [{ id: "config-1", data: { name: "Edge firewall", organization_id: "org-1", is_enabled: true, source_system: "itglue" } }], total: 1 }
+      : { documents: [], total: 0 });
+    renderApp("/org/org-1/configurations");
+
+    await screen.findByText("Edge firewall");
+    expect(screen.getByRole("columnheader", { name: "Name" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select row config-1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Disable selected" }));
+    const confirmation = await screen.findByRole("dialog", { name: "Disable selected configurations?" });
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(within(confirmation).getByText(/IT Glue may overwrite/)).toBeInTheDocument();
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Disable 1 configuration" }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith("docs-configurations", "config-1", { is_enabled: false }));
   });
 
   it("requires an explicit confirmation before publishing a native draft", async () => {

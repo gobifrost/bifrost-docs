@@ -8,7 +8,7 @@ import { useDocsOrganizations } from "./useDocsOrganizations";
 
 export function OrgSelector() {
   const navigate = useNavigate();
-  const { organizations, organizationId, selected, setOrganizationId, loading } = useDocsOrganizations();
+  const { organizations, organizationId, selected, setOrganizationId, loading, mode, error, retry } = useDocsOrganizations();
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState("");
 
@@ -19,8 +19,8 @@ export function OrgSelector() {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="outline" role="combobox" aria-expanded={open} className="min-w-52 justify-between" disabled={loading}>
-          <span className="truncate">{selected ? selected.name : "Global View"}</span>
+        <Button variant="outline" role="combobox" aria-expanded={open} className="w-36 sm:w-52 justify-between" disabled={loading}>
+          <span className="truncate">{selected ? selected.name : organizationId ? "Organization" : "Global View"}</span>
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
@@ -31,10 +31,10 @@ export function OrgSelector() {
           onChange={(event) => setSearch(event.target.value)}
           placeholder="Search organizations..."
           aria-label="Search organizations"
-          className="mb-2 h-9 w-full rounded-[var(--bf-radius-control)] border border-[var(--bf-line)] bg-[var(--bf-paper)] px-3 text-sm outline-none placeholder:text-[var(--bf-text-muted)] focus:border-[var(--bf-primary)]"
+          className="mb-2 h-9 w-full rounded-[var(--bf-radius-control)] border border-[var(--bf-line)] bg-[var(--bf-paper)] px-3 text-sm outline-none placeholder:text-[var(--bf-muted)] focus:border-[var(--bf-primary)]"
         />
         <div className="max-h-64 overflow-y-auto" role="listbox">
-          <button
+          {mode.kind !== "fixed" && <button
             type="button"
             role="option"
             aria-selected={!organizationId}
@@ -51,7 +51,8 @@ export function OrgSelector() {
             <Globe className="h-4 w-4 shrink-0" />
             <span className="truncate">Global View</span>
             {!organizationId && <Check className="ml-auto h-4 w-4 shrink-0" />}
-          </button>
+          </button>}
+          {error && <div role="alert" className="p-2 text-sm">{error}<Button variant="outline" onClick={retry}>Retry</Button></div>}
           {matches.map((org) => (
             <button
               key={org.id}
@@ -65,7 +66,7 @@ export function OrgSelector() {
               onClick={() => {
                 setOrganizationId(org.id);
                 setOpen(false);
-                navigate("/");
+                navigate(`/org/${org.id}`);
               }}
             >
               <span className="truncate">{org.name}</span>

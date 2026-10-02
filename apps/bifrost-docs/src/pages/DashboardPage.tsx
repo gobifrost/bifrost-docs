@@ -7,6 +7,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
 import { readRecentRecords } from "@/components/layout/recentRecords";
+import { BfAlert } from "@/components/bifrost/BfAlert";
+import { BfButton } from "@/components/bifrost/BfButton";
+import { loadTableCounts, type TableQuery } from "@/lib/table-query";
 
 const QUICK_LINKS = [
   { kind: "documents", label: "Documents", icon: FileText, table: "docs-documents" },
@@ -25,37 +28,36 @@ const KIND_DETAIL_ROUTES: Record<string, string> = {
   "flexible-assets": "flexible-assets",
 };
 
-function useTotals() {
+function useTotals(organizationId: string) {
   const [totals, setTotals] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     let active = true;
-    Promise.all(
-      QUICK_LINKS.map(async (item) => {
-        try {
-          const result = await tables.query(item.table, { limit: 1 });
-          return [item.kind, Number(result.total) || 0] as const;
-        } catch {
-          return [item.kind, 0] as const;
-        }
-      }),
-    ).then((entries) => {
-      if (active) {
-        setTotals(Object.fromEntries(entries));
-        setLoading(false);
-      }
+    setTotals({}); setLoading(true); setError("");
+    loadTableCounts(
+      tables.query as TableQuery,
+      QUICK_LINKS.map(({ kind, table }) => ({ key: kind, table })),
+      organizationId ? { organization_id: organizationId } : undefined,
+    ).then((next) => {
+      if (active) { setTotals(next); setLoading(false); }
+    }).catch((failure: unknown) => {
+      if (active) { setTotals({}); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
     });
     return () => {
       active = false;
     };
-  }, []);
-  return { totals, loading };
+  }, [organizationId, refresh]);
+  return { totals, loading, error, retry: () => setRefresh((value) => value + 1) };
 }
 
 export function DashboardPage() {
-  const { organizations, selected } = useDocsOrganizations();
-  const { totals, loading } = useTotals();
-  const recent = readRecentRecords().filter((item) => KIND_DETAIL_ROUTES[item.kind]).slice(0, 8);
+  const { organizations, selected, organizationId } = useDocsOrganizations();
+  const { totals, loading, error, retry } = useTotals(organizationId);
+  const recent = readRecentRecords()
+    .filter((item) => KIND_DETAIL_ROUTES[item.kind] && (!organizationId || item.organizationId === organizationId))
+    .slice(0, 8);
 
   return (
     <div className="docs-page">
@@ -67,11 +69,13 @@ export function DashboardPage() {
         </div>
       </section>
 
+      {error && <BfAlert tone="danger" title="Dashboard counts could not load">{error}<div className="mt-2"><BfButton variant="secondary" onClick={retry}>Retry</BfButton></div></BfAlert>}
+
       <section aria-label="Quick links">
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           {QUICK_LINKS.map((item) => {
             const Icon = item.icon;
-            const href = item.href ?? `/browse?type=${item.kind}`;
+            const href = organizationId ? `/org/${organizationId}/${item.kind === "audit" ? "audit-trail" : item.kind === "flexible-assets" ? "assets" : item.kind}` : item.href ?? `/browse?type=${item.kind}`;
             return (
               <Link
                 key={item.kind}
@@ -86,8 +90,10 @@ export function DashboardPage() {
                   <CardContent>
                     {loading ? (
                       <Skeleton className="h-7 w-20" />
+                    ) : error ? (
+                      <p className="text-sm font-medium text-muted-foreground">Unavailable</p>
                     ) : (
-                      <p className="text-2xl font-semibold tabular-nums">{(totals[item.kind] ?? 0).toLocaleString()}</p>
+                      <p className="text-2xl font-semibold tabular-nums">{totals[item.kind].toLocaleString()}</p>
                     )}
                     <p className="text-xs text-muted-foreground">records in scope</p>
                   </CardContent>
@@ -100,8 +106,9 @@ export function DashboardPage() {
 
       <section aria-label="Organizations">
         <Card>
-          <CardHeader>
+          <CardHeader className="flex flex-row items-center justify-between gap-3">
             <CardTitle>Organizations</CardTitle>
+            {organizations.length > 8 && <Link to="/organizations" className="text-sm font-medium text-[var(--bf-primary)]">View all</Link>}
           </CardHeader>
           <CardContent>
             {organizations.length === 0 ? (
@@ -110,7 +117,7 @@ export function DashboardPage() {
               <ul className="grid gap-2 sm:grid-cols-2">
                 {organizations.slice(0, 8).map((org) => (
                   <li key={org.id} className="flex items-center justify-between gap-2 rounded-md border border-[var(--bf-line)] px-3 py-2 text-sm">
-                    <span className="truncate">{org.name}</span>
+                    <Link to={`/org/${org.id}`} className="truncate">{org.name}</Link>
                     {selected?.id === org.id && <Badge variant="secondary">Current</Badge>}
                   </li>
                 ))}

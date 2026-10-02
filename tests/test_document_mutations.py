@@ -99,6 +99,38 @@ def test_customer_cannot_update_another_tenant_document(monkeypatch) -> None:
         asyncio.run(document_mutations.docs_update_document("doc-1", "Title", "Content", None))
 
 
+def test_update_rejects_moving_an_existing_document_into_a_restricted_folder(monkeypatch) -> None:
+    document = {
+        "organization_id": "customer-a",
+        "source_system": "bifrost",
+        "source_id": "native-doc-1",
+        "name": "Draft",
+        "content": "Safe content",
+        "folder_id": None,
+        "restricted": False,
+    }
+
+    class Tables:
+        async def get(self, table, row_id, **kwargs):
+            if table == document_mutations.DOCUMENTS_TABLE:
+                return SimpleNamespace(id="doc-1", data=dict(document))
+            if table == document_mutations.FOLDERS_TABLE:
+                assert kwargs == {"scope": "customer-a"}
+                return SimpleNamespace(id="restricted-folder", data={"organization_id": "customer-a", "restricted": True})
+            raise AssertionError((table, row_id))
+
+        async def update(self, *_args, **_kwargs):
+            raise AssertionError("restricted folder move must not write the document")
+
+    _set_context(monkeypatch, org_id="customer-a")
+    monkeypatch.setattr(document_mutations, "tables", Tables())
+
+    with pytest.raises(document_mutations.UserError, match="restriction promotion"):
+        asyncio.run(
+            document_mutations.docs_update_document("doc-1", "New title", "New content", "restricted-folder")
+        )
+
+
 def test_update_rolls_back_presentation_fields_when_index_refresh_fails(monkeypatch) -> None:
     document = {
         "organization_id": "customer-a",
@@ -478,3 +510,30 @@ def test_bulk_archive_rejects_another_tenant_before_archiving_any_selection(monk
         )
 
     assert updates == []
+
+
+def test_folder_only_update_preserves_large_imported_content_and_provenance(monkeypatch):
+    original = {"organization_id": "customer-a", "name": "Original", "content": "x" * 40_000,
+                "rendered_content": "<p>Original rendering</p>", "source_system": "itglue",
+                "raw": {"id": "source-1"}, "folder_id": None}
+    updates = []
+
+    class Tables:
+        async def get(self, table, row_id, **kwargs):
+            data = original if table == document_mutations.DOCUMENTS_TABLE else {"organization_id": "customer-a"}
+            return SimpleNamespace(id=row_id, data=data)
+
+        async def update(self, table, row_id, data, **kwargs):
+            updates.append(dict(data))
+
+        async def insert(self, *args, **kwargs):
+            pass
+
+    async def sync(*args):
+        pass
+
+    _set_context(monkeypatch, org_id="customer-a")
+    monkeypatch.setattr(document_mutations, "tables", Tables())
+    monkeypatch.setattr(document_mutations, "sync_document_index", sync)
+    asyncio.run(document_mutations.docs_update_document("doc-1", folder_id="folder-1"))
+    assert updates == [{"folder_id": "folder-1"}]

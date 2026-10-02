@@ -30,6 +30,7 @@ import {
   Unlink,
 } from "lucide-react";
 import { cn } from "@/lib/ds-utils";
+import { richImageError } from "@/lib/rich-image";
 
 function ToolButton({
   editor,
@@ -62,9 +63,7 @@ function ToolButton({
   );
 }
 
-function Toolbar({ editor, onImageUpload, previewMap }: { editor: Editor; onImageUpload?: (file: File) => Promise<string>; previewMap: React.MutableRefObject<Map<string, string>> }) {
-  const [imageError, setImageError] = useState("");
-  const [imageBusy, setImageBusy] = useState(false);
+function Toolbar({ editor, onImageUpload, imageBusy, imageError, onInsertFile }: { editor: Editor; onImageUpload?: (file: File) => Promise<string>; imageBusy: boolean; imageError: string; onInsertFile: (file: File) => void }) {
   function pickImage() {
     const input = document.createElement("input");
     input.type = "file";
@@ -72,28 +71,7 @@ function Toolbar({ editor, onImageUpload, previewMap }: { editor: Editor; onImag
     input.onchange = async () => {
       const file = (input.files ?? [])[0];
       if (!file || !onImageUpload) return;
-      if (!file.type.startsWith("image/")) {
-        setImageError("Only image files can be inserted.");
-        return;
-      }
-      if (file.size > 5 * 1024 * 1024) {
-        setImageError("Images must be smaller than 5 MB.");
-        return;
-      }
-      setImageError("");
-      setImageBusy(true);
-      try {
-        const src = await onImageUpload(file);
-        // Show a session object URL while editing; the stored HTML keeps the
-        // attachment reference, rewritten on every change below.
-        const preview = URL.createObjectURL(file);
-        previewMap.current.set(src, preview);
-        editor.chain().focus().setImage({ src: preview }).run();
-      } catch (uploadError) {
-        setImageError(uploadError instanceof Error ? uploadError.message : String(uploadError));
-      } finally {
-        setImageBusy(false);
-      }
+      onInsertFile(file);
     };
     input.click();
   }
@@ -158,7 +136,30 @@ export function RichEditor({
 }) {
   const previewMap = useRef(new Map<string, string>());
   const uploadRef = useRef(onImageUpload);
+  const [imageError, setImageError] = useState("");
+  const [imageBusy, setImageBusy] = useState(false);
   uploadRef.current = onImageUpload;
+  const insertImageFiles = async (view: Editor["view"], files: File[]) => {
+    const upload = uploadRef.current;
+    if (!upload || !files.length) return;
+    const validationError = files.map(richImageError).find((error): error is string => Boolean(error));
+    if (validationError) { setImageError(validationError); return; }
+    setImageError(""); setImageBusy(true);
+    try {
+      for (const file of files) {
+        const src = await upload(file);
+        // The DOM renders a local preview; onUpdate replaces it with the
+        // attachment reference before draft content is persisted.
+        const preview = URL.createObjectURL(file);
+        previewMap.current.set(src, preview);
+        view.dispatch(view.state.tr.replaceSelectionWith(view.state.schema.nodes.image.create({ src: preview })));
+      }
+    } catch (uploadError) {
+      setImageError(uploadError instanceof Error ? uploadError.message : String(uploadError));
+    } finally {
+      setImageBusy(false);
+    }
+  };
   const editor = useEditor(
     {
       extensions: [
@@ -184,24 +185,11 @@ export function RichEditor({
       editorProps: {
         attributes: { "aria-label": label },
         handlePaste: (view, event) => {
-          const upload = uploadRef.current;
-          if (!upload) return false;
+          if (!uploadRef.current) return false;
           const files = Array.from(event.clipboardData?.files ?? []).filter((file) => file.type.startsWith("image/"));
           if (files.length === 0) return false;
           event.preventDefault();
-          void (async () => {
-            for (const file of files) {
-              if (file.size > 5 * 1024 * 1024) continue;
-              try {
-                const src = await upload(file);
-                const preview = URL.createObjectURL(file);
-                previewMap.current.set(src, preview);
-                view.dispatch(view.state.tr.replaceSelectionWith(view.state.schema.nodes.image.create({ src: preview })));
-              } catch {
-                /* per-file errors surface on the next toolbar upload; paste stays silent */
-              }
-            }
-          })();
+          void insertImageFiles(view, files);
           return true;
         },
       },
@@ -214,6 +202,23 @@ export function RichEditor({
       editor.commands.setContent(value, false);
     }
   }, [editor, value]);
+
+  useEffect(() => {
+    if (!editor) return;
+    const handleImageDrop = (event: DragEvent) => {
+      if (!uploadRef.current) return;
+      const files = Array.from(event.dataTransfer?.files ?? []).filter((file) => file.type.startsWith("image/"));
+      if (!files.length) return;
+      // Capture before ProseMirror parses the transfer so a local file never
+      // becomes a second browser-inserted image alongside the upload result.
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      void insertImageFiles(editor.view, files);
+    };
+    const dom = editor.view.dom;
+    dom.addEventListener("drop", handleImageDrop, true);
+    return () => dom.removeEventListener("drop", handleImageDrop, true);
+  }, [editor]);
 
   useEffect(() => {
     const previews = previewMap.current;
@@ -231,7 +236,7 @@ export function RichEditor({
       <span className="rich-editor-label" id="rich-editor-label">
         {label}
       </span>
-      <Toolbar editor={editor} onImageUpload={onImageUpload} previewMap={previewMap} />
+      <Toolbar editor={editor} onImageUpload={onImageUpload} imageBusy={imageBusy} imageError={imageError} onInsertFile={(file) => { void insertImageFiles(editor.view, [file]); }} />
       <EditorContent editor={editor} aria-labelledby="rich-editor-label" />
     </div>
   );

@@ -1,3 +1,4 @@
+import "./components.css";
 import { X } from "lucide-react";
 import type { ReactNode } from "react";
 import { useEffect, useId, useRef } from "react";

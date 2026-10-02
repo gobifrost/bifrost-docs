@@ -1,3 +1,4 @@
+import "./execution.css";
 import { useEffect, useId, useRef, useState } from "react";
 import { ArrowDown, Check, Circle, Square, Terminal, TriangleAlert, X } from "lucide-react";
 import { BfButton } from "./BfButton";

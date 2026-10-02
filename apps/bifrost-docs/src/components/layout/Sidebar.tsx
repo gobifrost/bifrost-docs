@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { NavLink } from "react-router-dom";
+import { NavLink, useLocation } from "react-router-dom";
 import {
   FileText,
   History,
@@ -17,8 +17,13 @@ import { cn } from "@/lib/ds-utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
+import { BfAlert } from "@/components/bifrost/BfAlert";
+import { BfButton } from "@/components/bifrost/BfButton";
+import { loadTableCounts, queryAllPages, type TableQuery } from "@/lib/table-query";
+import { useDocsOrganizations } from "./useDocsOrganizations";
 import { useSidebarCollapse } from "./useSidebarCollapse";
 import { ChevronDown } from "lucide-react";
 
@@ -31,58 +36,56 @@ const CORE_TABLES: Array<{ kind: string; table: string }> = [
   { kind: "configurations", table: "docs-configurations" },
 ];
 
-function useCoreCounts() {
+function useCoreCounts(organizationId: string) {
   const [counts, setCounts] = useState<SidebarCounts>({});
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     let active = true;
-    Promise.all(
-      CORE_TABLES.map(async ({ kind, table }) => {
-        try {
-          const result = await tables.query(table, { limit: 1 });
-          return [kind, Number(result.total) || 0] as const;
-        } catch {
-          return [kind, 0] as const;
-        }
-      }),
-    ).then((entries) => {
-      if (active) {
-        setCounts(Object.fromEntries(entries));
-        setLoading(false);
-      }
+    setCounts({}); setLoading(true); setError("");
+    loadTableCounts(
+      tables.query as TableQuery,
+      CORE_TABLES.map(({ kind, table }) => ({ key: kind, table })),
+      organizationId ? { organization_id: organizationId } : undefined,
+    )
+      .then((next) => { if (active) { setCounts(next); setLoading(false); } })
+      .catch((failure: unknown) => { if (active) { setCounts({}); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); } });
+    return () => {
+      active = false;
+    };
+  }, [organizationId, refresh]);
+  return { counts, loading, error, retry: () => setRefresh((value) => value + 1) };
+}
+
+function useAssetTypes(organizationId: string) {
+  const [types, setTypes] = useState<Array<{ id: string; name: string }>>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [refresh, setRefresh] = useState(0);
+  useEffect(() => {
+    let active = true;
+    setTypes([]); setLoading(true); setError("");
+    queryAllPages(
+      tables.query as TableQuery,
+      "docs-flexible-asset-types",
+      { order_by: "name", order_dir: "asc", where: organizationId ? { organization_id: organizationId } : undefined },
+      { isCurrent: () => active },
+    ).then((documents) => {
+      if (!active || documents === null) return;
+      setTypes(documents.map((doc) => ({
+        id: doc.id,
+        name: typeof doc.data?.name === "string" && doc.data.name ? doc.data.name : doc.id,
+      })).sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id)));
+      setLoading(false);
+    }).catch((failure: unknown) => {
+      if (active) { setTypes([]); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
     });
     return () => {
       active = false;
     };
-  }, []);
-  return { counts, loading };
-}
-
-function useAssetTypes() {
-  const [types, setTypes] = useState<Array<{ id: string; name: string }>>([]);
-  const [loading, setLoading] = useState(true);
-  useEffect(() => {
-    let active = true;
-    tables
-      .query("docs-flexible-asset-types", { limit: 100, order_by: "name", order_dir: "asc" })
-      .then((result) => {
-        if (!active) return;
-        setTypes(
-          (Array.isArray(result.documents) ? result.documents : []).map((doc) => ({
-            id: doc.id,
-            name: typeof doc.data?.name === "string" && doc.data.name ? doc.data.name : doc.id,
-          })),
-        );
-        setLoading(false);
-      })
-      .catch(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-  return { types, loading };
+  }, [organizationId, refresh]);
+  return { types, loading, error, retry: () => setRefresh((value) => value + 1) };
 }
 
 function NavItem({
@@ -100,15 +103,19 @@ function NavItem({
   onClick?: () => void;
   isCollapsed?: boolean;
 }) {
+  const { pathname, search } = useLocation();
+  const active = href.includes("?") ? `${pathname}${search}` === href : pathname === href || (href !== "/" && !/^\/org\/[^/]+$/.test(href) && pathname.startsWith(`${href}/`));
   const linkContent = (
     <NavLink
       to={href}
+      aria-current={active ? "page" : undefined}
+      aria-label={name}
       onClick={onClick}
-      className={({ isActive }) =>
+      className={() =>
         cn(
           "flex items-center rounded-md text-sm font-medium transition-colors",
           isCollapsed ? "justify-center px-2 py-2" : "justify-between gap-3 px-3 py-2",
-          isActive
+          active
             ? "bg-sidebar-accent text-sidebar-accent-foreground"
             : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
         )
@@ -190,17 +197,24 @@ export function Sidebar({
   setIsMobileMenuOpen: (open: boolean) => void;
   isAdmin: boolean;
 }) {
-  const { isCollapsed, toggle } = useSidebarCollapse();
-  const { counts, loading: countsLoading } = useCoreCounts();
-  const { types, loading: typesLoading } = useAssetTypes();
+  const { isCollapsed: desktopCollapsed, toggle } = useSidebarCollapse();
+  const [isMobile, setIsMobile] = useState(() => typeof window.matchMedia === "function" ? !window.matchMedia("(min-width: 1024px)").matches : false);
+  const isCollapsed = desktopCollapsed && !isMobile;
+  useEffect(() => {
+    if (typeof window.matchMedia !== "function") return;
+    const media = window.matchMedia("(min-width: 1024px)");
+    const update = () => { setIsMobile(!media.matches); if (media.matches) setIsMobileMenuOpen(false); };
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, [setIsMobileMenuOpen]);
+  const { organizationId } = useDocsOrganizations();
+  const href = (kind: string) => organizationId ? `/org/${organizationId}/${kind === "flexible-assets" ? "assets" : kind}` : `/global/${kind}`;
+  const { counts, loading: countsLoading, error: countsError, retry: retryCounts } = useCoreCounts(organizationId);
+  const { types, loading: typesLoading, error: typesError, retry: retryTypes } = useAssetTypes(organizationId);
   const closeMobileMenu = () => setIsMobileMenuOpen(false);
   const loading = countsLoading || typesLoading;
 
-  return (
-    <TooltipProvider>
-      {isMobileMenuOpen && (
-        <div className="fixed inset-0 bg-black/50 z-40 lg:hidden" onClick={closeMobileMenu} />
-      )}
+  const navigation = (
       <aside
         className={cn(
           "fixed lg:static inset-y-0 left-0 z-50 bg-sidebar border-r border-sidebar-border flex flex-col transition-all duration-300 lg:translate-x-0",
@@ -210,7 +224,7 @@ export function Sidebar({
       >
         <div className={cn("h-16 flex items-center border-b border-sidebar-border", isCollapsed ? "justify-center px-2" : "justify-between px-4")}>
           {!isCollapsed && (
-            <NavLink to="/" className="flex items-center gap-2 text-sm font-semibold text-sidebar-foreground">
+            <NavLink to="/" className="flex min-h-10 items-center gap-2 text-sm font-semibold text-sidebar-foreground">
               Bifrost Docs
             </NavLink>
           )}
@@ -231,13 +245,14 @@ export function Sidebar({
             <SidebarSkeleton />
           ) : (
             <div className="space-y-6">
-              <NavItem name="Home" href="/" icon={Home} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+              {countsError && <BfAlert tone="danger" title="Navigation counts could not load">{countsError}<div className="mt-2"><BfButton variant="secondary" onClick={retryCounts}>Retry</BfButton></div></BfAlert>}
+              <NavItem name="Home" href={organizationId ? `/org/${organizationId}` : "/"} icon={Home} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
               <NavSection title="Core" isCollapsed={isCollapsed}>
-                <NavItem name="Passwords" href="/browse?type=passwords" icon={KeyRound} count={counts.passwords} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-                <NavItem name="Locations" href="/browse?type=locations" icon={MapPin} count={counts.locations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-                <NavItem name="Documents" href="/browse?type=documents" icon={FileText} count={counts.documents} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-                <NavItem name="Configurations" href="/browse?type=configurations" icon={Server} count={counts.configurations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-                <NavItem name="Audit Trail" href="/audit-trail" icon={History} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                <NavItem name="Passwords" href={href("passwords")} icon={KeyRound} count={counts.passwords} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                <NavItem name="Locations" href={href("locations")} icon={MapPin} count={counts.locations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                <NavItem name="Documents" href={href("documents")} icon={FileText} count={counts.documents} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                <NavItem name="Configurations" href={href("configurations")} icon={Server} count={counts.configurations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                <NavItem name="Audit Trail" href={organizationId ? `/org/${organizationId}/audit-trail` : "/global/audit-trail"} icon={History} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
               </NavSection>
               {isAdmin && (
                 <NavSection title="Administration" isCollapsed={isCollapsed}>
@@ -247,11 +262,13 @@ export function Sidebar({
                 </NavSection>
               )}
               <NavSection title="Custom Assets" isCollapsed={isCollapsed}>
-                {types.length === 0 ? (
+                {typesError ? (
+                  !isCollapsed && <BfAlert tone="danger" title="Custom asset types could not load">{typesError}<div className="mt-2"><BfButton variant="secondary" onClick={retryTypes}>Retry</BfButton></div></BfAlert>
+                ) : types.length === 0 ? (
                   !isCollapsed && <div className="px-3 py-2 text-sm text-muted-foreground">No custom asset types</div>
                 ) : (
                   types.map((item) => (
-                    <NavItem key={item.id} name={item.name} href="/browse?type=flexible-assets" icon={Layers} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                    <NavItem key={item.id} name={item.name} href={organizationId ? `/org/${organizationId}/assets/${item.id}` : `/global/assets/${item.id}`} icon={Layers} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
                   ))
                 )}
               </NavSection>
@@ -259,6 +276,7 @@ export function Sidebar({
           )}
         </nav>
       </aside>
-    </TooltipProvider>
   );
+  if (isMobile) return <TooltipProvider><Dialog open={isMobileMenuOpen} onOpenChange={setIsMobileMenuOpen}><DialogContent showCloseButton={false} aria-describedby={undefined} className="left-0 top-0 h-full max-h-none w-64 max-w-[calc(100vw-3rem)] translate-x-0 translate-y-0 gap-0 p-0"><DialogTitle className="sr-only">Documentation navigation</DialogTitle>{navigation}</DialogContent></Dialog></TooltipProvider>;
+  return <TooltipProvider>{navigation}</TooltipProvider>;
 }

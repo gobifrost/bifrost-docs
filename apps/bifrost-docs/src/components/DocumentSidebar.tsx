@@ -1,165 +1,98 @@
-import { useEffect, useMemo, useState } from "react";
-import { FileText, Folder, FolderOpen } from "lucide-react";
-import { tables } from "bifrost";
+import { useCallback, useEffect, useMemo, useState, type DragEvent } from "react";
+import { useNavigate } from "react-router-dom";
+import { Check, FileText, Folder, FolderOpen, FolderPlus, Pencil, RefreshCw, X } from "lucide-react";
+import { tables, useWorkflowMutation } from "bifrost";
+import { BfAlert } from "@/components/bifrost/BfAlert";
+import { BfActionMenu } from "@/components/bifrost/BfActionMenu";
+import { BfButton } from "@/components/bifrost/BfButton";
+import { BfSelect, BfTextField } from "@/components/bifrost/BfField";
+import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
+import { documentMutationRefs } from "@/lib/editing";
 import { cn } from "@/lib/ds-utils";
 
-export type FolderNode = {
-  id: string;
-  name: string;
-  parentId: string;
-  children: FolderNode[];
-};
+export type FolderRow = { id: string; name: string; parentId: string; sourceSystem?: string };
+export type FolderNode = FolderRow & { children: FolderNode[] };
+type DocumentRow = { id: string; name: string; folderId: string; sourceSystem?: string; status?: string };
+type DraggedItem = { kind: "folder" | "document"; id: string };
+const PAGE_SIZE = 200;
+const DRAG_TYPE = "application/x-bifrost-docs-sidebar";
+const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-function buildTree(rows: Array<{ id: string; name: string; parentId: string }>): FolderNode[] {
-  const nodes = new Map<string, FolderNode>();
-  for (const row of rows) {
-    nodes.set(row.id, { id: row.id, name: row.name, parentId: row.parentId, children: [] });
-  }
+export function buildFolderTree(rows: FolderRow[]): FolderNode[] {
+  const nodes = new Map(rows.map((row) => [row.id, { ...row, children: [] as FolderNode[] }]));
   const roots: FolderNode[] = [];
   for (const node of nodes.values()) {
-    const parent = node.parentId ? nodes.get(node.parentId) : undefined;
-    if (parent && parent.id !== node.id) parent.children.push(node);
-    else roots.push(node);
+    const ancestors = new Set<string>([node.id]); let current = node.parentId; let broken = false;
+    while (current) { if (ancestors.has(current)) { broken = true; break; } ancestors.add(current); const parent = nodes.get(current); if (!parent) { broken = true; break; } current = parent.parentId; }
+    const parent = nodes.get(node.parentId);
+    if (parent && !broken) parent.children.push(node); else roots.push(node);
   }
-  const sortAll = (list: FolderNode[]) => {
-    list.sort((a, b) => a.name.localeCompare(b.name));
-    for (const node of list) sortAll(node.children);
-  };
-  sortAll(roots);
-  return roots;
+  const sort = (items: FolderNode[]) => { items.sort((a, b) => a.name.localeCompare(b.name)); items.forEach((item) => sort(item.children)); };
+  sort(roots); return roots;
 }
 
-function FolderItem({
-  node,
-  depth,
-  selectedId,
-  onSelect,
-}: {
-  node: FolderNode;
-  depth: number;
-  selectedId: string | null;
-  onSelect: (id: string | null) => void;
-}) {
-  const [open, setOpen] = useState(true);
-  const active = selectedId === node.id;
-  return (
-    <li>
-      <div className="flex items-center gap-1" style={{ paddingLeft: depth * 14 }}>
-        {node.children.length > 0 && (
-          <button
-            type="button"
-            aria-label={open ? `Collapse ${node.name}` : `Expand ${node.name}`}
-            aria-expanded={open}
-            onClick={() => setOpen((value) => !value)}
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-xs text-muted-foreground hover:text-foreground"
-          >
-            {open ? "▾" : "▸"}
-          </button>
-        )}
-        <button
-          type="button"
-          aria-current={active ? "true" : undefined}
-          onClick={() => onSelect(node.id)}
-          className={cn(
-            "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors",
-            active ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground" : "hover:bg-sidebar-accent",
-          )}
-        >
-          {active || open ? (
-            <FolderOpen className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          ) : (
-            <Folder className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          )}
-          <span className="truncate">{node.name}</span>
-        </button>
-      </div>
-      {open && node.children.length > 0 && (
-        <ul className="mt-0.5 space-y-0.5">
-          {node.children.map((child) => (
-            <FolderItem key={child.id} node={child} depth={depth + 1} selectedId={selectedId} onSelect={onSelect} />
-          ))}
-        </ul>
-      )}
-    </li>
-  );
+export function canMoveFolder(rows: FolderRow[], folderId: string, parentId: string): boolean {
+  if (!parentId) return true;
+  const parents = new Map(rows.map((row) => [row.id, row.parentId])); const seen = new Set<string>(); let current = parentId;
+  while (current) { if (current === folderId || seen.has(current)) return false; seen.add(current); current = parents.get(current) ?? ""; }
+  return true;
 }
 
-/** Folder hierarchy for migrated documents. Hierarchy is source-owned; no rename/move here. */
-export function DocumentSidebar({
-  selectedFolderId,
-  onSelect,
-}: {
-  selectedFolderId: string | null;
-  onSelect: (folderId: string | null) => void;
+const asRecord = (value: unknown): Record<string, unknown> => value && typeof value === "object" ? value as Record<string, unknown> : {};
+const docsFor = (documents: DocumentRow[], folderId: string) => documents.filter((document) => document.folderId === folderId);
+
+async function queryAll(table: string, organizationId: string): Promise<{ id: string; data: Record<string, unknown> }[]> {
+  const found: { id: string; data: Record<string, unknown> }[] = []; const seen = new Set<string>(); let offset = 0;
+  while (true) {
+    const result = await tables.query(table, { ...(organizationId ? { where: { organization_id: organizationId } } : {}), limit: PAGE_SIZE, offset, order_by: "name", order_dir: "asc" });
+    const page = Array.isArray(result.documents) ? result.documents : []; let added = 0;
+    for (const row of page) if (row && typeof row.id === "string" && row.id && !seen.has(row.id)) { seen.add(row.id); added += 1; found.push({ id: row.id, data: asRecord(row.data) }); }
+    if (page.length < PAGE_SIZE) return found;
+    if (!added) throw new Error(`Unable to finish loading ${table}; the next page repeated earlier records.`);
+    offset += page.length;
+  }
+}
+
+function parseDrag(event: DragEvent<HTMLElement>): DraggedItem | null {
+  try { const value = JSON.parse(event.dataTransfer.getData(DRAG_TYPE)) as Partial<DraggedItem>; return (value.kind === "folder" || value.kind === "document") && typeof value.id === "string" && value.id ? value as DraggedItem : null; } catch { return null; }
+}
+function beginDrag(event: DragEvent<HTMLElement>, value: DraggedItem) { event.dataTransfer.setData(DRAG_TYPE, JSON.stringify(value)); event.dataTransfer.effectAllowed = "move"; }
+function docPath(id: string, organizationId: string) { return organizationId ? `/org/${encodeURIComponent(organizationId)}/documents/${encodeURIComponent(id)}` : `/documents/${encodeURIComponent(id)}`; }
+
+function DocumentItem({ document, depth, canWrite, folders, onMove, onOpen }: { document: DocumentRow; depth: number; canWrite: boolean; folders: FolderRow[]; onMove: (document: DocumentRow, folderId: string) => void; onOpen: (document: DocumentRow) => void }) {
+  const items = [{ value: "move:", label: "Move to top level", disabled: !document.folderId }, ...folders.map((folder) => ({ value: `move:${folder.id}`, label: `Move to ${folder.name}`, disabled: folder.id === document.folderId }))];
+  return <li className="flex flex-wrap items-center gap-1" style={{ paddingLeft: Math.min(depth, 6) * 10 }}><button type="button" draggable={canWrite} onDragStart={(event) => beginDrag(event, { kind: "document", id: document.id })} onClick={() => onOpen(document)} className="flex min-h-9 min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-sidebar-accent"><FileText className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="truncate">{document.name}</span></button>{canWrite && <BfActionMenu label={`Actions for ${document.name}`} items={items} onSelect={(value) => onMove(document, value.slice(5))} />}{canWrite && document.sourceSystem === "itglue" && <p className="basis-full px-2 text-xs text-amber-700">IT Glue may overwrite a local move when the source changes.</p>}</li>;
+}
+
+function FolderItem({ node, rows, documents, depth, selectedId, filter, canWrite, onSelect, onRename, onMove, onMoveDocument, onOpenDocument, onDrop }: {
+  node: FolderNode; rows: FolderRow[]; documents: DocumentRow[]; depth: number; selectedId: string | null; filter: string; canWrite: boolean; onSelect: (id: string | null) => void; onRename: (node: FolderNode, name: string) => Promise<void>; onMove: (node: FolderNode, parentId: string) => Promise<void>; onMoveDocument: (document: DocumentRow, folderId: string) => void; onOpenDocument: (document: DocumentRow) => void; onDrop: (event: DragEvent<HTMLElement>, parentId: string) => void;
 }) {
-  const [roots, setRoots] = useState<FolderNode[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [open, setOpen] = useState(true); const [editing, setEditing] = useState(false); const [moving, setMoving] = useState(false); const [name, setName] = useState(node.name); const [busy, setBusy] = useState(false); const [error, setError] = useState("");
+  useEffect(() => setName(node.name), [node.name]);
+  const query = filter.trim().toLowerCase(); const shownDocuments = docsFor(documents, node.id).filter((document) => !query || document.name.toLowerCase().includes(query));
+  const options = [{ label: "Top level", value: "" }, ...rows.filter((row) => row.id !== node.id && canMoveFolder(rows, node.id, row.id)).map((row) => ({ label: row.name, value: row.id }))];
+  async function saveName() { if (!name.trim()) { setError("Folder name is required."); return; } setBusy(true); setError(""); try { await onRename(node, name.trim()); setEditing(false); } catch (failure) { setError(errorText(failure)); } finally { setBusy(false); } }
+  async function selectParent(parentId: string) { if (!canMoveFolder(rows, node.id, parentId)) { setError("A folder cannot be moved into itself or its descendants."); return; } setBusy(true); setError(""); try { await onMove(node, parentId); setMoving(false); } catch (failure) { setError(errorText(failure)); } finally { setBusy(false); } }
+  return <li><div className="flex flex-wrap items-center gap-1" style={{ paddingLeft: Math.min(depth, 6) * 10 }} onDragOver={(event) => { if (canWrite) event.preventDefault(); }} onDrop={(event) => onDrop(event, node.id)}>{node.children.length > 0 ? <button type="button" aria-label={open ? `Collapse ${node.name}` : `Expand ${node.name}`} aria-expanded={open} onClick={() => setOpen((value) => !value)} className="flex h-8 w-8 shrink-0 items-center justify-center rounded text-xs text-muted-foreground hover:text-foreground">{open ? "▾" : "▸"}</button> : <span className="h-8 w-8 shrink-0" aria-hidden="true" />}<button type="button" draggable={canWrite} onDragStart={(event) => beginDrag(event, { kind: "folder", id: node.id })} aria-current={selectedId === node.id ? "true" : undefined} onClick={() => onSelect(node.id)} className={cn("flex min-h-9 min-w-24 flex-1 items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors", selectedId === node.id ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground" : "hover:bg-sidebar-accent")}>{selectedId === node.id || open ? <FolderOpen className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" /> : <Folder className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />}<span className="truncate">{node.name}</span></button>{canWrite && <div className="flex basis-full gap-1 pl-9 sm:basis-auto sm:pl-0"><BfButton type="button" variant="ghost" aria-label={`Rename ${node.name}`} icon={<Pencil size={14} />} onClick={() => setEditing((value) => !value)}>Rename</BfButton><BfButton type="button" variant="ghost" aria-label={`Move ${node.name}`} onClick={() => setMoving((value) => !value)}>Move</BfButton></div>}</div>
+    {canWrite && node.sourceSystem === "itglue" && (editing || moving) && <p className="px-2 text-xs text-amber-700">IT Glue may overwrite these edits when the source changes.</p>}
+    {editing && <div className="grid gap-2 px-2 py-2"><BfTextField label={`Rename ${node.name}`} value={name} onChange={(event) => setName(event.target.value)} /><div className="flex gap-2"><BfButton type="button" disabled={busy} icon={<Check size={14} />} onClick={() => void saveName()}>Save</BfButton><BfButton type="button" variant="secondary" disabled={busy} icon={<X size={14} />} onClick={() => { setName(node.name); setEditing(false); setError(""); }}>Cancel</BfButton></div></div>}
+    {moving && <div className="grid gap-2 px-2 py-2"><BfSelect label={`Move ${node.name} to`} options={options} value={node.parentId} onChange={(event) => void selectParent(event.target.value)} /><p className="text-xs text-muted-foreground">Use this keyboard-accessible menu to move a folder.</p></div>}{error && <p role="alert" className="px-2 text-xs text-destructive">{error}</p>}
+    {open && shownDocuments.length > 0 && <ul className="mt-0.5 space-y-0.5">{shownDocuments.map((document) => <DocumentItem key={document.id} document={document} depth={depth + 1} canWrite={canWrite} folders={rows} onMove={onMoveDocument} onOpen={onOpenDocument} />)}</ul>}
+    {open && node.children.length > 0 && <ul className="mt-0.5 space-y-0.5">{node.children.map((child) => <FolderItem key={child.id} node={child} rows={rows} documents={documents} depth={depth + 1} selectedId={selectedId} filter={filter} canWrite={canWrite} onSelect={onSelect} onRename={onRename} onMove={onMove} onMoveDocument={onMoveDocument} onOpenDocument={onOpenDocument} onDrop={onDrop} />)}</ul>}</li>;
+}
 
-  useEffect(() => {
-    let active = true;
-    tables
-      .query("docs-document-folders", { limit: 500, order_by: "name", order_dir: "asc" })
-      .then((result) => {
-        if (!active) return;
-        const rows = (Array.isArray(result.documents) ? result.documents : []).map((doc) => ({
-          id: doc.id,
-          name: typeof doc.data?.name === "string" && doc.data.name ? doc.data.name : doc.id,
-          parentId: typeof doc.data?.parent_id === "string" ? doc.data.parent_id : "",
-        }));
-        setRoots(buildTree(rows));
-        setLoading(false);
-      })
-      .catch(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+function folderMatches(node: FolderNode, documents: DocumentRow[], filter: string): boolean { return node.name.toLowerCase().includes(filter) || docsFor(documents, node.id).some((document) => document.name.toLowerCase().includes(filter)) || node.children.some((child) => folderMatches(child, documents, filter)); }
 
-  const selectedName = useMemo(() => {
-    if (!selectedFolderId) return null;
-    const find = (list: FolderNode[]): string | null => {
-      for (const node of list) {
-        if (node.id === selectedFolderId) return node.name;
-        const nested = find(node.children);
-        if (nested) return nested;
-      }
-      return null;
-    };
-    return find(roots);
-  }, [roots, selectedFolderId]);
-
-  return (
-    <aside aria-label="Document folders" className="rounded-[var(--bf-radius-surface)] border border-[var(--bf-line)] bg-[var(--bf-paper)] p-3">
-      <button
-        type="button"
-        onClick={() => onSelect(null)}
-        aria-current={!selectedFolderId ? "true" : undefined}
-        className={cn(
-          "mb-1 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors",
-          !selectedFolderId ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground" : "hover:bg-sidebar-accent",
-        )}
-      >
-        <FileText className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span className="truncate">All documents</span>
-      </button>
-      {loading ? (
-        <p className="px-2 py-1.5 text-sm text-muted-foreground">Loading folders…</p>
-      ) : roots.length === 0 ? (
-        <p className="px-2 py-1.5 text-sm text-muted-foreground">No folders were imported for this scope.</p>
-      ) : (
-        <ul className="space-y-0.5">
-          {roots.map((node) => (
-            <FolderItem key={node.id} node={node} depth={0} selectedId={selectedFolderId} onSelect={onSelect} />
-          ))}
-        </ul>
-      )}
-      {selectedName && (
-        <p className="mt-2 truncate border-t border-[var(--bf-line)] px-2 pt-2 text-xs text-muted-foreground">
-          Filtered to {selectedName}
-        </p>
-      )}
-    </aside>
-  );
+export function DocumentSidebar({ selectedFolderId, onSelect, canWrite = false }: { selectedFolderId: string | null; onSelect: (folderId: string | null) => void; canWrite?: boolean }) {
+  const navigate = useNavigate(); const folderMove = useWorkflowMutation("functions/folders.py::docs_move_document_folder"); const updateDocument = useWorkflowMutation(documentMutationRefs.update); const updateDraft = useWorkflowMutation("functions/authoring.py::docs_update_draft"); const { organizationId, selected } = useDocsOrganizations();
+  const [rows, setRows] = useState<FolderRow[]>([]); const [documents, setDocuments] = useState<DocumentRow[]>([]); const [loading, setLoading] = useState(true); const [error, setError] = useState(""); const [notice, setNotice] = useState(""); const [filter, setFilter] = useState(""); const [adding, setAdding] = useState(false); const [newName, setNewName] = useState(""); const [saving, setSaving] = useState(false);
+  const load = useCallback(async () => { setLoading(true); setError(""); try { /* Table queries have no metadata projection; do not issue per-document body requests. */ const [folderRows, documentRows] = await Promise.all([queryAll("docs-document-folders", organizationId), queryAll("docs-documents", organizationId)]); setRows(folderRows.map(({ id, data }) => ({ id, name: typeof data.name === "string" && data.name ? data.name : id, parentId: typeof data.parent_id === "string" ? data.parent_id : "", sourceSystem: typeof data.source_system === "string" ? data.source_system.toLowerCase() : undefined }))); setDocuments(documentRows.flatMap(({ id, data }): DocumentRow[] => data.archived === true ? [] : [{ id, name: typeof data.name === "string" && data.name ? data.name : id, folderId: typeof data.folder_id === "string" ? data.folder_id : "", sourceSystem: typeof data.source_system === "string" ? data.source_system.toLowerCase() : undefined, status: typeof data.status === "string" ? data.status.toLowerCase() : undefined }])); } catch (failure) { setRows([]); setDocuments([]); setError(errorText(failure)); } finally { setLoading(false); } }, [organizationId]);
+  useEffect(() => { void load(); }, [load]); const roots = useMemo(() => buildFolderTree(rows), [rows]); const query = filter.trim().toLowerCase(); const visibleRoots = useMemo(() => query ? roots.filter((node) => folderMatches(node, documents, query)) : roots, [roots, documents, query]); const unfiled = docsFor(documents, "").filter((document) => !query || document.name.toLowerCase().includes(query)); const selectedName = rows.find((row) => row.id === selectedFolderId)?.name;
+  async function create() { if (!organizationId) { setError("Choose an organization before creating a folder."); return; } if (!newName.trim()) { setError("Folder name is required."); return; } setSaving(true); setError(""); try { await tables.insert("docs-document-folders", { organization_id: organizationId, source_system: "bifrost", source_id: crypto.randomUUID(), source_updated_at: new Date().toISOString(), name: newName.trim(), parent_id: "", ancestor_ids: [], restricted: false, raw: null }); setNewName(""); setAdding(false); await load(); } catch (failure) { setError(errorText(failure)); } finally { setSaving(false); } }
+  async function rename(node: FolderNode, name: string) { if (!organizationId) throw new Error("Choose an organization before editing folders."); await tables.update("docs-document-folders", node.id, { name }, organizationId); await load(); }
+  async function move(node: FolderNode, parentId: string) { if (!organizationId) throw new Error("Choose an organization before editing folders."); if (!canMoveFolder(rows, node.id, parentId)) throw new Error("A folder cannot be moved into itself or its descendants."); if (node.sourceSystem === "itglue") setNotice("IT Glue may overwrite this folder move when the source changes."); await folderMove.mutate({ folder_id: node.id, parent_id: parentId || null }); await load(); }
+  async function moveDocument(document: DocumentRow, folderId: string) { if (!organizationId) throw new Error("Choose an organization before moving documents."); if (document.folderId === folderId) return; if (document.sourceSystem === "itglue") setNotice("IT Glue may overwrite this document move when the source changes."); const values = { document_id: document.id, folder_id: folderId || null }; if (document.sourceSystem === "bifrost" && document.status === "draft") await updateDraft.mutate(values); else await updateDocument.mutate(values); await load(); }
+  function requestDocumentMove(document: DocumentRow, folderId: string) { void moveDocument(document, folderId).catch((failure) => setError(errorText(failure))); }
+  function drop(event: DragEvent<HTMLElement>, parentId: string) { if (!canWrite) return; event.preventDefault(); const dragged = parseDrag(event); if (!dragged) return; if (dragged.kind === "folder") { const folder = rows.find((row) => row.id === dragged.id); if (folder && canMoveFolder(rows, folder.id, parentId)) void move(folder as FolderNode, parentId).catch((failure) => setError(errorText(failure))); } else { const document = documents.find((row) => row.id === dragged.id); if (document) requestDocumentMove(document, parentId); } }
+  return <aside aria-label="Document folders" className="rounded-[var(--bf-radius-surface)] border border-[var(--bf-line)] bg-[var(--bf-paper)] p-3"><BfTextField label="Filter documents" value={filter} onChange={(event) => setFilter(event.target.value)} placeholder="Filter documents…" /><button type="button" onDragOver={(event) => { if (canWrite) event.preventDefault(); }} onDrop={(event) => drop(event, "")} onClick={() => onSelect(null)} aria-current={!selectedFolderId ? "true" : undefined} className={cn("mb-1 mt-2 flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors", !selectedFolderId ? "bg-sidebar-accent font-medium text-sidebar-accent-foreground" : "hover:bg-sidebar-accent")}><FileText className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" /><span className="truncate">All documents</span></button>{notice && <BfAlert tone="warning" title="Source-mapped edit">{notice}</BfAlert>}{error && <BfAlert tone="danger" title="Document navigation could not load">{error}<div className="mt-2"><BfButton variant="secondary" icon={<RefreshCw size={15} />} onClick={() => void load()}>Retry</BfButton></div></BfAlert>}{loading ? <p className="px-2 py-1.5 text-sm text-muted-foreground">Loading documents…</p> : !error && roots.length === 0 && documents.length === 0 ? <p className="px-2 py-1.5 text-sm text-muted-foreground">No documents were imported for {selected?.name ?? "this scope"}.</p> : !error ? <><ul className="space-y-0.5">{visibleRoots.map((node) => <FolderItem key={node.id} node={node} rows={rows} documents={documents} depth={0} selectedId={selectedFolderId} filter={filter} canWrite={canWrite} onSelect={onSelect} onRename={rename} onMove={move} onMoveDocument={requestDocumentMove} onOpenDocument={(document) => navigate(docPath(document.id, organizationId))} onDrop={drop} />)}</ul>{unfiled.length > 0 && <ul className="mt-1 space-y-0.5">{unfiled.map((document) => <DocumentItem key={document.id} document={document} depth={0} canWrite={canWrite} folders={rows} onMove={requestDocumentMove} onOpen={(row) => navigate(docPath(row.id, organizationId))} />)}</ul>}</> : null}{canWrite && <div className="mt-3 border-t border-[var(--bf-line)] pt-3">{!organizationId ? <p className="text-sm text-muted-foreground">Choose an organization to create folders.</p> : adding ? <div className="grid gap-2"><BfTextField label="New folder" value={newName} onChange={(event) => setNewName(event.target.value)} onKeyDown={(event) => { if (event.key === "Enter") void create(); if (event.key === "Escape") { setAdding(false); setNewName(""); } }} autoFocus /><div className="flex gap-2"><BfButton type="button" disabled={saving} onClick={() => void create()}>Create</BfButton><BfButton type="button" variant="secondary" disabled={saving} onClick={() => { setAdding(false); setNewName(""); }}>Cancel</BfButton></div></div> : <BfButton type="button" variant="secondary" icon={<FolderPlus size={15} />} disabled={!organizationId} onClick={() => setAdding(true)}>New folder</BfButton>}</div>}{selectedName && <p className="mt-2 truncate border-t border-[var(--bf-line)] px-2 pt-2 text-xs text-muted-foreground">Filtered to {selectedName}</p>}</aside>;
 }

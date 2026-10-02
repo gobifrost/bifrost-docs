@@ -1,4 +1,4 @@
-export type RecentRecord = { id: string; kind: string; name: string; visitedAt: number };
+export type RecentRecord = { id: string; kind: string; name: string; organizationId?: string; visitedAt: number };
 
 const STORAGE_KEY = "bifrost-docs-recent";
 const MAX_ITEMS = 10;

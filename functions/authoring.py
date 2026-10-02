@@ -18,8 +18,10 @@ from modules.indexing_core import contains_secret_like_text
 
 
 DOCUMENTS_TABLE = "docs-documents"
+FOLDERS_TABLE = "docs-document-folders"
 AUDIT_TABLE = "docs-audit-events"
 SOURCE_SYSTEM = "bifrost"
+_FOLDER_UNSET = "__bifrost_docs_folder_id_omitted__"
 _MAX_TITLE_CHARS = 240
 _MAX_CONTENT_CHARS = 30_000
 _MAX_SOURCE_REFS = 20
@@ -136,6 +138,19 @@ async def _get_native_draft(document_id: str) -> tuple[str, dict[str, Any]]:
     return doc_id, data
 
 
+async def _validate_document_folder(organization_id: str, folder_id: str | None) -> tuple[str | None, bool]:
+    """Return a folder ID and its restriction state after a scoped tenant check."""
+    normalized = str(folder_id or "").strip()
+    if not normalized:
+        return None, False
+    row = await tables.get(FOLDERS_TABLE, normalized, scope=organization_id)
+    if row is None:
+        raise UserError("Document folder not found")
+    if str(_data(row).get("organization_id") or "") != organization_id:
+        raise UserError("Document folder belongs to another organization")
+    return normalized, bool(_data(row).get("restricted"))
+
+
 async def _write_audit(
     organization_id: str, event_type: str, document_id: str, *, metadata: dict[str, Any] | None = None
 ) -> None:
@@ -163,10 +178,12 @@ async def docs_create_draft(
     title: str,
     content: str,
     source_refs: list[dict[str, str]] | None = None,
+    folder_id: str | None = None,
 ) -> dict[str, str]:
     """Create a native organization-scoped draft; it is never globally visible."""
     target_org = _require_author_target(organization_id)
     safe_title, safe_content, safe_refs = _validate_document_input(title, content, source_refs)
+    safe_folder_id, folder_restricted = await _validate_document_folder(target_org, folder_id)
     document_id = str(uuid.uuid4())
     now = _now()
     await tables.insert(
@@ -183,8 +200,9 @@ async def docs_create_draft(
             "status": "draft",
             "visibility": "organization",
             "source_refs": safe_refs,
+            "folder_id": safe_folder_id,
             "archived": False,
-            "restricted": False,
+            "restricted": folder_restricted,
         },
         id=document_id,
         scope=target_org,
@@ -199,25 +217,43 @@ async def docs_create_draft(
 )
 async def docs_update_draft(
     document_id: str,
-    title: str,
-    content: str,
+    title: str | None = None,
+    content: str | None = None,
     source_refs: list[dict[str, str]] | None = None,
+    folder_id: str | None = _FOLDER_UNSET,
 ) -> dict[str, str]:
-    """Update only a native draft after validating tenant authority and safe content."""
+    """Update only a native draft after validating tenant authority and safe content.
+
+    Omitting ``folder_id`` leaves the current folder unchanged; an explicit
+    null or blank value clears it.
+    """
     doc_id, existing = await _get_native_draft(document_id)
-    safe_title, safe_content, safe_refs = _validate_document_input(title, content, source_refs)
     org_id = str(existing["organization_id"])
+    changes: dict[str, Any] = {"source_updated_at": _now()}
+    if title is not None or content is not None or source_refs is not None:
+        safe_title, safe_content, safe_refs = _validate_document_input(
+            title if title is not None else str(existing.get("name") or ""),
+            content if content is not None else str(existing.get("content") or ""),
+            source_refs if source_refs is not None else existing.get("source_refs"),
+        )
+        if title is not None:
+            changes["name"] = safe_title
+        if content is not None:
+            changes.update(content=safe_content, rendered_content=safe_content)
+        if source_refs is not None:
+            changes.update(source_url=safe_refs[0]["ticket_url"] if safe_refs else None, source_refs=safe_refs)
+    if folder_id != _FOLDER_UNSET:
+        safe_folder_id, folder_restricted = await _validate_document_folder(org_id, folder_id)
+        current_folder_id = str(existing.get("folder_id") or "").strip() or None
+        if folder_restricted and safe_folder_id != current_folder_id:
+            raise UserError(
+                "Moving an existing draft into a restricted folder requires a restriction promotion workflow"
+            )
+        changes["folder_id"] = safe_folder_id
     await tables.update(
         DOCUMENTS_TABLE,
         doc_id,
-        {
-            "name": safe_title,
-            "content": safe_content,
-            "rendered_content": safe_content,
-            "source_url": safe_refs[0]["ticket_url"] if safe_refs else None,
-            "source_refs": safe_refs,
-            "source_updated_at": _now(),
-        },
+        changes,
         scope=org_id,
     )
     await _write_audit(org_id, "document.draft_updated", doc_id)

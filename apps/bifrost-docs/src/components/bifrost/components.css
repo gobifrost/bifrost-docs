@@ -1,5 +1,7 @@
 @import "./tokens.css";
 
+@layer components {
+
 @keyframes bds-component-in { from { opacity: .25; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @keyframes bds-dialog-in { from { opacity: .5; transform: translateY(12px) scale(.985); } to { opacity: 1; transform: none; } }
 @keyframes bds-fade-in { from { opacity: 0; } to { opacity: 1; } }
@@ -168,7 +170,7 @@
 .bds-action-menu__trigger:hover, .bds-action-menu__trigger[aria-expanded="true"] { border-color: var(--bf-line); background: var(--bf-cool); color: var(--bf-ink); }
 .bds-action-menu__trigger:focus-visible { outline: 2px solid var(--bf-primary); outline-offset: 1px; }
 .bds-action-menu__trigger:disabled { cursor: not-allowed; opacity: .42; }
-.bds-action-menu__popover { position: fixed; z-index: 1100; display: flex; width: 196px; flex-direction: column; padding: 5px; border: 1px solid var(--bf-line); border-radius: var(--bf-radius-surface); background: var(--bf-paper); box-shadow: var(--bf-shadow-float); animation: bds-component-in var(--bf-motion-disclosure) var(--bf-ease-out) both; }
+.bds-action-menu__popover { max-height: min(60vh, 420px); overflow-y: auto; position: fixed; z-index: 1100; display: flex; width: 196px; flex-direction: column; padding: 5px; border: 1px solid var(--bf-line); border-radius: var(--bf-radius-surface); background: var(--bf-paper); box-shadow: var(--bf-shadow-float); animation: bds-component-in var(--bf-motion-disclosure) var(--bf-ease-out) both; }
 .bds-action-menu__popover [role="menuitem"] { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 34px; padding: 0 9px; border: 0; border-radius: var(--bf-radius-control); background: transparent; color: var(--bf-ink); cursor: pointer; text-align: left; font: inherit; font-size: 12px; }
 .bds-action-menu__popover [role="menuitem"]:hover, .bds-action-menu__popover [role="menuitem"]:focus-visible { outline: 0; background: var(--bf-cool); color: var(--bf-primary); }
 .bds-action-menu__popover [role="menuitem"].has-separator { margin-top: 5px; border-top: 1px solid var(--bf-line); border-radius: 0 0 var(--bf-radius-control) var(--bf-radius-control); }
@@ -177,4 +179,6 @@
 
 @media (prefers-reduced-motion: reduce) {
   .bds-dialog::backdrop, .bds-dialog__surface, .bds-combobox__popover, .bds-action-menu__popover, .bds-data-table__skeleton::after, .bds-spin { animation: none; }
+}
+
 }

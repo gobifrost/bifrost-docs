@@ -1,3 +1,4 @@
+import "./components.css";
 import type { ReactNode } from "react";
 
 export function BfCheckbox({ checked, onChange, children, disabled = false }: { checked: boolean; onChange: (checked: boolean) => void; children: ReactNode; disabled?: boolean }) {

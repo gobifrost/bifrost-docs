@@ -15,6 +15,7 @@ FOLDERS_TABLE = "docs-document-folders"
 ATTACHMENTS_TABLE = "docs-attachments"
 RELATIONSHIPS_TABLE = "docs-relationships"
 AUDIT_TABLE = "docs-audit-events"
+_FOLDER_UNSET = "__bifrost_docs_folder_id_omitted__"
 _MAX_TITLE_CHARS = 240
 _MAX_CONTENT_CHARS = 30_000
 _MAX_BULK_ARCHIVE_DOCUMENTS = 100
@@ -107,16 +108,16 @@ async def _get_document(document_id: str) -> tuple[str, dict[str, Any], str]:
     return doc_id, data, _require_document_org(data)
 
 
-async def _validate_folder(organization_id: str, folder_id: str | None) -> str | None:
+async def _validate_folder(organization_id: str, folder_id: str | None) -> tuple[str | None, bool]:
     normalized = str(folder_id or "").strip()
     if not normalized:
-        return None
+        return None, False
     row = await tables.get(FOLDERS_TABLE, normalized, scope=organization_id)
     if row is None:
         raise UserError("Document folder not found")
     if str(_data(row).get("organization_id") or "") != organization_id:
         raise UserError("Document folder belongs to another organization")
-    return normalized
+    return normalized, bool(_data(row).get("restricted"))
 
 
 async def _write_audit(
@@ -239,34 +240,32 @@ async def _delete_relationships(organization_id: str, document_id: str) -> int:
 )
 async def docs_update_document(
     document_id: str,
-    title: str,
-    content: str,
-    folder_id: str | None,
+    title: str | None = None,
+    content: str | None = None,
+    folder_id: str | None = _FOLDER_UNSET,
 ) -> dict[str, str]:
     """Update presentation fields only, preserving native or IT Glue provenance."""
     doc_id, existing, organization_id = await _get_document(document_id)
-    safe_title = _require_text(title, "title", _MAX_TITLE_CHARS)
-    safe_content = _require_text(content, "content", _MAX_CONTENT_CHARS, allow_empty=True)
-    safe_folder_id = await _validate_folder(organization_id, folder_id)
-    # The table policy enforces the caller's Editor/Admin role and prevents an
-    # Editor from changing a restricted row. Keep that status untouched here.
-    await tables.update(
-        DOCUMENTS_TABLE,
-        doc_id,
-        {
-            "name": safe_title,
-            "content": safe_content,
-            "rendered_content": safe_content,
-            "folder_id": safe_folder_id,
-        },
-        scope=organization_id,
-    )
-    previous_presentation = {
-        "name": existing.get("name"),
-        "content": existing.get("content"),
-        "rendered_content": existing.get("rendered_content"),
-        "folder_id": existing.get("folder_id"),
-    }
+    changes: dict[str, Any] = {}
+    if title is not None:
+        changes["name"] = _require_text(title, "title", _MAX_TITLE_CHARS)
+    if content is not None:
+        safe_content = _require_text(content, "content", _MAX_CONTENT_CHARS, allow_empty=True)
+        changes.update(content=safe_content, rendered_content=safe_content)
+    if folder_id != _FOLDER_UNSET:
+        safe_folder_id, folder_restricted = await _validate_folder(organization_id, folder_id)
+        current_folder_id = str(existing.get("folder_id") or "").strip() or None
+        if folder_restricted and safe_folder_id != current_folder_id:
+            raise UserError(
+                "Moving an existing document into a restricted folder requires a restriction promotion workflow"
+            )
+        changes["folder_id"] = safe_folder_id
+    if not changes:
+        raise UserError("Provide title, content, or folder_id to update")
+    # Omitted presentation fields are untouched, including large source bodies.
+    # Table policies enforce Editor/Admin and restricted-row authority.
+    await tables.update(DOCUMENTS_TABLE, doc_id, changes, scope=organization_id)
+    previous_presentation = {key: existing.get(key) for key in changes}
     try:
         await sync_document_index(organization_id, doc_id)
     except Exception as index_error:

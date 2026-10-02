@@ -134,6 +134,15 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
     timeout_seconds: 120
+  34d3d63b-1bca-4698-8fcc-eb9b70b9d9ea:
+    id: 34d3d63b-1bca-4698-8fcc-eb9b70b9d9ea
+    name: docs_move_document_folder
+    path: functions/folders.py
+    function_name: docs_move_document_folder
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 120
   8447bf66-212a-458d-8398-bf922a69da6e:
     id: 8447bf66-212a-458d-8398-bf922a69da6e
     name: docs_delete_document
