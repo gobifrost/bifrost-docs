@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { tables } from "bifrost";
+import { ArrowRight, FileText, KeyRound, Layers, MapPin, Server, type LucideIcon } from "lucide-react";
 import { BfTextField } from "@/components/bifrost/BfField";
 import { BfButton } from "@/components/bifrost/BfButton";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfDataTable, type BfDataColumn, type BfDataTableSort } from "@/components/bifrost/BfDataTable";
 import { displayAssetValue, safeAssetFields, type AssetField } from "@/components/AssetFields";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { catalogEntry, catalogSearchWhere, isCatalogKind, type CatalogKind } from "@/lib/catalog";
 import { globalAssetTypeGroup, loadGlobalAssetTypeGroups, resolveGlobalAssetTypeIds, type GlobalAssetTypeGroup } from "@/lib/global-asset-types";
@@ -185,8 +186,27 @@ function useListedAssetFields(typeId: string | undefined, organizationId: string
   return { fields, loading, error, retry: () => setRefresh((value) => value + 1) };
 }
 
-function GlobalCard({ to, title, count, loading, unavailable }: { to: string; title: string; count: number | undefined; loading: boolean; unavailable: boolean }) {
-  return <Link to={to} className="rounded-[var(--bf-radius-surface)] no-underline outline-none focus-visible:ring-2 focus-visible:ring-[var(--bf-primary)]"><Card className="h-full transition-colors hover:border-[var(--bf-primary)]"><CardHeader className="pb-2"><CardTitle className="text-base">{title}</CardTitle></CardHeader><CardContent>{loading ? <Skeleton className="h-7 w-20" /> : unavailable ? <p className="text-sm font-medium text-muted-foreground">Unavailable</p> : <p className="text-2xl font-semibold tabular-nums">{(count ?? 0).toLocaleString()}</p>}<p className="text-xs text-muted-foreground">records across organizations</p></CardContent></Card></Link>;
+const CORE_CARD_DETAILS: Record<string, { icon: LucideIcon; description: string }> = {
+  passwords: { icon: KeyRound, description: "Metadata across organizations; values stay in IT Glue" },
+  locations: { icon: MapPin, description: "Physical and virtual locations" },
+  documents: { icon: FileText, description: "Documentation across organizations" },
+};
+
+function GlobalCard({ to, title, description, icon: Icon, count, loading, unavailable }: { to: string; title: string; description: string; icon: LucideIcon; count: number | undefined; loading: boolean; unavailable: boolean }) {
+  return (
+    <Link to={to} className="rounded-[var(--bf-radius-surface)] no-underline outline-none focus-visible:ring-2 focus-visible:ring-[var(--bf-primary)]">
+      <Card className="h-full transition-colors hover:border-[var(--bf-primary)]">
+        <CardHeader className="pb-2">
+          <CardTitle className="flex items-center gap-2 text-lg"><Icon aria-hidden="true" className="h-5 w-5 shrink-0 text-primary" />{title}</CardTitle>
+          <CardDescription>{description}</CardDescription>
+        </CardHeader>
+        <CardContent className="flex items-center justify-between gap-2">
+          {loading ? <Skeleton className="h-7 w-20" /> : unavailable ? <p className="text-sm font-medium text-muted-foreground">Unavailable</p> : <p className="text-2xl font-semibold tabular-nums">{(count ?? 0).toLocaleString()}</p>}
+          <ArrowRight aria-hidden="true" className="h-5 w-5 shrink-0 text-muted-foreground" />
+        </CardContent>
+      </Card>
+    </Link>
+  );
 }
 
 export function GlobalPage() {
@@ -198,9 +218,9 @@ export function GlobalPage() {
     <div className="docs-page">
       <section className="page-heading"><div><p className="section-kicker">Cross-organization</p><h1>Global view</h1><p>Every organization in your Bifrost scope, side by side.</p></div></section>
       {error && <BfAlert tone="danger" title="Global records could not load">{error}<span className="mt-2 block"><BfButton variant="secondary" onClick={() => { core.retry(); typed.retry(); }}>Retry</BfButton></span></BfAlert>}
-      <section aria-labelledby="global-core-heading"><h2 id="global-core-heading" className="mb-4 text-lg font-semibold">Core assets</h2><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{PRIMARY_GLOBAL_KINDS.map((kind) => { const entry = catalogEntry(kind); return <GlobalCard key={kind} to={`/global/${kind}`} title={kind === "passwords" ? "Passwords" : entry.label} count={core.totals[kind]} loading={core.loading} unavailable={Boolean(core.error)} />; })}</div></section>
-      <section aria-labelledby="global-configurations-heading" className="mt-8"><h2 id="global-configurations-heading" className="mb-4 text-lg font-semibold">Configurations</h2>{typed.loading ? <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"><Skeleton className="h-28" /><Skeleton className="h-28" /><Skeleton className="h-28" /></div> : typed.configurationTypes.length === 0 ? <p className="text-sm text-muted-foreground">No configuration types are available in this scope.</p> : <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{typed.configurationTypes.map((type) => <GlobalCard key={type.name} to={`/global/configurations?type=${encodeURIComponent(type.name)}`} title={type.name} count={type.count} loading={false} unavailable={Boolean(typed.error)} />)}</div>}</section>
-      <section aria-labelledby="global-custom-assets-heading" className="mt-8"><h2 id="global-custom-assets-heading" className="mb-4 text-lg font-semibold">Custom assets</h2>{typed.loading ? <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"><Skeleton className="h-28" /><Skeleton className="h-28" /><Skeleton className="h-28" /></div> : typed.assetTypes.length === 0 ? <p className="text-sm text-muted-foreground">No custom asset types are available in this scope.</p> : <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{typed.assetTypes.map((type) => <GlobalCard key={type.id} to={`/global/assets/${type.id}`} title={type.name} count={type.count} loading={false} unavailable={Boolean(typed.error)} />)}</div>}</section>
+      <section aria-labelledby="global-core-heading"><h2 id="global-core-heading" className="mb-4 text-lg font-semibold">Core assets</h2><div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">{PRIMARY_GLOBAL_KINDS.map((kind) => { const entry = catalogEntry(kind); return <GlobalCard key={kind} to={`/global/${kind}`} title={kind === "passwords" ? "Passwords" : entry.label} icon={CORE_CARD_DETAILS[kind].icon} description={CORE_CARD_DETAILS[kind].description} count={core.totals[kind]} loading={core.loading} unavailable={Boolean(core.error)} />; })}</div></section>
+      <section aria-labelledby="global-configurations-heading" className="mt-8"><h2 id="global-configurations-heading" className="mb-4 text-lg font-semibold">Configurations</h2>{typed.loading ? <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3"><Skeleton className="h-28" /><Skeleton className="h-28" /><Skeleton className="h-28" /></div> : typed.configurationTypes.length === 0 ? <p className="text-sm text-muted-foreground">No configuration types are available in this scope.</p> : <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">{typed.configurationTypes.map((type) => <GlobalCard key={type.name} to={`/global/configurations?type=${encodeURIComponent(type.name)}`} title={type.name} icon={Server} description="Configuration items" count={type.count} loading={false} unavailable={Boolean(typed.error)} />)}</div>}</section>
+      <section aria-labelledby="global-custom-assets-heading" className="mt-8"><h2 id="global-custom-assets-heading" className="mb-4 text-lg font-semibold">Custom assets</h2>{typed.loading ? <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3"><Skeleton className="h-28" /><Skeleton className="h-28" /><Skeleton className="h-28" /></div> : typed.assetTypes.length === 0 ? <p className="text-sm text-muted-foreground">No custom asset types are available in this scope.</p> : <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">{typed.assetTypes.map((type) => <GlobalCard key={type.id} to={`/global/assets/${type.id}`} title={type.name} icon={Layers} description="Custom asset items" count={type.count} loading={false} unavailable={Boolean(typed.error)} />)}</div>}</section>
     </div>
   );
 }

@@ -30,6 +30,16 @@ beforeEach(() => {
 afterEach(() => { cleanup(); mocks.query.mockReset(); mocks.get.mockReset(); mocks.subscribe.mockReset(); mocks.organizationId = ""; });
 
 describe("Global pages", () => {
+  it("preserves the original descriptive card hierarchy with truthful password scope", async () => {
+    render(<MemoryRouter><GlobalPage /></MemoryRouter>);
+
+    expect(await screen.findByRole("link", { name: /Endpoints/ })).toHaveTextContent("Custom asset items");
+    expect(screen.getByRole("link", { name: /Firewall/ })).toHaveTextContent("Configuration items");
+    expect(screen.getByRole("link", { name: /Passwords/ })).toHaveTextContent("Metadata across organizations; values stay in IT Glue");
+    expect(screen.getByRole("link", { name: /Locations/ })).toHaveTextContent("Physical and virtual locations");
+    expect(screen.getByRole("link", { name: /Documents/ })).toHaveTextContent("Documentation across organizations");
+  });
+
   it("renders the original typed sections and a single global card for two imported copies", async () => {
     render(<MemoryRouter><GlobalPage /></MemoryRouter>);
 
