@@ -98,9 +98,19 @@ def match_member(members: list[zipfile.ZipInfo], record: dict[str, Any], source_
                               if value and value not in {".", ".."} and "/" not in value and "\\" not in value}
             if len(parts) >= 4 and parts[0] == "attachments" and parts[1] in heads and path.parts[2] == record["parent_source_id"]:
                 matches.append(member)
-        elif parts[0] == "documents" and "images" in parts:
+        elif (record["file_kind"] == "document_image" and record["kind"] == "documents"
+              and len(parts) >= 4 and parts[0] == "documents"
+              and parts[-2] in {"original", "images"}):
+            # Current exports place images under the owned DOC folder, with an
+            # optional section folder and original/large/thumbnail variants.
+            # Only original bytes (or the older direct images/ layout) qualify;
+            # a stale source size must never select a preview instead.
             pattern = rf"^DOC-{re.escape(source_org)}-{re.escape(record['parent_source_id'])}(?:\s|$)"
-            if any(re.match(pattern, part, re.IGNORECASE) for part in path.parts):
+            document_folders = [part for part in path.parts[1:-1]
+                                if re.match(r"^DOC-\d+-\d+(?:\s|$)", part, re.IGNORECASE)]
+            # Grouping folders may precede the DOC folder. A nested second DOC
+            # folder cannot override a different parent's ownership evidence.
+            if len(document_folders) == 1 and re.match(pattern, document_folders[0], re.IGNORECASE):
                 matches.append(member)
     return matches[0] if len(matches) == 1 else None
 
