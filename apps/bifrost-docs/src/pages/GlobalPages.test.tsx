@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -55,6 +55,53 @@ describe("Global pages", () => {
 
     expect(await screen.findByRole("link", { name: /Firewall/ })).toHaveTextContent("12,500");
     expect(screen.queryByText(/Detailed configuration payload/)).not.toBeInTheDocument();
+  });
+
+  it("keeps verified type card links usable while a realtime refresh is pending", async () => {
+    render(<MemoryRouter><GlobalPage /></MemoryRouter>);
+    expect(await screen.findByRole("link", { name: /Endpoints/ })).toBeInTheDocument();
+    await waitFor(() => expect(mocks.subscribe.mock.calls.some(([id]) => id === "types-uuid")).toBe(true));
+    let release: ((value: ReturnType<typeof response>) => void) | undefined;
+    mocks.query.mockImplementation(async (table: string) => table === "docs-flexible-asset-types" ? new Promise((resolve) => { release = resolve; }) : response(table));
+    const subscription = mocks.subscribe.mock.calls.find(([id]) => id === "types-uuid");
+    act(() => subscription?.[2]({ type: "document_change" }));
+    await waitFor(() => expect(release).toBeDefined());
+
+    expect(screen.getByRole("link", { name: /Endpoints/ })).toBeInTheDocument();
+    await act(async () => release?.(response("docs-flexible-asset-types")));
+  });
+
+  it("shows a pending state when retrying a failed type snapshot", async () => {
+    mocks.query.mockImplementation(async (table: string) => {
+      if (table === "docs-flexible-asset-types") throw new Error("Type directory unavailable");
+      return response(table);
+    });
+    render(<MemoryRouter><GlobalPage /></MemoryRouter>);
+    await screen.findByText("Type directory unavailable");
+    let release: ((value: ReturnType<typeof response>) => void) | undefined;
+    mocks.query.mockImplementation(async (table: string) => table === "docs-flexible-asset-types" ? new Promise((resolve) => { release = resolve; }) : response(table));
+    act(() => screen.getByRole("button", { name: "Retry" }).click());
+    await waitFor(() => expect(release).toBeDefined());
+
+    expect(screen.queryByText("No custom asset types are available in this scope.")).not.toBeInTheDocument();
+    await act(async () => release?.(response("docs-flexible-asset-types")));
+    expect(await screen.findByRole("link", { name: /Endpoints/ })).toBeInTheDocument();
+  });
+
+  it("renders valid Global error alerts with retry controls", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      mocks.query.mockImplementation(async (table: string) => {
+        if (table === "docs-flexible-asset-types") throw new Error("Type directory unavailable");
+        return response(table);
+      });
+      render(<MemoryRouter><GlobalPage /></MemoryRouter>);
+      await screen.findByText("Type directory unavailable");
+
+      expect(errors).not.toHaveBeenCalled();
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   it("filters a global asset route across every matching imported destination type", async () => {

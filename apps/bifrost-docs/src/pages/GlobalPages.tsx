@@ -64,15 +64,25 @@ function useGlobalCounts(organizationId: string) {
   return { totals, loading, error, retry: () => setRefresh((value) => value + 1) };
 }
 
+type TypedCardsSnapshot = {
+  scope: string;
+  assetTypes: TypeCard[];
+  configurationTypes: ConfigurationCard[];
+  loading: boolean;
+  error: string;
+  hasSnapshot: boolean;
+};
+
+function emptyTypedCards(scope: string, loading = true, error = ""): TypedCardsSnapshot {
+  return { scope, assetTypes: [], configurationTypes: [], loading, error, hasSnapshot: false };
+}
+
 function useGlobalTypedCards(organizationId: string) {
-  const [assetTypes, setAssetTypes] = useState<TypeCard[]>([]);
-  const [configurationTypes, setConfigurationTypes] = useState<ConfigurationCard[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  const scope = `global-typed-cards:${organizationId}`;
+  const [state, setState] = useState<TypedCardsSnapshot>(() => emptyTypedCards(scope));
   const [refresh, setRefresh] = useState(0);
   const [tableIds, setTableIds] = useState<string[]>([]);
-  const scope = `global-typed-cards:${organizationId}`;
-  useEffect(() => { setAssetTypes([]); setConfigurationTypes([]); setTableIds([]); setLoading(true); setError(""); }, [scope]);
+  useEffect(() => { setState(emptyTypedCards(scope)); setTableIds([]); }, [scope]);
   useEffect(() => {
     let active = true;
     const resolvedTableIds = new Set<string>();
@@ -80,7 +90,10 @@ function useGlobalTypedCards(organizationId: string) {
       isCurrent: () => active,
       onTableResolved: (tableId: string) => resolvedTableIds.add(tableId),
     };
-    setLoading(true); setError("");
+    // Keep controls from a verified snapshot usable during same-scope refreshes.
+    setState((current) => current.scope === scope && current.hasSnapshot
+      ? { ...current, loading: false, error: "" }
+      : emptyTypedCards(scope));
     Promise.all([
       loadGlobalAssetTypeGroups(tables.query as TableQuery, organizationId, pageOptions),
       queryAllPages(tables.query as TableQuery, "docs-configuration-types", { order_by: "name", order_dir: "asc", where: organizationId ? { organization_id: organizationId } : undefined }, pageOptions),
@@ -96,17 +109,23 @@ function useGlobalTypedCards(organizationId: string) {
         organizationId ? { organization_id: organizationId } : undefined,
       );
       if (!active) return;
-      setAssetTypes(groups.map((group) => ({ ...group, count: counts.counts[group.id] ?? 0 })));
-      setConfigurationTypes(configurationNames.map((name) => ({ name, count: counts.counts[`configuration:${name}`] ?? 0 })));
+      setState({
+        scope,
+        assetTypes: groups.map((group) => ({ ...group, count: counts.counts[group.id] ?? 0 })),
+        configurationTypes: configurationNames.map((name) => ({ name, count: counts.counts[`configuration:${name}`] ?? 0 })),
+        loading: false,
+        error: "",
+        hasSnapshot: true,
+      });
       setTableIds([...new Set([...resolvedTableIds, ...counts.tableIds])]);
-      setLoading(false);
     }).catch((failure: unknown) => {
-      if (active) { setAssetTypes([]); setConfigurationTypes([]); setTableIds([]); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
+      if (active) { setState(emptyTypedCards(scope, false, failure instanceof Error ? failure.message : String(failure))); setTableIds([]); }
     });
     return () => { active = false; };
   }, [organizationId, refresh, scope]);
-  useTableInvalidations(tableIds, organizationId || null, () => setRefresh((value) => value + 1), () => { setAssetTypes([]); setConfigurationTypes([]); setTableIds([]); setLoading(false); setError(""); });
-  return { assetTypes, configurationTypes, loading, error, retry: () => setRefresh((value) => value + 1) };
+  useTableInvalidations(tableIds, organizationId || null, () => setRefresh((value) => value + 1), () => { setState(emptyTypedCards(scope, false)); setTableIds([]); });
+  const visible = state.scope === scope ? state : emptyTypedCards(scope);
+  return { assetTypes: visible.assetTypes, configurationTypes: visible.configurationTypes, loading: visible.loading, error: visible.error, retry: () => setRefresh((value) => value + 1) };
 }
 
 function useGlobalAssetTypeRoute(typeId: string | undefined, organizationId: string) {
@@ -178,7 +197,7 @@ export function GlobalPage() {
   return (
     <div className="docs-page">
       <section className="page-heading"><div><p className="section-kicker">Cross-organization</p><h1>Global view</h1><p>Every organization in your Bifrost scope, side by side.</p></div></section>
-      {error && <BfAlert tone="danger" title="Global records could not load">{error}<div className="mt-2"><BfButton variant="secondary" onClick={() => { core.retry(); typed.retry(); }}>Retry</BfButton></div></BfAlert>}
+      {error && <BfAlert tone="danger" title="Global records could not load">{error}<span className="mt-2 block"><BfButton variant="secondary" onClick={() => { core.retry(); typed.retry(); }}>Retry</BfButton></span></BfAlert>}
       <section aria-labelledby="global-core-heading"><h2 id="global-core-heading" className="mb-4 text-lg font-semibold">Core assets</h2><div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{PRIMARY_GLOBAL_KINDS.map((kind) => { const entry = catalogEntry(kind); return <GlobalCard key={kind} to={`/global/${kind}`} title={kind === "passwords" ? "Passwords" : entry.label} count={core.totals[kind]} loading={core.loading} unavailable={Boolean(core.error)} />; })}</div></section>
       <section aria-labelledby="global-configurations-heading" className="mt-8"><h2 id="global-configurations-heading" className="mb-4 text-lg font-semibold">Configurations</h2>{typed.loading ? <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"><Skeleton className="h-28" /><Skeleton className="h-28" /><Skeleton className="h-28" /></div> : typed.configurationTypes.length === 0 ? <p className="text-sm text-muted-foreground">No configuration types are available in this scope.</p> : <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{typed.configurationTypes.map((type) => <GlobalCard key={type.name} to={`/global/configurations?type=${encodeURIComponent(type.name)}`} title={type.name} count={type.count} loading={false} unavailable={Boolean(typed.error)} />)}</div>}</section>
       <section aria-labelledby="global-custom-assets-heading" className="mt-8"><h2 id="global-custom-assets-heading" className="mb-4 text-lg font-semibold">Custom assets</h2>{typed.loading ? <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3"><Skeleton className="h-28" /><Skeleton className="h-28" /><Skeleton className="h-28" /></div> : typed.assetTypes.length === 0 ? <p className="text-sm text-muted-foreground">No custom asset types are available in this scope.</p> : <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{typed.assetTypes.map((type) => <GlobalCard key={type.id} to={`/global/assets/${type.id}`} title={type.name} count={type.count} loading={false} unavailable={Boolean(typed.error)} />)}</div>}</section>
@@ -245,5 +264,5 @@ export function GlobalKindPage() {
 
   if (!entry || !validKind) return <div className="route-state"><BfAlert tone="warning" title="Unknown global view">Choose a record type from the Global view.</BfAlert></div>;
   const title = configurationType ? `${entry.label} — ${configurationType}` : assetTypeRoute.group ? assetTypeRoute.group.name : entry.label;
-  return <div className="docs-page"><section className="page-heading"><div><p className="section-kicker">Global view</p><h1>{title}</h1><p>{entry.description}</p></div></section>{assetTypeRoute.error && <BfAlert tone="danger" title="Asset type could not load">{assetTypeRoute.error}<div className="mt-2"><BfButton variant="secondary" onClick={assetTypeRoute.retry}>Retry</BfButton></div></BfAlert>}{assetFields.error && <BfAlert tone="danger" title="Asset type fields could not load">{assetFields.error}<div className="mt-2"><BfButton variant="secondary" onClick={assetFields.retry}>Retry</BfButton></div></BfAlert>}<div className="flex flex-wrap items-end gap-3"><BfTextField label={`Search ${entry.label.toLowerCase()}`} value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} /><BfButton variant="secondary" onClick={() => setRefresh((value) => value + 1)}>Refresh</BfButton></div><BfDataTable rows={state.rows} minWidth={`${Math.max(640, columns.length * 145)}px`} columns={columns} getRowId={(row) => row.id} ariaLabel={`Global ${entry.label}`} caption={`${state.total} records across organizations`} loading={state.loading} sort={sort} onSortChange={(next) => { setSort(next); setPage(1); }} error={state.error ? { title: "Global view could not load", description: state.error.message, onRetry: () => setRefresh((value) => value + 1) } : undefined} emptyState={{ title: "No records yet", description: "Run an IT Glue migration to make records available here." }} pagination={{ page, pageSize: PAGE_SIZE, total: state.total, onPageChange: setPage }} getRowHref={(row) => `/${validKind}/${row.id}`} onRowActivate={(row) => navigate(`/${validKind}/${row.id}`)} /></div>;
+  return <div className="docs-page"><section className="page-heading"><div><p className="section-kicker">Global view</p><h1>{title}</h1><p>{entry.description}</p></div></section>{assetTypeRoute.error && <BfAlert tone="danger" title="Asset type could not load">{assetTypeRoute.error}<span className="mt-2 block"><BfButton variant="secondary" onClick={assetTypeRoute.retry}>Retry</BfButton></span></BfAlert>}{assetFields.error && <BfAlert tone="danger" title="Asset type fields could not load">{assetFields.error}<span className="mt-2 block"><BfButton variant="secondary" onClick={assetFields.retry}>Retry</BfButton></span></BfAlert>}<div className="flex flex-wrap items-end gap-3"><BfTextField label={`Search ${entry.label.toLowerCase()}`} value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} /><BfButton variant="secondary" onClick={() => setRefresh((value) => value + 1)}>Refresh</BfButton></div><BfDataTable rows={state.rows} minWidth={`${Math.max(640, columns.length * 145)}px`} columns={columns} getRowId={(row) => row.id} ariaLabel={`Global ${entry.label}`} caption={`${state.total} records across organizations`} loading={state.loading} sort={sort} onSortChange={(next) => { setSort(next); setPage(1); }} error={state.error ? { title: "Global view could not load", description: state.error.message, onRetry: () => setRefresh((value) => value + 1) } : undefined} emptyState={{ title: "No records yet", description: "Run an IT Glue migration to make records available here." }} pagination={{ page, pageSize: PAGE_SIZE, total: state.total, onPageChange: setPage }} getRowHref={(row) => `/${validKind}/${row.id}`} onRowActivate={(row) => navigate(`/${validKind}/${row.id}`)} /></div>;
 }
