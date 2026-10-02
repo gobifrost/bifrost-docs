@@ -7,6 +7,7 @@ import mimetypes
 import re
 import uuid
 from datetime import datetime, timezone
+from html import escape as html_escape
 from html import unescape as html_unescape
 from typing import Any, Mapping
 from urllib.parse import urljoin, urlparse
@@ -46,7 +47,7 @@ FINDINGS_TABLE = "docs-reconciliation-findings"
 DOCUMENTS_TABLE = "docs-documents"
 DOCUMENT_FOLDERS_TABLE = "docs-document-folders"
 FILE_ORG_GRANTS_TABLE = "docs-file-org-grants"
-RUNTIME_REVISION = "2026-10-02-migration-completed-groups-v9"
+RUNTIME_REVISION = "2026-10-02-image-only-sections-v10"
 TRANSFER_VERSION = "decoded-body-v2"
 RUN_REF = "functions/migration.py::docs_migration_run"
 ACTIVE_STATUSES = {"queued", "running", "cancelling"}
@@ -1504,6 +1505,43 @@ def _document_presentation(
     source: Mapping[str, Any], target_org_id: str, images: list[dict[str, Any]] | None
 ) -> tuple[str | None, str | None]:
     content, rendered = _document_source_presentation(source)
+    by_id, _by_url = _managed_document_image_refs(images, target_org_id)
+    content_sections: list[str] = []
+    rendered_sections: list[str] = []
+    added_image_section = False
+    for section in source.get("_sections") or []:
+        if not isinstance(section, Mapping):
+            continue
+        section_attrs = attributes(section)
+        section_content = str(attr(section_attrs, "content", default="") or "")
+        section_rendered = str(attr(section_attrs, "rendered_content", default="") or "")
+        # Image-only sections expose structured children instead of HTML. Keep
+        # their original position, using only images from current hydration.
+        if not section_content.strip() and not section_rendered.strip():
+            image_tags: list[str] = []
+            seen_ids: set[str] = set()
+            section_images = attr(section_attrs, "document_images", default=[])
+            for image in section_images if isinstance(section_images, list) else []:
+                if not isinstance(image, Mapping):
+                    continue
+                try:
+                    image_id = resource_id(image)
+                except ITGlueError:
+                    continue
+                reference = by_id.get(image_id)
+                if reference is None or image_id in seen_ids:
+                    continue
+                seen_ids.add(image_id)
+                alt = str(attr(attributes(image), "alt_text", "attachment_file_name", "name", default="Document image") or "Document image")
+                image_tags.append(f'<img src="{reference}" alt="{html_escape(alt, quote=True)}">')
+            if image_tags:
+                section_content = section_rendered = "\n".join(image_tags)
+                added_image_section = True
+        content_sections.append(section_content)
+        rendered_sections.append(section_rendered)
+    if added_image_section:
+        content = "\n".join(content_sections)
+        rendered = "\n".join(rendered_sections)
     return (
         normalize_document_image_references(content, images, target_org_id),
         normalize_document_image_references(rendered, images, target_org_id),
@@ -1522,10 +1560,12 @@ async def _backfill_document_image_references(
     if not isinstance(raw_source, Mapping):
         return
     raw_content, raw_rendered = _document_source_presentation(raw_source)
-    if (
-        destination_data.get("content") != raw_content
-        or destination_data.get("rendered_content") != raw_rendered
-    ):
+    stored_presentation = (destination_data.get("content"), destination_data.get("rendered_content"))
+    managed_baseline = (
+        normalize_document_image_references(raw_content, images, target_org_id),
+        normalize_document_image_references(raw_rendered, images, target_org_id),
+    )
+    if stored_presentation not in ((raw_content, raw_rendered), managed_baseline):
         return
     content, rendered = _document_presentation(hydrated, target_org_id, images)
     updates = {
