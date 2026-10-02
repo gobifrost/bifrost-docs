@@ -217,7 +217,11 @@ async def transfer_fixture(monkeypatch, *, mime="application/octet-stream", corr
         return httpx.Response(200, content=b"wrong" if corrupt else bytes(uploaded))
     client_type = httpx.AsyncClient
     monkeypatch.setattr(recovery.httpx, "AsyncClient", lambda **kwargs: client_type(transport=httpx.MockTransport(handler), **kwargs))
-    monkeypatch.setattr(recovery.tables, "get", AsyncMock(return_value=None))
+    async def get(table, _id):
+        if table == "docs-documents":
+            return SimpleNamespace(data={"source_system": "itglue", "organization_id": "org", "source_id": "42", "restricted": False})
+        return None
+    monkeypatch.setattr(recovery.tables, "get", AsyncMock(side_effect=get))
     writes = AsyncMock()
     monkeypatch.setattr(recovery.tables, "upsert", writes)
     monkeypatch.setattr(recovery.files, "get_signed_url", AsyncMock(return_value={"url": "https://destination.test/file"}))
@@ -285,3 +289,22 @@ async def test_worker_checkpoint_preserves_a_concurrent_cancel_request(monkeypat
     await recovery._save("run", {"generation": "g", "cancel_requested": False, "status": "running"})
     stored = write.call_args.args[1]["recovery"]
     assert stored["cancel_requested"] is True and stored["status"] == "cancelling"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("change_after_upload", [False, True])
+async def test_parent_restriction_change_cannot_register_recovery_in_public_storage(monkeypatch, change_after_upload):
+    _, record, member, archive, complete, writes = await transfer_fixture(monkeypatch)
+    parent_reads = 0
+    async def get(table, _id):
+        nonlocal parent_reads
+        if table == "docs-documents":
+            parent_reads += 1
+            return SimpleNamespace(data={"source_system": "itglue", "organization_id": "org", "source_id": "42",
+                                         "restricted": not change_after_upload or parent_reads > 1})
+        return None
+    monkeypatch.setattr(recovery.tables, "get", AsyncMock(side_effect=get))
+    with pytest.raises(Exception, match="parent|restriction"):
+        await recovery._transfer_member("run", "g", {"target_org": "org"}, record, archive, member, b"synthetic")
+    complete.assert_not_called()
+    assert all(call.args[0] != recovery.ATTACHMENTS_TABLE for call in writes.call_args_list)

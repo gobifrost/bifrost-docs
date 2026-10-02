@@ -429,7 +429,17 @@ def _open_archive(url: str, connection: Any) -> tuple[RemoteZipReader, zipfile.Z
         raise
 
 
+async def _verify_parent(group: dict[str, Any], record: dict[str, Any]) -> None:
+    spec = next(spec for spec in RESOURCE_SPECS if spec.name == record["kind"])
+    parent = _data(await tables.get(spec.table, record["parent_id"]))
+    if (parent.get("source_system") != "itglue" or parent.get("organization_id") != group["target_org"]
+            or str(parent.get("source_id")) != record["parent_source_id"]
+            or bool(parent.get("restricted")) != record["restricted"]):
+        raise UserError("The destination parent or its restriction changed; restart recovery to rebuild its file plan")
+
+
 async def _transfer_member(run_id: str, generation: str, group: dict[str, Any], record: dict[str, Any], archive: zipfile.ZipFile, member: zipfile.ZipInfo, password: bytes) -> tuple[bool, int]:
+    await _verify_parent(group, record)
     if not member.flag_bits & 1:
         raise UserError("Selected source export file is not encrypted")
     if member.file_size > MAX_FILE_BYTES or member.file_size < 0:
@@ -492,6 +502,7 @@ async def _transfer_member(run_id: str, generation: str, group: dict[str, Any], 
         current = await _owned_state(run_id, generation)
         if current is None or current.get("cancel_requested"):
             raise UserError("Source file transfer stopped before metadata registration")
+        await _verify_parent(group, record)
         await complete_signed_upload(path=path, location=location, scope=target, content_type=mime, size_bytes=transferred, sha256=digest.hexdigest())
         await tables.upsert(ATTACHMENTS_TABLE, attachment_id, {
             "organization_id": target, "source_system": "itglue", "source_id": record["source_id"],
