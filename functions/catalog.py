@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from bifrost import UserError, context, tables, tool
+from bifrost import UserError, context, organizations, tables, tool, workflow
 
 
 def _caller_org_id() -> str | None:
@@ -23,6 +23,48 @@ def _is_provider() -> bool:
 def _row_data(row: Any) -> dict[str, Any]:
     value = getattr(row, "data", None)
     return value if isinstance(value, dict) else {}
+
+
+def _organization_field(organization: Any, field: str, default: Any = None) -> Any:
+    if isinstance(organization, dict):
+        return organization.get(field, default)
+    return getattr(organization, field, default)
+
+
+@workflow(
+    name="docs_list_organizations",
+    description="Return the Docs organization scope that the authenticated caller may use.",
+    category="Bifrost Docs",
+)
+async def docs_list_organizations() -> dict[str, Any]:
+    """Return a trusted fixed scope for customers or an active provider directory."""
+    caller_org_id = _caller_org_id()
+    caller_organization = getattr(context, "organization", None)
+    if not _is_provider():
+        if not caller_org_id:
+            return {"caller_mode": "missing", "own_organization_id": None, "organizations": []}
+        caller_name = str(_organization_field(caller_organization, "name", "") or caller_org_id)
+        return {
+            "caller_mode": "fixed",
+            "own_organization_id": caller_org_id,
+            "organizations": [{"id": caller_org_id, "name": caller_name}],
+        }
+
+    choices = [
+        {
+            "id": str(_organization_field(organization, "id", "") or ""),
+            "name": str(_organization_field(organization, "name", "") or _organization_field(organization, "id", "")),
+        }
+        for organization in await organizations.list()
+        if bool(_organization_field(organization, "is_active", True))
+        and str(_organization_field(organization, "id", "") or "")
+    ]
+    choices.sort(key=lambda organization: (organization["name"].casefold(), organization["id"]))
+    return {
+        "caller_mode": "picker",
+        "own_organization_id": caller_org_id,
+        "organizations": choices,
+    }
 
 
 @tool(
@@ -97,4 +139,3 @@ async def docs_search_catalog(
         "result_count": len(results),
         "secrets_included": False,
     }
-

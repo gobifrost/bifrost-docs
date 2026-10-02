@@ -120,6 +120,17 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
     timeout_seconds: 1800
+  b7a4a0a3-df26-40b4-b0a4-5601854f4cd6:
+    id: b7a4a0a3-df26-40b4-b0a4-5601854f4cd6
+    name: docs_list_organizations
+    path: functions/catalog.py
+    function_name: docs_list_organizations
+    type: workflow
+    description: "Return the Docs organization scope that the authenticated caller may use."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 60
   cf73f8a1-07a4-4b34-9615-bb9134b78227:
     id: cf73f8a1-07a4-4b34-9615-bb9134b78227
     name: docs_create_draft

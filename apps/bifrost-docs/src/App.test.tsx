@@ -22,7 +22,9 @@ vi.mock("bifrost", () => ({
   files: { download: mocks.download, upload: vi.fn(), delete: vi.fn() },
   tables: { query: mocks.query, get: mocks.get, insert: mocks.insert, update: mocks.update, delete: mocks.delete },
   useBifrostContext: () => ({ authedFetch: vi.fn().mockResolvedValue({ ok: true, json: async () => mocks.viewer }) }),
-  useWorkflowMutation: (reference: string) => ({ loading: false, mutate: (values: unknown) => mocks.mutate(reference, values) }),
+  useWorkflowMutation: (reference: string) => ({ loading: false, mutate: reference === "functions/catalog.py::docs_list_organizations"
+    ? async () => ({ caller_mode: "picker", own_organization_id: null, organizations: [{ id: "org-1", name: "Contoso" }] })
+    : (values: unknown) => mocks.mutate(reference, values) }),
   useWorkflowQuery: () => ({ data: undefined, loading: false, error: null, refresh: vi.fn() }),
 }));
 

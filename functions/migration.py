@@ -1383,10 +1383,8 @@ async def _transfer_file(
     prior_data = _data(prior)
     source_updated_at = attr(attrs, "updated_at")
     if (
-        prior_data.get("source_updated_at") is not None
-        and source_updated_at is not None
-        and str(prior_data.get("source_updated_at")) == str(source_updated_at)
-        and prior_data.get("storage_path") == path
+        prior_data.get("storage_path") == path
+        and (str(prior_data.get("source_updated_at")) == str(source_updated_at))
         and prior_data.get("transfer_version") == TRANSFER_VERSION
         and prior_data.get("metadata_registered") is True
         and isinstance(prior_data.get("sha256"), str)
