@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import mimetypes
 import re
 import uuid
 from datetime import datetime, timezone
@@ -1077,6 +1078,20 @@ async def _hydrate_resource(
                     continue
                 if isinstance(image_doc.get("data"), dict):
                     images.append(image_doc["data"])
+        # Legacy inline image routes have no supported document_images relationship.
+        # Only add a child when one section proves the exact source org/document root
+        # route, or retain the exact root identity as a missing child for retry visibility.
+        if source_org_id:
+            for image in _legacy_inline_images(
+                sections,
+                str(source_org_id),
+                source_id,
+                attr(attributes(data), "updated_at"),
+            ):
+                image_id = resource_id(image)
+                if image_id not in seen_image_ids:
+                    seen_image_ids.add(image_id)
+                    images.append(image)
     return data, included, images
 
 
@@ -1085,6 +1100,184 @@ _IMAGE_ATTRIBUTE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _DEVELOPER_IMAGE_PATH = re.compile(r"/developer/images/([^/?#]+)(?:[/?#]|$)", re.IGNORECASE)
+_LEGACY_INLINE_ROOT_PATH = re.compile(
+    r"^/(?P<organization>\d+)/docs/(?P<document>\d+)/images/(?P<image>\d+)$"
+)
+
+
+def _canonical_legacy_image_id(value: str) -> str | None:
+    """Match positive numeric legacy IDs while treating leading-zero forms as one ID."""
+    if not value.isdecimal():
+        return None
+    canonical = value.lstrip("0")
+    return canonical or None
+
+
+def _legacy_inline_root_path(
+    value: str, source_org_id: str, source_document_id: str
+) -> tuple[str, str] | None:
+    """Return one exact legacy document image path only for its source parent."""
+    parsed = urlparse(html_unescape(value))
+    if (
+        parsed.scheme
+        or parsed.netloc
+        or parsed.params
+        or parsed.query
+        or parsed.fragment
+    ):
+        return None
+    match = _LEGACY_INLINE_ROOT_PATH.fullmatch(parsed.path)
+    if match is None:
+        return None
+    if (
+        match.group("organization") != source_org_id
+        or match.group("document") != source_document_id
+    ):
+        return None
+    image_id = _canonical_legacy_image_id(match.group("image"))
+    return (image_id, parsed.path) if image_id is not None else None
+
+
+def _legacy_rendered_s3_image_id(value: str) -> str | None:
+    """Recognize the historic IT Glue S3 image path without accepting arbitrary URLs."""
+    parsed = urlparse(html_unescape(value))
+    host = (parsed.hostname or "").casefold()
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if (
+        parsed.scheme != "https"
+        or not host
+        or not host.endswith(".amazonaws.com")
+        or parsed.username is not None
+        or parsed.password is not None
+        or port is not None
+    ):
+        return None
+    segments = [segment for segment in parsed.path.split("/") if segment]
+    numeric = [segment for segment in segments if segment.isdecimal()]
+    for index in range(len(segments) - 5):
+        if (
+            segments[index : index + 2] == ["images", "images"]
+            and all(segment.isdecimal() for segment in segments[index + 2 : index + 5])
+            and segments[index + 5] == "original"
+            and numeric == segments[index + 2 : index + 5]
+        ):
+            return _canonical_legacy_image_id("".join(segments[index + 2 : index + 5]))
+    return None
+
+
+def _legacy_image_file_details(source_url: str, image_id: str) -> tuple[str, str]:
+    """Derive safe transfer metadata from a verified legacy source path."""
+    basename = urlparse(source_url).path.rsplit("/", 1)[-1]
+    file_name = safe_file_name(basename or f"legacy-image-{image_id}")
+    return file_name, mimetypes.guess_type(file_name)[0] or "application/octet-stream"
+
+
+def _legacy_inline_images(
+    sections: list[dict[str, Any]],
+    source_org_id: str,
+    source_document_id: str,
+    source_updated_at: Any,
+) -> list[dict[str, Any]]:
+    """Build children only where one source section proves an exact root/S3 identity pair."""
+    candidates: dict[str, dict[str, Any]] = {}
+
+    def missing_child(image_id: str, alias: str, updated_at: Any) -> dict[str, Any]:
+        return {
+            "id": f"legacy-image:{image_id}",
+            "type": "document_images",
+            "_source_missing": True,
+            "attributes": {
+                "legacy-image-aliases": [alias],
+                "updated-at": updated_at,
+            },
+        }
+
+    for section in sections:
+        section_attrs = attributes(section)
+        section_updated_at = attr(
+            section_attrs, "updated_at", default=source_updated_at
+        )
+        root_paths: dict[str, set[str]] = {}
+        for match in _IMAGE_ATTRIBUTE.finditer(
+            str(attr(section_attrs, "content", default="") or "")
+        ):
+            root = _legacy_inline_root_path(
+                match.group("value"), source_org_id, source_document_id
+            )
+            if root is not None:
+                root_paths.setdefault(root[0], set()).add(root[1])
+        rendered_urls: dict[str, set[str]] = {}
+        for match in _IMAGE_ATTRIBUTE.finditer(
+            str(attr(section_attrs, "rendered_content", default="") or "")
+        ):
+            source_url = html_unescape(match.group("value"))
+            image_id = _legacy_rendered_s3_image_id(source_url)
+            if image_id is not None:
+                rendered_urls.setdefault(image_id, set()).add(source_url)
+        for image_id, aliases in root_paths.items():
+            source_urls = rendered_urls.get(image_id, set())
+            if len(aliases) != 1:
+                continue
+            alias = next(iter(aliases))
+            synthetic_id = f"legacy-image:{image_id}"
+            if len(source_urls) == 1:
+                source_url = next(iter(source_urls))
+                file_name, content_type = _legacy_image_file_details(
+                    source_url, image_id
+                )
+                child: dict[str, Any] = {
+                    "id": synthetic_id,
+                    "type": "document_images",
+                    "attributes": {
+                        # This alias is an exact path without a query or host. It is safe to retain
+                        # with metadata and is never used as a source download URL.
+                        "legacy-image-aliases": [alias],
+                        "updated-at": section_updated_at,
+                        "original-src": source_url,
+                        "attachment-file-name": file_name,
+                        "attachment-content-type": content_type,
+                    },
+                }
+            else:
+                # Retain the source identity in child reconciliation so this cannot be marked
+                # complete merely because an old inline route is absent or ambiguous.
+                child = missing_child(image_id, alias, section_updated_at)
+            prior = candidates.get(image_id)
+            if prior is not None and prior != child:
+                # Conflicting source URLs (including query variants) cannot select a download
+                # by position or filename. Keep a missing child for the normal failure ledger.
+                candidates[image_id] = missing_child(
+                    image_id, alias, section_updated_at
+                )
+            else:
+                candidates[image_id] = child
+    return list(candidates.values())
+
+
+def _legacy_inline_alias(value: Any, expected_image_id: str) -> str | None:
+    """Accept only the no-query legacy alias grammar emitted by hydration."""
+    if not isinstance(value, str):
+        return None
+    parsed = urlparse(value)
+    if (
+        parsed.scheme
+        or parsed.netloc
+        or parsed.params
+        or parsed.query
+        or parsed.fragment
+    ):
+        return None
+    match = _LEGACY_INLINE_ROOT_PATH.fullmatch(parsed.path)
+    if (
+        match is None
+        or _canonical_legacy_image_id(match.group("image")) != expected_image_id
+    ):
+        return None
+    return parsed.path
+
 
 
 def _document_source_presentation(source: Mapping[str, Any]) -> tuple[str | None, str | None]:
@@ -1114,6 +1307,15 @@ def _managed_document_image_refs(
         original_src = attr(attributes(image), "original_src")
         if isinstance(original_src, str) and original_src.strip():
             by_url[html_unescape(original_src.strip())] = reference
+        if image_id.startswith("legacy-image:"):
+            aliases = attr(attributes(image), "legacy_image_aliases", default=[])
+            if isinstance(aliases, list):
+                for value in aliases:
+                    alias = _legacy_inline_alias(
+                        value, image_id.removeprefix("legacy-image:")
+                    )
+                    if alias is not None:
+                        by_url[alias] = reference
     return by_id, by_url
 
 

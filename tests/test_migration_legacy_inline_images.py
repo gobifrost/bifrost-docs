@@ -1,0 +1,229 @@
+from __future__ import annotations
+
+import pytest
+
+from functions import migration
+from modules.itglue_api import ITGlueError, ITGluePage
+from modules.migration_core import RESOURCE_SPECS, stable_id
+
+
+def _spec(name: str):
+    return next(item for item in RESOURCE_SPECS if item.name == name)
+
+
+class _DocumentClient:
+    def __init__(self, sections: list[dict]):
+        self.sections = sections
+        self.requested: list[str] = []
+
+    async def get_document(self, path, params=None):
+        self.requested.append(path)
+        if path == "/documents/741856":
+            return {
+                "data": {
+                    "id": "741856",
+                    "attributes": {"updated-at": "2026-10-02T00:00:00Z"},
+                }
+            }
+        if path == "/document_images/55":
+            return {
+                "data": {
+                    "id": "55",
+                    "attributes": {
+                        "original-src": "https://source.example/developer.png"
+                    },
+                }
+            }
+        raise AssertionError(path)
+
+    async def iter_pages(self, path, params=None):
+        self.requested.append(path)
+        assert path == "/documents/741856/relationships/sections"
+        yield ITGluePage(
+            number=1,
+            records=self.sections,
+            included=[],
+            total_pages=1,
+            total_count=len(self.sections),
+        )
+
+
+def _paired_section(
+    *, root_id: str = "123456", s3_chunks: tuple[str, str, str] = ("1", "23", "456")
+) -> dict:
+    return {
+        "id": "section-1",
+        "attributes": {
+            "updated-at": "2026-10-02T01:02:03Z",
+            "content": f'<img src="/1774800/docs/741856/images/{root_id}">',
+            "rendered-content": (
+                '<img src="https://bucket.s3.amazonaws.com/archive/images/images/'
+                f'{s3_chunks[0]}/{s3_chunks[1]}/{s3_chunks[2]}/original/diagram.png?temporary=redacted">'
+            ),
+        },
+    }
+
+
+@pytest.mark.asyncio
+async def test_hydrates_verified_legacy_root_and_s3_pair_and_rewrites_both_presentations() -> (
+    None
+):
+    client = _DocumentClient([_paired_section()])
+
+    source, _, images = await migration._hydrate_resource(
+        client, _spec("documents"), {"id": "741856"}, source_org_id="1774800"
+    )
+
+    assert client.requested == [
+        "/documents/741856",
+        "/documents/741856/relationships/sections",
+    ]
+    assert len(images) == 1
+    legacy = images[0]
+    assert legacy["id"] == "legacy-image:123456"
+    assert legacy["attributes"]["legacy-image-aliases"] == [
+        "/1774800/docs/741856/images/123456"
+    ]
+    assert legacy["attributes"]["attachment-file-name"] == "diagram.png"
+    assert legacy["attributes"]["attachment-content-type"] == "image/png"
+    assert legacy["attributes"]["updated-at"] == "2026-10-02T01:02:03Z"
+    content, rendered = migration._document_presentation(source, "org-a", images)
+    reference = f"bifrost-attachment:{stable_id('org-a', 'document_image', 'legacy-image:123456')}"
+    assert content == f'<img src="{reference}">'
+    assert rendered == f'<img src="{reference}">'
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "foreign_path",
+    [
+        "/1774800/docs/741857/images/123456",
+        "/1774801/docs/741856/images/123456",
+    ],
+)
+async def test_rejects_foreign_org_or_document_root_path_and_does_not_auto_import_it(
+    foreign_path: str,
+) -> None:
+    section = _paired_section()
+    section["attributes"]["content"] = f'<img src="{foreign_path}">'
+    client = _DocumentClient([section])
+
+    source, _, images = await migration._hydrate_resource(
+        client, _spec("documents"), {"id": "741856"}, source_org_id="1774800"
+    )
+
+    assert images == []
+    assert (
+        migration._document_presentation(source, "org-a", images)[0]
+        == section["attributes"]["content"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_rejects_ambiguous_legacy_id_and_retains_strong_missing_url_as_actionable_child() -> (
+    None
+):
+    ambiguous = _paired_section()
+    ambiguous["attributes"]["rendered-content"] += (
+        '<img src="https://bucket.s3.amazonaws.com/archive/images/images/12/34/56/original/other.png">'
+    )
+    missing = _paired_section(root_id="987")
+    missing["attributes"]["rendered-content"] = "<p>No source media URL</p>"
+    client = _DocumentClient([ambiguous, missing])
+
+    _source, _, images = await migration._hydrate_resource(
+        client, _spec("documents"), {"id": "741856"}, source_org_id="1774800"
+    )
+
+    assert {image["id"] for image in images} == {
+        "legacy-image:123456",
+        "legacy-image:987",
+    }
+    assert all(image["_source_missing"] is True for image in images)
+    assert all("original-src" not in image["attributes"] for image in images)
+    assert next(image for image in images if image["id"] == "legacy-image:987")[
+        "attributes"
+    ]["legacy-image-aliases"] == ["/1774800/docs/741856/images/987"]
+
+
+@pytest.mark.asyncio
+async def test_legacy_namespace_cannot_collide_with_supported_developer_images() -> (
+    None
+):
+    section = _paired_section()
+    section["attributes"]["content"] += '<img src="/developer/images/55">'
+    client = _DocumentClient([section])
+
+    source, _, images = await migration._hydrate_resource(
+        client, _spec("documents"), {"id": "741856"}, source_org_id="1774800"
+    )
+
+    assert {image["id"] for image in images} == {"legacy-image:123456", "55"}
+    content, _rendered = migration._document_presentation(source, "org-a", images)
+    legacy_reference = stable_id("org-a", "document_image", "legacy-image:123456")
+    developer_reference = stable_id("org-a", "document_image", "55")
+    assert legacy_reference != developer_reference
+    assert f"bifrost-attachment:{legacy_reference}" in content
+    assert f"bifrost-attachment:{developer_reference}" in content
+
+
+@pytest.mark.asyncio
+async def test_zero_padded_legacy_ids_and_identical_s3_urls_remain_one_verified_child() -> (
+    None
+):
+    section = _paired_section(root_id="123456", s3_chunks=("000", "123", "456"))
+    section["attributes"]["rendered-content"] *= 2
+    client = _DocumentClient([section])
+
+    _source, _, images = await migration._hydrate_resource(
+        client, _spec("documents"), {"id": "741856"}, source_org_id="1774800"
+    )
+
+    assert [image["id"] for image in images] == ["legacy-image:123456"]
+    assert images[0].get("_source_missing") is None
+
+
+@pytest.mark.asyncio
+async def test_non_s3_or_malformed_rendered_urls_never_become_download_urls() -> None:
+    section = _paired_section()
+    section["attributes"]["rendered-content"] = (
+        '<img src="https://s3.attacker.example/images/images/1/23/456/original/file.png">'
+    )
+    client = _DocumentClient([section])
+
+    _source, _, images = await migration._hydrate_resource(
+        client, _spec("documents"), {"id": "741856"}, source_org_id="1774800"
+    )
+
+    assert images[0]["_source_missing"] is True
+    assert "original-src" not in images[0]["attributes"]
+
+    with pytest.raises(ITGlueError) as error:
+        await migration._transfer_file(
+            object(),
+            "org-a",
+            "documents",
+            "destination-document",
+            images[0],
+            file_kind="document_image",
+        )
+    assert error.value.status_code == 404
+    assert "https://" not in str(error.value)
+    assert "s3.attacker.example" not in str(error.value)
+
+
+def test_forged_legacy_alias_cannot_rewrite_a_different_synthetic_image() -> None:
+    images = [
+        {
+            "id": "legacy-image:123456",
+            "attributes": {
+                "legacy-image-aliases": ["/1774800/docs/741856/images/654321"]
+            },
+        }
+    ]
+
+    content = migration.normalize_document_image_references(
+        '<img src="/1774800/docs/741856/images/654321">', images, "org-a"
+    )
+
+    assert content == '<img src="/1774800/docs/741856/images/654321">'
