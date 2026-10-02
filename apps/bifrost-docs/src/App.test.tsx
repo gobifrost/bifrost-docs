@@ -72,6 +72,21 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(screen.getByRole("heading", { name: "Attachments" })).toBeInTheDocument();
   });
 
+  it("refreshes the authoritative record after cancelling a dirty editor without writing the draft", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
+    mocks.get.mockResolvedValueOnce({ id: "document-1", data: { ...draft.data, name: "Original runbook" } })
+      .mockResolvedValueOnce({ id: "document-1", data: { ...draft.data, name: "External server update" } });
+    renderApp("/org/org-1/documents/document-1");
+
+    expect(await screen.findByRole("heading", { name: "Original runbook" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    fireEvent.change(screen.getByLabelText("Title"), { target: { value: "Unsaved local draft" } });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    expect(await screen.findByRole("heading", { name: "External server update" })).toBeInTheDocument();
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
   it("lists migrated attachments on non-document records without upload controls", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
     mocks.get.mockResolvedValue({ id: "config-1", data: { name: "NETBIRD", source_system: "itglue", organization_id: "org-1", restricted: false } });

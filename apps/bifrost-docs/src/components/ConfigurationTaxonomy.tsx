@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { CheckCircle2, Loader2, Plus, Trash2 } from "lucide-react";
 import { tables } from "bifrost";
 import { BfAlert } from "./bifrost/BfAlert";
@@ -14,6 +14,7 @@ import {
   type ConfigurationTaxonomyKind,
   type TaxonomyRow,
 } from "../lib/configuration-taxonomy";
+import { useTableInvalidation } from "../lib/table-realtime";
 
 type TableDocument = { id: string; data?: Record<string, unknown> };
 type TaxonomyRecord = TaxonomyRow & Record<string, unknown>;
@@ -47,26 +48,30 @@ export function ConfigurationTaxonomySelect({
   const [rows, setRows] = useState<TaxonomyRow[]>([]);
   const [loading, setLoading] = useState(Boolean(organizationId));
   const [error, setError] = useState("");
+  const [tableId, setTableId] = useState<string | null>(null);
+  const [refresh, setRefresh] = useState(0);
   const table = taxonomyTable(kind);
   const label = labelFor(kind);
 
   useEffect(() => {
-    if (!organizationId) { setRows([]); setLoading(false); return; }
+    if (!organizationId) { setRows([]); setTableId(null); setLoading(false); return; }
     let active = true;
-    setLoading(true); setError("");
+    setRows([]); setTableId(null); setLoading(true); setError("");
     tables.query(table, { where: { organization_id: organizationId }, limit: 500, order_by: "name", order_dir: "asc" })
       .then((result) => {
         if (!active) return;
+        setTableId(typeof result.table_id === "string" ? result.table_id : null);
         const documents = Array.isArray(result.documents) ? result.documents : [];
         setRows(documents.map(flatten));
         setLoading(false);
       })
       .catch((loadError: unknown) => {
         if (!active) return;
-        setRows([]); setError(errorText(loadError)); setLoading(false);
+        setRows([]); setTableId(null); setError(errorText(loadError)); setLoading(false);
       });
     return () => { active = false; };
-  }, [organizationId, table]);
+  }, [organizationId, table, refresh]);
+  useTableInvalidation(tableId, organizationId || null, () => setRefresh((value) => value + 1), () => { setTableId(null); setRows([]); setLoading(false); setError(""); });
 
   const options = useMemo(() => activeTaxonomyOptions(rows, value), [rows, value]);
   return <BfCombobox
@@ -118,7 +123,7 @@ function TaxonomyDialog({
           raw: null,
         });
       }
-      onSaved(); onClose();
+      onSaved();
     } catch (saveError) { setError(errorText(saveError)); } finally { setSaving(false); }
   }
 
@@ -133,31 +138,54 @@ export function ConfigurationTaxonomyAdmin({ organizationId, initialKind = "type
   const [editing, setEditing] = useState<TaxonomyRecord | "new" | null>(null);
   const [removing, setRemoving] = useState<TaxonomyRecord | null>(null);
   const [workingId, setWorkingId] = useState("");
+  const [tableId, setTableId] = useState<string | null>(null);
+  const [realtimeRefresh, setRealtimeRefresh] = useState(0);
+  const requestRef = useRef(0);
+  const scopeRef = useRef("");
   const table = taxonomyTable(kind);
   const label = labelFor(kind);
+  const scopeKey = `${organizationId}:${table}`;
+  scopeRef.current = scopeKey;
 
   const refresh = () => {
-    if (!organizationId) { setRows([]); setLoading(false); return; }
+    if (scopeRef.current !== scopeKey) return;
+    const request = ++requestRef.current;
+    const current = () => request === requestRef.current && scopeRef.current === scopeKey;
+    if (!organizationId) { if (current()) { setRows([]); setTableId(null); setLoading(false); } return; }
     setLoading(true); setError("");
     tables.query(table, { where: { organization_id: organizationId }, limit: 500, order_by: "name", order_dir: "asc" })
       .then((result) => {
+        if (!current()) return;
+        setTableId(typeof result.table_id === "string" ? result.table_id : null);
         const documents = Array.isArray(result.documents) ? result.documents : [];
         setRows(documents.map(flatten)); setLoading(false);
       })
-      .catch((loadError: unknown) => { setRows([]); setError(errorText(loadError)); setLoading(false); });
+      .catch((loadError: unknown) => { if (current()) { setTableId(null); setRows([]); setError(errorText(loadError)); setLoading(false); } });
   };
 
-  useEffect(refresh, [organizationId, table]);
+  useEffect(() => {
+    setRows([]); setTableId(null); setError(""); setEditing(null);
+    refresh();
+  }, [organizationId, table, realtimeRefresh]);
+  useTableInvalidation(editing ? null : tableId, organizationId || null, () => setRealtimeRefresh((value) => value + 1), () => { setTableId(null); setRows([]); setLoading(false); setError(""); });
 
   async function setActive(row: TaxonomyRecord, active: boolean) {
+    const mutationScope = scopeKey;
     setWorkingId(row.id); setError("");
-    try { await tables.update(table, row.id, { active }); refresh(); } catch (updateError) { setError(errorText(updateError)); } finally { setWorkingId(""); }
+    try { await tables.update(table, row.id, { active }); if (scopeRef.current === mutationScope) refresh(); } catch (updateError) { if (scopeRef.current === mutationScope) setError(errorText(updateError)); } finally { if (scopeRef.current === mutationScope) setWorkingId(""); }
   }
   async function remove() {
     if (!removing) return;
+    const mutationScope = scopeKey;
     setWorkingId(removing.id); setError("");
-    try { await tables.delete(table, removing.id); setRemoving(null); refresh(); } catch (deleteError) { setError(errorText(deleteError)); } finally { setWorkingId(""); }
+    try { await tables.delete(table, removing.id); if (scopeRef.current === mutationScope) { setRemoving(null); refresh(); } } catch (deleteError) { if (scopeRef.current === mutationScope) setError(errorText(deleteError)); } finally { if (scopeRef.current === mutationScope) setWorkingId(""); }
   }
+
+  const closeEditor = () => {
+    if (scopeRef.current !== scopeKey) return;
+    setEditing(null);
+    refresh();
+  };
 
   const columns: BfDataColumn<TaxonomyRecord>[] = [
     { id: "name", header: "Name", accessor: (row) => typeof row.name === "string" && row.name ? row.name : "—", sortable: true, sortValue: (row) => String(row.name ?? "") },
@@ -166,5 +194,5 @@ export function ConfigurationTaxonomyAdmin({ organizationId, initialKind = "type
     { id: "actions", header: "Actions", width: "28%", accessor: (row) => row.source_system === "bifrost" ? <div className="taxonomy-actions"><BfButton variant="ghost" disabled={workingId === row.id} onClick={() => setEditing(row)}>Rename</BfButton><BfSwitch checked={row.active !== false} label={row.active === false ? "Inactive" : "Active"} ariaLabel={`${row.active === false ? "Activate" : "Deactivate"} ${String(row.name ?? label)}`} onChange={(active) => setActive(row, active)} /><BfButton variant="danger" disabled={workingId === row.id} onClick={() => setRemoving(row)}>Delete</BfButton></div> : <span className="muted">Managed by IT Glue migration</span> },
   ];
 
-  return <div className={hideHeader ? "grid gap-4" : "docs-page detail-page"}>{hideHeader ? null : <section className="page-heading"><div><p className="section-kicker">Administrator area</p><h1>Configuration taxonomy</h1><p>Manage Bifrost-authored types and statuses for this organization. IT Glue copies remain source-owned and refresh with migration.</p></div></section>}<section className="catalog-controls" aria-label="Configuration taxonomy"><div className="catalog-tabs" role="tablist" aria-label="Taxonomy kind"><BfButton role="tab" aria-selected={kind === "type"} variant={kind === "type" ? "primary" : "secondary"} onClick={() => setKind("type")}>Configuration types</BfButton><BfButton role="tab" aria-selected={kind === "status"} variant={kind === "status" ? "primary" : "secondary"} onClick={() => setKind("status")}>Configuration statuses</BfButton></div><BfButton icon={<Plus size={15} />} onClick={() => setEditing("new")}>New {label}</BfButton></section>{error && <BfAlert tone="danger" title="Taxonomy action failed">{error}</BfAlert>}<BfDataTable rows={rows} columns={columns} getRowId={(row) => row.id} ariaLabel={pluralFor(kind)} loading={loading} emptyState={{ title: `No ${pluralFor(kind).toLowerCase()} yet`, description: "Create a native choice or run the IT Glue migration." }} />{editing && <TaxonomyDialog kind={kind} organizationId={organizationId} row={editing === "new" ? undefined : editing} onClose={() => setEditing(null)} onSaved={refresh} />}{removing && <BfDialog open onOpenChange={(open) => { if (!open && !workingId) setRemoving(null); }} title={`Delete ${label.toLowerCase()}?`} description="Configurations that still use this name retain their stored value, but it will no longer be selectable." footer={<><BfButton variant="secondary" disabled={Boolean(workingId)} onClick={() => setRemoving(null)}>Cancel</BfButton><BfButton variant="danger" disabled={Boolean(workingId)} icon={workingId ? <Loader2 className="spin" size={15} /> : <Trash2 size={15} />} onClick={remove}>{workingId ? "Deleting" : "Delete"}</BfButton></>}><p className="empty-copy">Delete {String(removing.name ?? label)}?</p></BfDialog>}</div>;
+  return <div className={hideHeader ? "grid gap-4" : "docs-page detail-page"}>{hideHeader ? null : <section className="page-heading"><div><p className="section-kicker">Administrator area</p><h1>Configuration taxonomy</h1><p>Manage Bifrost-authored types and statuses for this organization. IT Glue copies remain source-owned and refresh with migration.</p></div></section>}<section className="catalog-controls" aria-label="Configuration taxonomy"><div className="catalog-tabs" role="tablist" aria-label="Taxonomy kind"><BfButton role="tab" aria-selected={kind === "type"} variant={kind === "type" ? "primary" : "secondary"} onClick={() => setKind("type")}>Configuration types</BfButton><BfButton role="tab" aria-selected={kind === "status"} variant={kind === "status" ? "primary" : "secondary"} onClick={() => setKind("status")}>Configuration statuses</BfButton></div><BfButton icon={<Plus size={15} />} onClick={() => setEditing("new")}>New {label}</BfButton></section>{error && <BfAlert tone="danger" title="Taxonomy action failed">{error}</BfAlert>}<BfDataTable rows={rows} columns={columns} getRowId={(row) => row.id} ariaLabel={pluralFor(kind)} loading={loading} emptyState={{ title: `No ${pluralFor(kind).toLowerCase()} yet`, description: "Create a native choice or run the IT Glue migration." }} />{editing && <TaxonomyDialog kind={kind} organizationId={organizationId} row={editing === "new" ? undefined : editing} onClose={closeEditor} onSaved={closeEditor} />}{removing && <BfDialog open onOpenChange={(open) => { if (!open && !workingId) setRemoving(null); }} title={`Delete ${label.toLowerCase()}?`} description="Configurations that still use this name retain their stored value, but it will no longer be selectable." footer={<><BfButton variant="secondary" disabled={Boolean(workingId)} onClick={() => setRemoving(null)}>Cancel</BfButton><BfButton variant="danger" disabled={Boolean(workingId)} icon={workingId ? <Loader2 className="spin" size={15} /> : <Trash2 size={15} />} onClick={remove}>{workingId ? "Deleting" : "Delete"}</BfButton></>}><p className="empty-copy">Delete {String(removing.name ?? label)}?</p></BfDialog>}</div>;
 }

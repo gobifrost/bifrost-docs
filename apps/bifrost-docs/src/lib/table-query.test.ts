@@ -33,6 +33,18 @@ describe("table query helpers", () => {
     expect(query).toHaveBeenCalledTimes(1);
   });
 
+  it("reports a canonical table UUID only while its request remains current", async () => {
+    let resolved = "";
+    const rows = await queryAllPages(
+      vi.fn().mockResolvedValue({ table_id: "canonical-uuid", documents: [] }),
+      "docs-flexible-asset-types",
+      {},
+      { onTableResolved: (tableId) => { resolved = tableId; } },
+    );
+    expect(rows).toEqual([]);
+    expect(resolved).toBe("canonical-uuid");
+  });
+
   it("does not turn failed or malformed totals into zero", async () => {
     await expect(loadTableCounts(
       vi.fn().mockResolvedValue({ documents: [], total: undefined }),

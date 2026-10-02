@@ -9,6 +9,7 @@ import { BfSelect, BfTextField } from "@/components/bifrost/BfField";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
 import { documentMutationRefs } from "@/lib/editing";
 import { cn } from "@/lib/ds-utils";
+import { useTableInvalidations } from "@/lib/table-realtime";
 
 export type FolderRow = { id: string; name: string; parentId: string; sourceSystem?: string };
 export type FolderNode = FolderRow & { children: FolderNode[] };
@@ -41,15 +42,17 @@ export function canMoveFolder(rows: FolderRow[], folderId: string, parentId: str
 const asRecord = (value: unknown): Record<string, unknown> => value && typeof value === "object" ? value as Record<string, unknown> : {};
 const docsFor = (documents: DocumentRow[], folderId: string) => documents.filter((document) => document.folderId === folderId);
 
-async function queryAll(table: string, organizationId: string, isCurrent: () => boolean): Promise<{ id: string; data: Record<string, unknown> }[] | null> {
+async function queryAll(table: string, organizationId: string, isCurrent: () => boolean): Promise<{ rows: { id: string; data: Record<string, unknown> }[]; tableId: string | null } | null> {
   const found: { id: string; data: Record<string, unknown> }[] = []; const seen = new Set<string>(); let offset = 0;
+  let tableId: string | null = null;
   while (true) {
     if (!isCurrent()) return null;
     const result = await tables.query(table, { ...(organizationId ? { where: { organization_id: organizationId } } : {}), limit: PAGE_SIZE, offset, order_by: "name", order_dir: "asc" });
+    if (typeof result.table_id === "string") tableId = result.table_id;
     if (!isCurrent()) return null;
     const page = Array.isArray(result.documents) ? result.documents : []; let added = 0;
     for (const row of page) if (row && typeof row.id === "string" && row.id && !seen.has(row.id)) { seen.add(row.id); added += 1; found.push({ id: row.id, data: asRecord(row.data) }); }
-    if (page.length < PAGE_SIZE) return found;
+    if (page.length < PAGE_SIZE) return { rows: found, tableId };
     if (!added) throw new Error(`Unable to finish loading ${table}; the next page repeated earlier records.`);
     offset += page.length;
   }
@@ -87,26 +90,28 @@ function folderMatches(node: FolderNode, documents: DocumentRow[], filter: strin
 
 export function DocumentSidebar({ selectedFolderId, onSelect, canWrite = false }: { selectedFolderId: string | null; onSelect: (folderId: string | null) => void; canWrite?: boolean }) {
   const navigate = useNavigate(); const folderMove = useWorkflowMutation("functions/folders.py::docs_move_document_folder"); const updateDocument = useWorkflowMutation(documentMutationRefs.update); const updateDraft = useWorkflowMutation("functions/authoring.py::docs_update_draft"); const { organizationId, selected } = useDocsOrganizations();
-  const [rows, setRows] = useState<FolderRow[]>([]); const [documents, setDocuments] = useState<DocumentRow[]>([]); const [loading, setLoading] = useState(true); const [error, setError] = useState(""); const [notice, setNotice] = useState(""); const [filter, setFilter] = useState(""); const [adding, setAdding] = useState(false); const [newName, setNewName] = useState(""); const [saving, setSaving] = useState(false);
+  const [rows, setRows] = useState<FolderRow[]>([]); const [documents, setDocuments] = useState<DocumentRow[]>([]); const [loading, setLoading] = useState(true); const [error, setError] = useState(""); const [notice, setNotice] = useState(""); const [filter, setFilter] = useState(""); const [adding, setAdding] = useState(false); const [newName, setNewName] = useState(""); const [saving, setSaving] = useState(false); const [tableIds, setTableIds] = useState<string[]>([]); const [realtimeRefresh, setRealtimeRefresh] = useState(0);
   const requestGeneration = useRef(0);
   const load = useCallback(async () => {
     const generation = ++requestGeneration.current;
     const isCurrent = () => requestGeneration.current === generation;
-    if (!organizationId) { if (isCurrent()) { setRows([]); setDocuments([]); setError(""); setLoading(false); } return; }
+    if (!organizationId) { if (isCurrent()) { setRows([]); setDocuments([]); setTableIds([]); setError(""); setLoading(false); } return; }
     setLoading(true); setError("");
     try {
       /* Table queries have no metadata projection; do not issue per-document body requests. */
       const [folderRows, documentRows] = await Promise.all([queryAll("docs-document-folders", organizationId, isCurrent), queryAll("docs-documents", organizationId, isCurrent)]);
       if (!isCurrent() || !folderRows || !documentRows) return;
-      setRows(folderRows.map(({ id, data }) => ({ id, name: typeof data.name === "string" && data.name ? data.name : id, parentId: typeof data.parent_id === "string" ? data.parent_id : "", sourceSystem: typeof data.source_system === "string" ? data.source_system.toLowerCase() : undefined })));
-      setDocuments(documentRows.flatMap(({ id, data }): DocumentRow[] => data.archived === true ? [] : [{ id, name: typeof data.name === "string" && data.name ? data.name : id, folderId: typeof data.folder_id === "string" ? data.folder_id : "", sourceSystem: typeof data.source_system === "string" ? data.source_system.toLowerCase() : undefined, status: typeof data.status === "string" ? data.status.toLowerCase() : undefined }]));
-    } catch (failure) { if (isCurrent()) { setRows([]); setDocuments([]); setError(errorText(failure)); } } finally { if (isCurrent()) setLoading(false); }
-  }, [organizationId]);
+      setTableIds([folderRows.tableId, documentRows.tableId].filter((id): id is string => Boolean(id)));
+      setRows(folderRows.rows.map(({ id, data }) => ({ id, name: typeof data.name === "string" && data.name ? data.name : id, parentId: typeof data.parent_id === "string" ? data.parent_id : "", sourceSystem: typeof data.source_system === "string" ? data.source_system.toLowerCase() : undefined })));
+      setDocuments(documentRows.rows.flatMap(({ id, data }): DocumentRow[] => data.archived === true ? [] : [{ id, name: typeof data.name === "string" && data.name ? data.name : id, folderId: typeof data.folder_id === "string" ? data.folder_id : "", sourceSystem: typeof data.source_system === "string" ? data.source_system.toLowerCase() : undefined, status: typeof data.status === "string" ? data.status.toLowerCase() : undefined }]));
+    } catch (failure) { if (isCurrent()) { setRows([]); setDocuments([]); setTableIds([]); setError(errorText(failure)); } } finally { if (isCurrent()) setLoading(false); }
+  }, [organizationId, realtimeRefresh]);
   useEffect(() => {
     setRows([]); setDocuments([]); setFilter(""); setError(""); setNotice(""); setAdding(false); setNewName(""); setSaving(false);
     void load();
     return () => { requestGeneration.current += 1; };
   }, [load]); const roots = useMemo(() => buildFolderTree(rows), [rows]); const query = filter.trim().toLowerCase(); const visibleRoots = useMemo(() => query ? roots.filter((node) => folderMatches(node, documents, query)) : roots, [roots, documents, query]); const unfiled = docsFor(documents, "").filter((document) => !query || document.name.toLowerCase().includes(query)); const selectedName = rows.find((row) => row.id === selectedFolderId)?.name;
+  useTableInvalidations(tableIds, organizationId || null, () => setRealtimeRefresh((value) => value + 1), () => { setTableIds([]); setRows([]); setDocuments([]); setLoading(false); setError(""); });
   async function create() { if (!organizationId) { setError("Choose an organization before creating a folder."); return; } if (!newName.trim()) { setError("Folder name is required."); return; } setSaving(true); setError(""); try { await tables.insert("docs-document-folders", { organization_id: organizationId, source_system: "bifrost", source_id: crypto.randomUUID(), source_updated_at: new Date().toISOString(), name: newName.trim(), parent_id: "", ancestor_ids: [], restricted: false, raw: null }); setNewName(""); setAdding(false); await load(); } catch (failure) { setError(errorText(failure)); } finally { setSaving(false); } }
   async function rename(node: FolderNode, name: string) { if (!organizationId) throw new Error("Choose an organization before editing folders."); await tables.update("docs-document-folders", node.id, { name }, organizationId); await load(); }
   async function move(node: FolderNode, parentId: string) { if (!organizationId) throw new Error("Choose an organization before editing folders."); if (!canMoveFolder(rows, node.id, parentId)) throw new Error("A folder cannot be moved into itself or its descendants."); if (node.sourceSystem === "itglue") setNotice("IT Glue may overwrite this folder move when the source changes."); await folderMove.mutate({ folder_id: node.id, parent_id: parentId || null }); await load(); }

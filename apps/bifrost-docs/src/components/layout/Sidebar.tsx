@@ -22,7 +22,8 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
-import { loadTableCounts, queryAllPages, type TableQuery } from "@/lib/table-query";
+import { loadTableCountsSnapshot, queryAllPages, type TableQuery } from "@/lib/table-query";
+import { useTableInvalidations } from "@/lib/table-realtime";
 import { useDocsOrganizations } from "./useDocsOrganizations";
 import { useSidebarCollapse } from "./useSidebarCollapse";
 import { ChevronDown } from "lucide-react";
@@ -41,20 +42,22 @@ function useCoreCounts(organizationId: string) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const [tableIds, setTableIds] = useState<string[]>([]);
   useEffect(() => {
     let active = true;
-    setCounts({}); setLoading(true); setError("");
-    loadTableCounts(
+    setCounts({}); setTableIds([]); setLoading(true); setError("");
+    loadTableCountsSnapshot(
       tables.query as TableQuery,
       CORE_TABLES.map(({ kind, table }) => ({ key: kind, table })),
       organizationId ? { organization_id: organizationId } : undefined,
     )
-      .then((next) => { if (active) { setCounts(next); setLoading(false); } })
-      .catch((failure: unknown) => { if (active) { setCounts({}); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); } });
+      .then((next) => { if (active) { setCounts(next.counts); setTableIds(next.tableIds); setLoading(false); } })
+      .catch((failure: unknown) => { if (active) { setCounts({}); setTableIds([]); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); } });
     return () => {
       active = false;
     };
   }, [organizationId, refresh]);
+  useTableInvalidations(tableIds, organizationId || null, () => setRefresh((value) => value + 1), () => { setCounts({}); setTableIds([]); setLoading(false); setError(""); });
   return { counts, loading, error, retry: () => setRefresh((value) => value + 1) };
 }
 
@@ -63,28 +66,37 @@ function useAssetTypes(organizationId: string) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const [tableIds, setTableIds] = useState<string[]>([]);
   useEffect(() => {
     let active = true;
-    setTypes([]); setLoading(true); setError("");
+    setTypes([]); setTableIds([]); setLoading(true); setError("");
+    let tableId: string | null = null;
+    const query: TableQuery = async (table, options) => {
+      const result = await tables.query(table, options);
+      if (typeof result.table_id === "string") tableId = result.table_id;
+      return result;
+    };
     queryAllPages(
-      tables.query as TableQuery,
+      query,
       "docs-flexible-asset-types",
       { order_by: "name", order_dir: "asc", where: organizationId ? { organization_id: organizationId } : undefined },
       { isCurrent: () => active },
     ).then((documents) => {
       if (!active || documents === null) return;
+      setTableIds(tableId ? [tableId] : []);
       setTypes(documents.map((doc) => ({
         id: doc.id,
         name: typeof doc.data?.name === "string" && doc.data.name ? doc.data.name : doc.id,
       })).sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id)));
       setLoading(false);
     }).catch((failure: unknown) => {
-      if (active) { setTypes([]); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
+      if (active) { setTypes([]); setTableIds([]); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
     });
     return () => {
       active = false;
     };
   }, [organizationId, refresh]);
+  useTableInvalidations(tableIds, organizationId || null, () => setRefresh((value) => value + 1), () => { setTypes([]); setTableIds([]); setLoading(false); setError(""); });
   return { types, loading, error, retry: () => setRefresh((value) => value + 1) };
 }
 

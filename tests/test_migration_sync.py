@@ -1701,6 +1701,33 @@ async def test_child_transfer_failure_keeps_failed_source_seen_while_syncing_sib
 
 
 @pytest.mark.asyncio
+async def test_password_metadata_sync_never_transfers_binary_attachments_or_prunes_historical_files(monkeypatch) -> None:
+    pruned = []
+    stored = []
+
+    async def transfer(*args, **kwargs):
+        raise AssertionError("Password attachments must stay outside binary migration")
+
+    async def prune(*args):
+        pruned.append((args[3], args[4]))
+
+    async def relationships(*args):
+        stored.extend(item["id"] for item in args[3])
+
+    monkeypatch.setattr(migration, "_transfer_file", transfer)
+    monkeypatch.setattr(migration, "_prune_owned_children", prune)
+    monkeypatch.setattr(migration, "_store_related_items", relationships)
+    await migration._sync_resource_children(
+        object(), "org-a", _spec("passwords"), "password-1",
+        [{"id": "protected-file", "type": "attachments", "attributes": {}},
+         {"id": "related-safe", "type": "related_items", "attributes": {}}],
+        [], restricted=True,
+    )
+    assert stored == ["related-safe"]
+    assert pruned == [(migration.RELATIONSHIPS_TABLE, {"related-safe"})]
+
+
+@pytest.mark.asyncio
 async def test_child_sync_keeps_existing_all_valid_transfer_and_pruning_behavior(monkeypatch) -> None:
     spec = _spec("documents")
     transferred: list[str] = []

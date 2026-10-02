@@ -1,10 +1,11 @@
 export type TableDocument = { id: string; data?: Record<string, unknown> };
-export type TableQueryResult = { documents?: TableDocument[]; total?: unknown };
+export type TableQueryResult = { documents?: TableDocument[]; total?: unknown; table_id?: string };
 export type TableQuery = (table: string, options: Record<string, unknown>) => Promise<TableQueryResult>;
 
 export type PageQueryOptions = {
   pageSize?: number;
   isCurrent?: () => boolean;
+  onTableResolved?: (tableId: string) => void;
 };
 
 export type TableCountTarget = {
@@ -12,6 +13,7 @@ export type TableCountTarget = {
   table: string;
   where?: Record<string, unknown>;
 };
+export type TableCountsSnapshot = { counts: Record<string, number>; tableIds: string[] };
 
 function current(options: PageQueryOptions) {
   return options.isCurrent?.() ?? true;
@@ -31,6 +33,7 @@ export async function queryAllPages(
   while (current(options)) {
     const result = await query(table, { ...queryOptions, limit: pageSize, offset });
     if (!current(options)) return null;
+    if (typeof result.table_id === "string") options.onTableResolved?.(result.table_id);
     const page = Array.isArray(result.documents) ? result.documents : [];
     let added = 0;
     for (const row of page) {
@@ -65,4 +68,19 @@ export async function loadTableCounts(
     return [key, total] as const;
   }));
   return Object.fromEntries(entries);
+}
+
+export async function loadTableCountsSnapshot(
+  query: TableQuery,
+  targets: TableCountTarget[],
+  sharedWhere?: Record<string, unknown>,
+): Promise<TableCountsSnapshot> {
+  const entries = await Promise.all(targets.map(async ({ key, table, where }) => {
+    const mergedWhere = { ...(sharedWhere ?? {}), ...(where ?? {}) };
+    const result = await query(table, { limit: 1, where: Object.keys(mergedWhere).length ? mergedWhere : undefined }) as TableQueryResult & { table_id?: unknown };
+    const total = Number(result.total);
+    if (!Number.isFinite(total) || total < 0) throw new Error(`The ${key} count is unavailable.`);
+    return { key, total, tableId: typeof result.table_id === "string" ? result.table_id : null };
+  }));
+  return { counts: Object.fromEntries(entries.map(({ key, total }) => [key, total])), tableIds: entries.flatMap(({ tableId }) => tableId ? [tableId] : []) };
 }

@@ -6,6 +6,7 @@ import { BfTextField } from "@/components/bifrost/BfField";
 import { BfButton } from "@/components/bifrost/BfButton";
 import { BfChip } from "@/components/bifrost/BfChip";
 import { BfDataTable, type BfDataColumn } from "@/components/bifrost/BfDataTable";
+import { useTableInvalidation } from "@/lib/table-realtime";
 
 type Row = Record<string, unknown> & { id: string };
 
@@ -32,8 +33,8 @@ const columns: Array<BfDataColumn<Row>> = [
 ];
 
 export function AuditTrailPage({ global = false }: { global?: boolean }) {
-  const { organizationId } = useDocsOrganizations();
-  const scope = global ? "" : organizationId;
+  const { organizationId, mode } = useDocsOrganizations();
+  const scope = global && mode.kind !== "fixed" ? "" : organizationId;
   const [search, setSearch] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [page, setPage] = useState(1);
@@ -43,6 +44,7 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
     loading: true,
     error: null,
   });
+  const [tableId, setTableId] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -51,6 +53,7 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
       .query("docs-audit-events", { where: { ...(scope ? { organization_id: scope } : {}), ...(search.trim() ? { event_type: { $ilike: `%${search.trim()}%` } } : {}) }, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, order_by: "occurred_at", order_dir: "desc" })
       .then((result) => {
         if (!active) return;
+        setTableId(typeof result.table_id === "string" ? result.table_id : null);
         const documents = Array.isArray(result.documents) ? result.documents : [];
         setState({
           rows: documents.map((doc) => ({ ...(doc.data ?? {}), id: doc.id })),
@@ -60,12 +63,13 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
         });
       })
       .catch((error: unknown) => {
-        if (active) setState((current) => ({ ...current, loading: false, error: error instanceof Error ? error : new Error(String(error)) }));
+        if (active) { setTableId(null); setState({ rows: [], total: 0, loading: false, error: error instanceof Error ? error : new Error(String(error)) }); }
       });
     return () => {
       active = false;
     };
   }, [page, scope, search, refresh]);
+  useTableInvalidation(tableId, scope || null, () => setRefresh((value) => value + 1), () => { setTableId(null); setState({ rows: [], total: 0, loading: false, error: null }); });
 
   return (
     <div className="docs-page">

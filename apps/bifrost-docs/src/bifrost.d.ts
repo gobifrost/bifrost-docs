@@ -49,12 +49,14 @@ declare module "bifrost" {
 
   export const tables: {
     get: (table: string, id: string, scope?: string | null) => Promise<{
+      table_id?: string;
       id: string;
       data?: Record<string, unknown>;
       created_at?: string;
       updated_at?: string;
     } | null>;
     query: (table: string, query?: Record<string, unknown>, scope?: string | null) => Promise<{
+      table_id?: string;
       documents: Array<{
         id: string;
         data?: Record<string, unknown>;
@@ -63,6 +65,7 @@ declare module "bifrost" {
       }>;
       total?: number;
     }>;
+    subscribe: (tableId: string, filter: unknown | null, onEvent: (event: { type: string }) => void, onReconnect: () => void) => () => void;
     insert: (table: string, data: Record<string, unknown>, scope?: string | null) => Promise<{ id: string; data?: Record<string, unknown> }>;
     update: (table: string, id: string, data: Record<string, unknown>, scope?: string | null) => Promise<{ id: string; data?: Record<string, unknown> } | null>;
     delete: (table: string, id: string, scope?: string | null) => Promise<boolean>;

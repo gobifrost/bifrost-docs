@@ -10,7 +10,9 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { catalogEntry, catalogSearchWhere, isCatalogKind, type CatalogKind } from "@/lib/catalog";
 import { useOrgNameMap } from "@/components/layout/useOrgNameMap";
-import { loadTableCounts, type TableQuery } from "@/lib/table-query";
+import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
+import { loadTableCountsSnapshot, type TableQuery } from "@/lib/table-query";
+import { useTableInvalidation, useTableInvalidations } from "@/lib/table-realtime";
 
 type Row = Record<string, unknown> & { id: string };
 
@@ -30,52 +32,59 @@ const PAGE_SIZE = 25;
 
 const GLOBAL_KINDS: CatalogKind[] = ["documents", "passwords", "configurations", "locations", "flexible-assets"];
 
-function useGlobalCounts() {
+function useGlobalCounts(organizationId: string) {
   const [totals, setTotals] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const [tableIds, setTableIds] = useState<string[]>([]);
   useEffect(() => {
     let active = true;
     setTotals({}); setLoading(true); setError("");
-    loadTableCounts(
+    loadTableCountsSnapshot(
       tables.query as TableQuery,
       GLOBAL_KINDS.map((kind) => ({ key: kind, table: catalogEntry(kind).table })),
+      organizationId ? { organization_id: organizationId } : undefined,
     ).then((next) => {
-      if (active) { setTotals(next); setLoading(false); }
+      if (active) { setTotals(next.counts); setTableIds(next.tableIds); setLoading(false); }
     }).catch((failure: unknown) => {
-      if (active) { setTotals({}); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
+      if (active) { setTotals({}); setTableIds([]); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
     });
     return () => {
       active = false;
     };
-  }, [refresh]);
+  }, [refresh, organizationId]);
+  useTableInvalidations(tableIds, organizationId || null, () => setRefresh((value) => value + 1), () => { setTotals({}); setTableIds([]); setLoading(false); setError(""); });
   return { totals, loading, error, retry: () => setRefresh((value) => value + 1) };
 }
 
-function useListedAssetFields(typeId: string | undefined) {
+function useListedAssetFields(typeId: string | undefined, organizationId: string) {
   const [fields, setFields] = useState<AssetField[]>([]);
   const [loading, setLoading] = useState(Boolean(typeId));
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const [tableId, setTableId] = useState<string | null>(null);
   useEffect(() => {
-    if (!typeId) { setFields([]); setLoading(false); setError(""); return; }
+    if (!typeId) { setFields([]); setTableId(null); setLoading(false); setError(""); return; }
     let active = true;
     setFields([]); setLoading(true); setError("");
     tables.get("docs-flexible-asset-types", typeId).then((type) => {
       if (!active) return;
+      setTableId(typeof type?.table_id === "string" ? type.table_id : null);
       setFields(safeAssetFields(type?.data?.fields).filter((field) => field.showInList));
       setLoading(false);
     }).catch((failure: unknown) => {
-      if (active) { setFields([]); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
+      if (active) { setFields([]); setTableId(null); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
     });
     return () => { active = false; };
   }, [typeId, refresh]);
+  useTableInvalidation(tableId, organizationId || null, () => setRefresh((value) => value + 1), () => { setFields([]); setTableId(null); setLoading(false); setError(""); });
   return { fields, loading, error, retry: () => setRefresh((value) => value + 1) };
 }
 
 export function GlobalPage() {
-  const { totals, loading, error, retry } = useGlobalCounts();
+  const { organizationId } = useDocsOrganizations();
+  const { totals, loading, error, retry } = useGlobalCounts(organizationId);
   return (
     <div className="docs-page">
       <section className="page-heading">
@@ -122,6 +131,7 @@ export function GlobalKindPage() {
   const { kind, typeId } = useParams<{ kind: string; typeId?: string }>();
   const navigate = useNavigate();
   const names = useOrgNameMap();
+  const { organizationId } = useDocsOrganizations();
   const [page, setPage] = useState(1);
   const [searchParams] = useSearchParams();
   const initialSearch = searchParams.get("q") ?? "";
@@ -135,6 +145,7 @@ export function GlobalKindPage() {
     loading: true,
     error: null,
   });
+  const [tableId, setTableId] = useState<string | null>(null);
 
   const normalizedKind = typeId || kind === "assets" ? "flexible-assets" : kind;
   const validKind =
@@ -142,7 +153,7 @@ export function GlobalKindPage() {
       ? (normalizedKind as CatalogKind)
       : null;
   const entry = validKind ? catalogEntry(validKind) : null;
-  const assetFields = useListedAssetFields(validKind === "flexible-assets" ? typeId : undefined);
+  const assetFields = useListedAssetFields(validKind === "flexible-assets" ? typeId : undefined, organizationId);
 
   const columns: Array<BfDataColumn<Row>> = useMemo(
     () => {
@@ -164,17 +175,19 @@ export function GlobalKindPage() {
 
   useEffect(() => {
     if (!entry) {
+      setTableId(null);
       setState({ rows: [], total: 0, loading: false, error: null });
       return;
     }
     let active = true;
     setState({ rows: [], total: 0, loading: true, error: null });
     const where: Record<string, unknown> =
-      { ...(catalogSearchWhere(entry, search) ?? {}), ...(validKind === "flexible-assets" && typeId ? { flexible_asset_type_id: typeId } : {}) };
+      { ...(catalogSearchWhere(entry, search) ?? {}), ...(organizationId ? { organization_id: organizationId } : {}), ...(validKind === "flexible-assets" && typeId ? { flexible_asset_type_id: typeId } : {}) };
     tables
       .query(entry.table, { where: Object.keys(where).length ? where : undefined, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, order_by: sort.columnId === "name" ? "name" : sort.columnId === "updated" ? "updated_at" : "name", order_dir: sort.direction === "ascending" ? "asc" : "desc" })
       .then((result) => {
         if (!active) return;
+        setTableId(typeof result.table_id === "string" ? result.table_id : null);
         const documents = Array.isArray(result.documents) ? result.documents : [];
         setState({
           rows: documents.map((doc) => ({ ...(doc.data ?? {}), id: doc.id })),
@@ -184,12 +197,13 @@ export function GlobalKindPage() {
         });
       })
       .catch((error: unknown) => {
-        if (active) setState((current) => ({ ...current, loading: false, error: error instanceof Error ? error : new Error(String(error)) }));
+        if (active) { setTableId(null); setState({ rows: [], total: 0, loading: false, error: error instanceof Error ? error : new Error(String(error)) }); }
       });
     return () => {
       active = false;
     };
-  }, [entry, page, typeId, validKind, search, refresh, sort]);
+  }, [entry, page, typeId, validKind, search, refresh, sort, organizationId]);
+  useTableInvalidation(tableId, organizationId || null, () => setRefresh((value) => value + 1), () => { setTableId(null); setState({ rows: [], total: 0, loading: false, error: null }); });
 
   if (!entry || !validKind) {
     return (

@@ -9,7 +9,8 @@ import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
 import { readRecentRecords } from "@/components/layout/recentRecords";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
-import { loadTableCounts, type TableQuery } from "@/lib/table-query";
+import { loadTableCountsSnapshot, type TableQuery } from "@/lib/table-query";
+import { useTableInvalidations } from "@/lib/table-realtime";
 
 const QUICK_LINKS = [
   { kind: "documents", label: "Documents", icon: FileText, table: "docs-documents" },
@@ -33,22 +34,29 @@ function useTotals(organizationId: string) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const [tableIds, setTableIds] = useState<string[]>([]);
   useEffect(() => {
     let active = true;
     setTotals({}); setLoading(true); setError("");
-    loadTableCounts(
+    loadTableCountsSnapshot(
       tables.query as TableQuery,
       QUICK_LINKS.map(({ kind, table }) => ({ key: kind, table })),
       organizationId ? { organization_id: organizationId } : undefined,
     ).then((next) => {
-      if (active) { setTotals(next); setLoading(false); }
+      if (active) { setTotals(next.counts); setTableIds(next.tableIds); setLoading(false); }
     }).catch((failure: unknown) => {
-      if (active) { setTotals({}); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
+      if (active) { setTotals({}); setTableIds([]); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
     });
     return () => {
       active = false;
     };
   }, [organizationId, refresh]);
+  useTableInvalidations(tableIds, organizationId || null, () => setRefresh((value) => value + 1), () => {
+    setTotals({});
+    setTableIds([]);
+    setLoading(false);
+    setError("");
+  });
   return { totals, loading, error, retry: () => setRefresh((value) => value + 1) };
 }
 

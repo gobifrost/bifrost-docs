@@ -44,7 +44,7 @@ FINDINGS_TABLE = "docs-reconciliation-findings"
 DOCUMENTS_TABLE = "docs-documents"
 DOCUMENT_FOLDERS_TABLE = "docs-document-folders"
 FILE_ORG_GRANTS_TABLE = "docs-file-org-grants"
-RUNTIME_REVISION = "2026-10-02-source-missing-images-v5"
+RUNTIME_REVISION = "2026-10-02-password-metadata-boundary-v6"
 TRANSFER_VERSION = "decoded-body-v2"
 RUN_REF = "functions/migration.py::docs_migration_run"
 ACTIVE_STATUSES = {"queued", "running", "cancelling"}
@@ -1607,7 +1607,11 @@ async def _sync_resource_children(
     restricted: bool,
 ) -> None:
     """Synchronize source-owned file and relationship children after hydration."""
-    attachments = _included_of_type(included, "attachments")
+    # Password records are metadata and source links only. Their binary
+    # attachments can contain protected values outside the structured-field
+    # redaction contract, so never transfer them or remove historical copies
+    # as a side effect of this metadata-only reconciliation.
+    attachments = [] if spec.name == "passwords" else _included_of_type(included, "attachments")
     failures: list[tuple[str, ITGlueError]] = []
     for attachment in attachments:
         try:
@@ -1632,10 +1636,11 @@ async def _sync_resource_children(
         destination_id,
         related_items,
     )
-    await _prune_owned_children(
-        target_org_id, spec.name, destination_id, ATTACHMENTS_TABLE,
-        {resource_id(item) for item in [*attachments, *images]},
-    )
+    if spec.name != "passwords":
+        await _prune_owned_children(
+            target_org_id, spec.name, destination_id, ATTACHMENTS_TABLE,
+            {resource_id(item) for item in [*attachments, *images]},
+        )
     await _prune_owned_children(
         target_org_id, spec.name, destination_id, RELATIONSHIPS_TABLE,
         {resource_id(item) for item in related_items},
