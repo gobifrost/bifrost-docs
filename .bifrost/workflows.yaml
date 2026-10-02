@@ -252,3 +252,75 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
     timeout_seconds: 120
+
+  c8ae8695-0e0b-56a9-8134-25bffa2f24e5:
+    id: c8ae8695-0e0b-56a9-8134-25bffa2f24e5
+    name: docs_export_recovery_start
+    path: functions/export_recovery.py
+    function_name: docs_export_recovery_start
+    type: tool
+    description: "Recover failed non-password files through encrypted scoped IT Glue exports."
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+
+  197650a6-d395-534e-8ff9-c63f7bf9c51e:
+    id: 197650a6-d395-534e-8ff9-c63f7bf9c51e
+    name: docs_export_recovery_status
+    path: functions/export_recovery.py
+    function_name: docs_export_recovery_status
+    type: tool
+    description: "Read safe progress for a migration's scoped export file recovery."
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+
+  bd83236f-90b4-5bce-98dd-4dfca2ad1fdf:
+    id: bd83236f-90b4-5bce-98dd-4dfca2ad1fdf
+    name: docs_export_recovery_resume
+    path: functions/export_recovery.py
+    function_name: docs_export_recovery_resume
+    type: tool
+    description: "Resume export file recovery from its persisted file checkpoint."
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+
+  8c97b1a6-f304-59bb-be06-314434085f83:
+    id: 8c97b1a6-f304-59bb-be06-314434085f83
+    name: docs_export_recovery_cancel
+    path: functions/export_recovery.py
+    function_name: docs_export_recovery_cancel
+    type: tool
+    description: "Stop export recovery at its next file checkpoint without losing progress."
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+
+  42301d3c-6997-51a2-8d2b-d27278ccf0e9:
+    id: 42301d3c-6997-51a2-8d2b-d27278ccf0e9
+    name: docs_export_recovery_discard
+    path: functions/export_recovery.py
+    function_name: docs_export_recovery_discard
+    type: tool
+    description: "Remove a stopped recovery's owned source export and encrypted password, retaining recovered files."
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+
+  9ff8bceb-ec6a-5b9c-8c63-45506b3f8881:
+    id: 9ff8bceb-ec6a-5b9c-8c63-45506b3f8881
+    name: docs_export_recovery_step
+    path: functions/export_recovery.py
+    function_name: docs_export_recovery_step
+    type: workflow
+    description: "Process one durable source export/file recovery checkpoint without local archive storage."
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800

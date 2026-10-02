@@ -122,6 +122,7 @@ tables:
         - {name: cursors, type: json}
         - {name: counts, type: json}
         - {name: mapping_queue, type: json}
+        - {name: recovery, type: json}
         - {name: reconciliation_counts, type: json}
         - {name: incomplete_enumerations, type: json}
         - {name: cancel_requested, type: bool}

@@ -44,7 +44,7 @@ FINDINGS_TABLE = "docs-reconciliation-findings"
 DOCUMENTS_TABLE = "docs-documents"
 DOCUMENT_FOLDERS_TABLE = "docs-document-folders"
 FILE_ORG_GRANTS_TABLE = "docs-file-org-grants"
-RUNTIME_REVISION = "2026-10-02-password-metadata-boundary-v6"
+RUNTIME_REVISION = "2026-10-02-export-file-recovery-v7"
 TRANSFER_VERSION = "decoded-body-v2"
 RUN_REF = "functions/migration.py::docs_migration_run"
 ACTIVE_STATUSES = {"queued", "running", "cancelling"}
@@ -54,6 +54,11 @@ SECRET_COLUMNS = (
     "secret_nonce",
     "secret_ciphertext",
 )
+
+
+def _require_no_active_recovery(run: dict[str, Any]) -> None:
+    if (run.get("recovery") or {}).get("status") in {"queued", "waiting", "running", "cancelling"}:
+        raise UserError("Finish or cancel file recovery before resuming or retrying this migration")
 
 
 def _now() -> str:
@@ -735,6 +740,7 @@ async def docs_migration_resume(
 ) -> dict[str, Any]:
     _require_migration_operator()
     _, run = await _get_run(run_id)
+    _require_no_active_recovery(run)
     if run.get("status") == "completed":
         raise UserError("Completed migrations do not need to be resumed")
     if run.get("status") == "completed_with_errors":
@@ -760,6 +766,7 @@ async def docs_migration_resume(
 async def docs_migration_retry_failures(run_id: str) -> dict[str, Any]:
     _require_migration_operator()
     _, run = await _get_run(run_id)
+    _require_no_active_recovery(run)
     if run.get("status") in ACTIVE_STATUSES:
         raise UserError("Cancel the active migration before retrying failed items")
     reset = 0
