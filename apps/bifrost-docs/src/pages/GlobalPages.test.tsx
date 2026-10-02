@@ -1,0 +1,56 @@
+import "@testing-library/jest-dom/vitest";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({ query: vi.fn(), get: vi.fn(), subscribe: vi.fn(), organizationId: "" }));
+vi.mock("bifrost", () => ({ tables: { query: mocks.query, get: mocks.get, subscribe: mocks.subscribe } }));
+vi.mock("@/components/layout/useDocsOrganizations", () => ({ useDocsOrganizations: () => ({ organizationId: mocks.organizationId }) }));
+vi.mock("@/components/layout/useOrgNameMap", () => ({ useOrgNameMap: () => ({ "org-a": "Organization A", "org-b": "Organization B" }) }));
+vi.mock("@/components/bifrost/BfDataTable", () => ({ BfDataTable: ({ rows, caption }: { rows: Array<{ id: string }>; caption: string }) => <div aria-label="results">{caption}:{rows.map((row) => row.id).join(",")}</div> }));
+
+import { GlobalKindPage, GlobalPage } from "./GlobalPages";
+
+const importedA = { id: "destination-a", data: { name: "Endpoints", source_system: "itglue", source_id: "source-type-7", organization_id: "org-a", fields: [] } };
+const importedB = { id: "destination-b", data: { name: "Endpoints", source_system: "itglue", source_id: "source-type-7", organization_id: "org-b", fields: [] } };
+
+function response(table: string) {
+  if (table === "docs-flexible-asset-types") return { table_id: "types-uuid", documents: [importedA, importedB], total: 2 };
+  if (table === "docs-configuration-types") return { table_id: "configuration-types-uuid", documents: [{ id: "configuration-type", data: { name: /Firewall/ } }], total: 1 };
+  if (table === "docs-configurations") return { table_id: "configurations-uuid", documents: [{ id: "configuration", data: { configuration_type_name: "Firewall" } }], total: 1 };
+  if (table === "docs-flexible-assets") return { table_id: "assets-uuid", documents: [{ id: "asset", data: { name: "Router", organization_id: "org-b" } }], total: 7 };
+  return { table_id: `${table}-uuid`, documents: [], total: 2 };
+}
+
+beforeEach(() => {
+  mocks.query.mockImplementation(async (table: string) => response(table));
+  mocks.get.mockResolvedValue({ table_id: "types-uuid", data: { fields: [] } });
+  mocks.subscribe.mockReturnValue(vi.fn());
+});
+afterEach(() => { cleanup(); mocks.query.mockReset(); mocks.get.mockReset(); mocks.subscribe.mockReset(); mocks.organizationId = ""; });
+
+describe("Global pages", () => {
+  it("renders the original typed sections and a single global card for two imported copies", async () => {
+    render(<MemoryRouter><GlobalPage /></MemoryRouter>);
+
+    expect(await screen.findByRole("heading", { name: "Core assets" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Configurations" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Custom assets" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("link", { name: /Endpoints/ })).toHaveAttribute("href", "/global/assets/destination-a"));
+    expect(screen.getByRole("link", { name: /Firewall/ })).toHaveAttribute("href", "/global/configurations?type=Firewall");
+    expect(screen.getByRole("link", { name: /Endpoints/ })).toHaveTextContent("7");
+  });
+
+  it("filters a global asset route across every matching imported destination type", async () => {
+    render(<MemoryRouter initialEntries={["/global/assets/destination-b"]}><Routes><Route path="/global/assets/:typeId" element={<GlobalKindPage />} /></Routes></MemoryRouter>);
+
+    await waitFor(() => expect(mocks.query).toHaveBeenCalledWith("docs-flexible-assets", expect.objectContaining({ where: expect.objectContaining({ flexible_asset_type_id: { in: ["destination-a", "destination-b"] } }) })));
+  });
+
+  it("filters global configurations by the clicked stored type name", async () => {
+    render(<MemoryRouter initialEntries={["/global/configurations?type=Firewall"]}><Routes><Route path="/global/:kind" element={<GlobalKindPage />} /></Routes></MemoryRouter>);
+
+    await waitFor(() => expect(mocks.query).toHaveBeenCalledWith("docs-configurations", expect.objectContaining({ where: expect.objectContaining({ configuration_type_name: "Firewall" }) })));
+    expect(screen.getByRole("heading", { name: "Configurations — Firewall" })).toBeInTheDocument();
+  });
+});
