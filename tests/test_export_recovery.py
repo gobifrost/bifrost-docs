@@ -308,3 +308,84 @@ async def test_parent_restriction_change_cannot_register_recovery_in_public_stor
         await recovery._transfer_member("run", "g", {"target_org": "org"}, record, archive, member, b"synthetic")
     complete.assert_not_called()
     assert all(call.args[0] != recovery.ATTACHMENTS_TABLE for call in writes.call_args_list)
+
+
+def test_flexible_attachment_folder_comes_from_verified_source_type_name():
+    member = zipfile.ZipInfo('attachments/Synthetic-Network-Devices/42/file.bin')
+    member.file_size = 4
+    record = {'kind': 'flexible_assets', 'parent_source_id': '42', 'name': 'file.bin', 'size': 4,
+              'file_kind': 'attachment', 'export_type_name': 'Synthetic Network Devices'}
+    assert recovery.match_member([member], record, '1774800') is member
+    assert recovery.match_member([member], {**record, 'export_type_name': 'Other type'}, '1774800') is None
+
+
+def test_stale_size_fallback_still_requires_a_unique_parent_type_and_original_name():
+    member = zipfile.ZipInfo('attachments/documents/42/file.bin')
+    member.file_size = 4
+    record = {'kind': 'documents', 'parent_source_id': '42', 'name': 'file.bin', 'size': 5, 'file_kind': 'attachment'}
+    assert recovery.match_member([member], record, '1774800') is None
+    assert recovery.match_member([member], record, '1774800', allow_size_mismatch=True) is member
+    assert recovery.match_member([member, member], record, '1774800', allow_size_mismatch=True) is None
+    assert recovery.match_member([member], {**record, 'parent_source_id': 'other'}, '1774800', allow_size_mismatch=True) is None
+    assert recovery.match_member([member], {**record, 'size': None}, '1774800', allow_size_mismatch=True) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('foreign', [False, True])
+async def test_resume_enriches_only_the_selected_source_organization_and_asset_type(monkeypatch, foreign):
+    request = AsyncMock(return_value={'data': {'id': '42', 'attributes': {
+        'organization-id': 999 if foreign else 1774800, 'flexible-asset-type-id': 7,
+        'flexible-asset-type-name': 'Synthetic Network Devices',
+    }}})
+    monkeypatch.setattr(recovery, '_source_api', request)
+    group = {'source_org': '1774800', 'type_ids': ['7']}
+    record = {'kind': 'flexible_assets', 'parent_source_id': '42'}
+    if foreign:
+        with pytest.raises(Exception, match='scope|organization'):
+            await recovery._prepare_export_type_name(object(), group, record)
+        assert 'export_type_name' not in record
+    else:
+        await recovery._prepare_export_type_name(object(), group, record)
+        assert record['export_type_name'] == 'Synthetic Network Devices'
+
+
+@pytest.mark.asyncio
+async def test_export_type_enrichment_cannot_adopt_a_type_outside_the_owned_export(monkeypatch):
+    monkeypatch.setattr(recovery, '_source_api', AsyncMock(return_value={'data': {'id': '42', 'attributes': {
+        'organization-id': 1774800, 'flexible-asset-type-id': 9, 'flexible-asset-type-name': 'Wrong type',
+    }}}))
+    record = {'kind': 'flexible_assets', 'parent_source_id': '42'}
+    with pytest.raises(Exception, match='scope|type'):
+        await recovery._prepare_export_type_name(object(), {'source_org': '1774800', 'type_ids': ['7']}, record)
+    assert 'export_type_name' not in record
+
+
+@pytest.mark.asyncio
+async def test_retained_export_recovers_unique_stale_size_file_with_verified_actual_size(monkeypatch):
+    body, record, member, archive, complete, writes = await transfer_fixture(monkeypatch)
+    record['size'] = len(body) + 1
+    record['raw']['attributes']['attachment-file-size'] = len(body) + 1
+    archive.infolist = lambda: [member]
+    archive.close = lambda: None
+    state = {'status': 'queued', 'phase': 'files', 'generation': 'g', 'export_index': 0, 'file_index': 0,
+             'groups': [{'source_org': '1774800', 'target_org': 'org', 'files': [record]}],
+             'export_id': 'owned', 'export_passwords_excluded': True, 'secret_key': 'owned-key',
+             'recovered_files': 0, 'skipped_files': 0, 'failed_files': 0, 'bytes_transferred': 0}
+    monkeypatch.setattr(recovery, '_require_migration_operator', lambda: None)
+    monkeypatch.setattr(recovery, '_owned_state', AsyncMock(return_value=state))
+    monkeypatch.setattr(recovery, '_save', AsyncMock())
+    monkeypatch.setattr(recovery, '_dispatch', AsyncMock())
+    monkeypatch.setattr(recovery, '_cleanup_export', AsyncMock())
+    monkeypatch.setattr(recovery, '_connection', AsyncMock(return_value=object()))
+    monkeypatch.setattr(recovery.config, 'get', AsyncMock(return_value='synthetic'))
+    monkeypatch.setattr(recovery, '_source_api', AsyncMock(return_value={'data': {'attributes': {
+        'organization-id': 1774800, 'export-all': False, 'encrypted-status': True, 'download-url': 'https://source.test/owned',
+    }}}))
+    monkeypatch.setattr(recovery, '_open_archive', lambda *args: (SimpleNamespace(etag='"owned"', close=lambda: None), archive))
+    result = await recovery.docs_export_recovery_step('run', 'g')
+    assert result['recovered_files'] == 1 and result['failed_files'] == 0
+    assert result['bytes_transferred'] == len(body)
+    complete.assert_awaited_once()
+    metadata = writes.call_args.args[2]
+    assert metadata['size_bytes'] == len(body)
+    assert metadata['declared_size_bytes'] == len(body) + 1 and metadata['size_verified'] is False

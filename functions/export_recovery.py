@@ -71,8 +71,8 @@ def export_request(group: dict[str, Any], password: str) -> dict[str, Any]:
     }}}
 
 
-def match_member(members: list[zipfile.ZipInfo], record: dict[str, Any], source_org: str) -> zipfile.ZipInfo | None:
-    """Match source parent identity + original filename + size before opening bytes."""
+def match_member(members: list[zipfile.ZipInfo], record: dict[str, Any], source_org: str, *, allow_size_mismatch: bool = False) -> zipfile.ZipInfo | None:
+    """Match a unique source parent/type/name; prefer declared size when current."""
     if record["file_kind"] == "attachment" and record.get("size") is None:
         return None
     matches = []
@@ -80,13 +80,22 @@ def match_member(members: list[zipfile.ZipInfo], record: dict[str, Any], source_
         path = PurePosixPath(member.filename.replace("\\", "/"))
         if member.is_dir() or path.is_absolute() or ".." in path.parts or not path.parts:
             continue
-        if path.name != record["name"] or (record.get("size") is not None and member.file_size != record["size"]):
+        if path.name != record["name"] or (not allow_size_mismatch and record.get("size") is not None and member.file_size != record["size"]):
             continue
         parts = tuple(part.casefold() for part in path.parts)
         if record["file_kind"] == "attachment":
             heads = {record["kind"]}
             if record["kind"] == "flexible_assets":
                 heads |= {"flexible-assets", "flexibleassets"}
+                type_name = record.get("export_type_name")
+                if isinstance(type_name, str) and type_name.strip():
+                    # IT Glue's exporter uses the selected type name as the
+                    # folder, with spaces represented by hyphens. Retain only
+                    # safe folder variants derived from verified source metadata.
+                    variants = {type_name.strip(), re.sub(r"\s+", "-", type_name.strip()),
+                                re.sub(r"[^A-Za-z0-9]+", "-", type_name).strip("-")}
+                    heads |= {value.casefold() for value in variants
+                              if value and value not in {".", ".."} and "/" not in value and "\\" not in value}
             if len(parts) >= 4 and parts[0] == "attachments" and parts[1] in heads and path.parts[2] == record["parent_source_id"]:
                 matches.append(member)
         elif parts[0] == "documents" and "images" in parts:
@@ -330,6 +339,30 @@ async def _plan_page(run_id: str, state: dict[str, Any]) -> None:
         state["groups"] = [group for group in groups if group["files"]]
         state["export_count"] = len(state["groups"])
         state["phase"] = "exports"
+
+
+async def _prepare_export_type_name(connection: Any, group: dict[str, Any], record: dict[str, Any]) -> None:
+    """Enrich old checkpoints using the exact selected source asset/type scope."""
+    if record["kind"] != "flexible_assets" or record.get("export_type_name"):
+        return
+    result = await _source_api(connection, "GET", f"/flexible_assets/{record['parent_source_id']}")
+    source = result.get("data") or {}
+    attrs = attributes(source)
+    type_id = str(attrs.get("flexible_asset_type_id") or "")
+    if (str(source.get("id")) != record["parent_source_id"]
+            or str(attrs.get("organization_id")) != group["source_org"]
+            or type_id not in group.get("type_ids", [])):
+        raise UserError("The flexible asset organization or type no longer matches its owned export scope")
+    name = attrs.get("flexible_asset_type_name")
+    if not isinstance(name, str) or not name.strip():
+        result = await _source_api(connection, "GET", f"/flexible_asset_types/{type_id}")
+        descriptor = result.get("data") or {}
+        if str(descriptor.get("id")) != type_id:
+            raise UserError("The selected source asset type could not be verified")
+        name = attributes(descriptor).get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise UserError("The selected source asset type has no export folder name")
+    record["export_type_name"] = name
 
 
 async def _owned_state(run_id: str, generation: str) -> dict[str, Any] | None:
@@ -609,7 +642,13 @@ async def docs_export_recovery_step(run_id: str, generation: str) -> dict[str, A
             state["phase"] = "files"
             await _save(run_id, state)
             record = group["files"][state["file_index"]]
+            await _prepare_export_type_name(connection, group, record)
             member = match_member(archive.infolist(), record, group["source_org"])
+            if member is None and record.get("size") is not None:
+                # Source size metadata can be stale. A unique type/parent/name
+                # match is still pinned to this owned encrypted export; its CRC,
+                # exact byte count and destination SHA-256 must all verify.
+                member = match_member(archive.infolist(), record, group["source_org"], allow_size_mismatch=True)
             if member is None:
                 state["failed_files"] += 1
                 state["last_error"] = "A selected file had no unique parent/name/size match in its scoped source export. Its migration failure remains visible."
