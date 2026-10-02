@@ -44,7 +44,7 @@ FINDINGS_TABLE = "docs-reconciliation-findings"
 DOCUMENTS_TABLE = "docs-documents"
 DOCUMENT_FOLDERS_TABLE = "docs-document-folders"
 FILE_ORG_GRANTS_TABLE = "docs-file-org-grants"
-RUNTIME_REVISION = "2026-10-02-export-file-recovery-v7"
+RUNTIME_REVISION = "2026-10-02-migration-worker-liveness-v8"
 TRANSFER_VERSION = "decoded-body-v2"
 RUN_REF = "functions/migration.py::docs_migration_run"
 ACTIVE_STATUSES = {"queued", "running", "cancelling"}
@@ -813,6 +813,27 @@ async def docs_migration_cancel(run_id: str) -> dict[str, Any]:
     return {"run_id": run_id, "status": "cancelling", "changed": True}
 
 
+async def _reconcile_worker_status(run_id: str, run: dict[str, Any]) -> dict[str, Any]:
+    """Expose saved checkpoints when the actual worker has stopped."""
+    worker_id = run.get("execution_id")
+    if run.get("status") not in ACTIVE_STATUSES or not worker_id:
+        return run
+    execution = await workflows.get(str(worker_id))
+    value = getattr(execution, "status", None)
+    status = str(getattr(value, "value", value) or "").lower()
+    if status not in {"failed", "cancelled", "timeout", "timed_out", "success", "completed"}:
+        return run
+    _, current = await _get_run(run_id)
+    if current.get("execution_id") != worker_id or current.get("status") not in ACTIVE_STATUSES:
+        return current
+    changes = {
+        "status": "cancelled" if current.get("cancel_requested") else "interrupted",
+        "last_error": "The migration worker stopped. Resume from the saved checkpoint.",
+    }
+    await _update_run(run_id, changes)
+    return {**current, **changes}
+
+
 @tool(
     name="docs_migration_status",
     description="Read checkpoint-backed status, counts, cursors, and recent failures for a Bifrost Docs migration.",
@@ -828,6 +849,7 @@ async def docs_migration_status(run_id: str | None = None) -> dict[str, Any]:
         row = runs.documents[0]
         run_id = str(row.id)
         run = _data(row)
+    run = await _reconcile_worker_status(str(run_id), run)
     counts = {}
     for status in ("pending", "running", "succeeded", "failed", "skipped"):
         counts[status] = await tables.count(ITEMS_TABLE, where={"run_id": run_id, "status": status})
