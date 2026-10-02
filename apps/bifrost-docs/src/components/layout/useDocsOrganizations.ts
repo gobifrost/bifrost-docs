@@ -12,15 +12,24 @@ function useOrganizationState() {
   const { orgScope, authedFetch } = useBifrostContext();
   const { pathname } = useLocation();
   const mode = organizationTargetMode(orgScope);
+  const fixedId = mode.kind === "fixed" ? mode.organizationId : "";
   const [organizations, setOrganizations] = useState<DocsOrganization[]>([]);
   const [selection, setSelection] = useState(readStored);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => !fixedId);
   const [error, setError] = useState("");
   const [attempt, setAttempt] = useState(0);
   const fetchRef = useRef(authedFetch);
   fetchRef.current = authedFetch;
-  const fixedId = mode.kind === "fixed" ? mode.organizationId : "";
   useEffect(() => {
+    if (fixedId) {
+      // Customer scopes arrive from the host SDK and are already authoritative.
+      // The organization directory is platform-admin-only, so never use it to
+      // rediscover a customer's own organization.
+      setOrganizations([]);
+      setLoading(false);
+      setError("");
+      return;
+    }
     let active = true;
     setLoading(true); setError("");
     fetchRef.current("/api/organizations").then(async (response) => {
@@ -46,13 +55,17 @@ function useOrganizationState() {
   const routeId = /^\/org\/([^/]+)/.exec(pathname)?.[1];
   // A deep link owns the visual filter synchronously; Bifrost still authorizes every query.
   const organizationId = fixedId || (routeId ? decodeURIComponent(routeId) : pathname.startsWith("/global") ? "" : selection);
+  const availableOrganizations = useMemo(
+    () => fixedId ? [{ id: fixedId, name: "Your organization" }] : organizations,
+    [fixedId, organizations],
+  );
   const setOrganizationId = useCallback((id: string) => {
     if (fixedId && id !== fixedId) return;
     setSelection(id);
     try { if (id) window.localStorage.setItem(STORAGE_KEY, id); else window.localStorage.removeItem(STORAGE_KEY); } catch { /* best effort */ }
   }, [fixedId]);
-  const selected = organizations.find((org) => org.id === organizationId) ?? (fixedId && fixedId === organizationId ? { id: fixedId, name: "Your organization" } : null);
-  return useMemo(() => ({ mode, organizations, organizationId, selected, setOrganizationId, loading, error, retry: () => setAttempt((value) => value + 1) }), [mode.kind, fixedId, organizations, organizationId, selected, setOrganizationId, loading, error]);
+  const selected = availableOrganizations.find((org) => org.id === organizationId) ?? null;
+  return useMemo(() => ({ mode, organizations: availableOrganizations, organizationId, selected, setOrganizationId, loading, error, retry: () => setAttempt((value) => value + 1) }), [mode.kind, fixedId, availableOrganizations, organizationId, selected, setOrganizationId, loading, error]);
 }
 type OrganizationState = ReturnType<typeof useOrganizationState>;
 const OrganizationContext = createContext<OrganizationState | null>(null);

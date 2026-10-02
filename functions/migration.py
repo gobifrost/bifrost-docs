@@ -41,6 +41,8 @@ ATTACHMENTS_TABLE = "docs-attachments"
 RELATIONSHIPS_TABLE = "docs-relationships"
 AUDIT_TABLE = "docs-audit-events"
 FINDINGS_TABLE = "docs-reconciliation-findings"
+DOCUMENTS_TABLE = "docs-documents"
+DOCUMENT_FOLDERS_TABLE = "docs-document-folders"
 FILE_ORG_GRANTS_TABLE = "docs-file-org-grants"
 RUNTIME_REVISION = "2026-10-02-child-files-images-v3"
 TRANSFER_VERSION = "decoded-body-v2"
@@ -308,6 +310,334 @@ async def _write_audit(
             "metadata": metadata or {},
         },
     )
+
+
+_DOCUMENT_SPEC = next(spec for spec in RESOURCE_SPECS if spec.name == "documents")
+_DOCUMENT_FOLDER_SPEC = next(spec for spec in RESOURCE_SPECS if spec.name == "document_folders")
+
+
+def _row_actor(row: Any) -> str:
+    """Read platform metadata without mistaking source payload fields for an actor."""
+    return str(_value(row, "updated_by", default="") or "")
+
+
+def _required_text(value: Any, message: str) -> str:
+    result = str(value or "").strip()
+    if not result:
+        raise UserError(message)
+    return result
+
+
+async def _restriction_finding_context(finding_id: str) -> tuple[Any, dict[str, Any], Any, dict[str, Any], Any, dict[str, Any], str]:
+    """Validate that a finding still names one IT Glue-owned document and proof run."""
+    finding_row = await tables.get(FINDINGS_TABLE, finding_id)
+    if finding_row is None:
+        raise UserError("Restriction finding was not found")
+    finding = _data(finding_row)
+    if (
+        finding.get("finding_type") != "restriction_provenance_unknown"
+        or finding.get("resource_type") != "documents"
+        or finding.get("status") != "open"
+    ):
+        raise UserError("Restriction finding is not open document provenance work")
+    target_org_id = _required_text(finding.get("organization_id"), "Restriction finding has no organization")
+    _required_text(finding.get("source_organization_id"), "Restriction finding has no source organization")
+    source_id = _required_text(finding.get("source_id"), "Restriction finding has no source ID")
+    destination_id = _required_text(
+        finding.get("destination_id"), "Restriction finding has no destination ID"
+    )
+    if destination_id != stable_id(target_org_id, "documents", source_id):
+        raise UserError("Restriction finding destination mapping is not canonical")
+    run_id = _required_text(finding.get("run_id"), "Restriction finding has no migration run")
+    run_row, run = await _get_run(run_id)
+    if target_org_id not in {str(item) for item in run.get("bifrost_organization_ids") or []}:
+        raise UserError("Restriction finding organization is outside its migration run")
+    proof_actor = _row_actor(run_row)
+    if not proof_actor:
+        raise UserError("Migration proof actor is unavailable")
+    document_row = await tables.get(DOCUMENTS_TABLE, destination_id)
+    if document_row is None:
+        raise UserError("Restriction finding destination document is unavailable")
+    document = _data(document_row)
+    if (
+        str(document.get("organization_id") or "") != target_org_id
+        or str(document.get("source_system") or "") != "itglue"
+        or str(document.get("source_id") or "") != source_id
+    ):
+        raise UserError("Restriction finding destination document ownership changed")
+    if _row_actor(document_row) != proof_actor:
+        raise UserError("Restriction finding document changed after the proof run")
+    return finding_row, finding, run_row, run, document_row, document, proof_actor
+
+
+async def _current_itglue_mapping(target_org_id: str, source_org_id: str) -> Any:
+    """Require the current Integration mapping to match the finding before source reads."""
+    mappings = await integrations.list_mappings("IT Glue", scope="global")
+    if mappings is None:
+        raise UserError("The IT Glue Integration is not available")
+    matches = [
+        mapping
+        for mapping in mappings
+        if str(getattr(mapping, "organization_id", "") or "") == target_org_id
+    ]
+    if len(matches) != 1 or str(getattr(matches[0], "entity_id", "") or "") != source_org_id:
+        raise UserError("IT Glue organization mapping changed since the proof run")
+    return matches[0]
+
+
+async def _fresh_unrestricted_folder_chain(
+    client: ITGlueClient,
+    *,
+    target_org_id: str,
+    source_org_id: str,
+    source_id: str,
+    proof_actor: str,
+    destination_data: Mapping[str, Any],
+) -> tuple[list[tuple[str, str | None]], str | None]:
+    """Read current source document/folders and prove a same-org unrestricted path."""
+    document_payload = await client.get_document(source_detail_path(_DOCUMENT_SPEC, source_id))
+    source_document = document_payload.get("data")
+    if not isinstance(source_document, dict) or str(resource_id(source_document) or "") != source_id:
+        raise UserError("IT Glue document no longer matches the restriction finding")
+    document_attrs = attributes(source_document)
+    if (
+        attr(document_attrs, "restricted") is not False
+        or str(attr(document_attrs, "organization_id", default="") or "") != source_org_id
+    ):
+        raise UserError("IT Glue document is restricted, unavailable, or outside the mapped organization")
+
+    folder_id = attr(document_attrs, "document_folder_id", "folder_id")
+    expected_document_folder = _destination_folder_id(
+        target_org_id, "document_folders", folder_id
+    )
+    if destination_data.get("folder_id") != expected_document_folder:
+        raise UserError("Destination document folder changed after the proof run")
+    chain: list[tuple[str, str | None]] = []
+    seen: set[str] = set()
+    while folder_id not in (None, "", 0, "0"):
+        current_id = str(folder_id)
+        if current_id in seen or len(seen) >= 100:
+            raise UserError("IT Glue document folder ancestry is cyclic or too deep")
+        seen.add(current_id)
+        payload = await client.get_document(
+            source_detail_path(_DOCUMENT_FOLDER_SPEC, current_id, source_org_id)
+        )
+        source_folder = payload.get("data")
+        if not isinstance(source_folder, dict) or str(resource_id(source_folder) or "") != current_id:
+            raise UserError("IT Glue document folder no longer matches the restriction finding")
+        folder_attrs = attributes(source_folder)
+        if (
+            attr(folder_attrs, "restricted") is not False
+            or (attr(folder_attrs, "organization_id", default=None) is not None
+                and str(attr(folder_attrs, "organization_id")) != source_org_id)
+        ):
+            raise UserError("IT Glue document folder is restricted or outside the mapped organization")
+        parent_id = attr(folder_attrs, "parent_id")
+        parent = None if parent_id in (None, "", 0, "0") else str(parent_id)
+        chain.append((current_id, parent))
+        folder_id = parent
+
+    await _verify_destination_folder_chain(target_org_id, chain, proof_actor)
+    return chain, expected_document_folder
+
+
+async def _verify_destination_folder_chain(
+    target_org_id: str, chain: list[tuple[str, str | None]], proof_actor: str
+) -> None:
+    """Require every projected folder to remain source-owned and proof-actor current."""
+    # The destination chain is the mutable side of this proof. Reusing this
+    # check immediately before the document write closes the network-read race.
+    for current_id, parent_id in chain:
+        destination_folder_id = stable_id(target_org_id, "document_folders", current_id)
+        folder_row = await tables.get(DOCUMENT_FOLDERS_TABLE, destination_folder_id)
+        if folder_row is None:
+            raise UserError("Destination document folder is unavailable")
+        folder = _data(folder_row)
+        if (
+            str(folder.get("organization_id") or "") != target_org_id
+            or str(folder.get("source_system") or "") != "itglue"
+            or str(folder.get("source_id") or "") != current_id
+            or folder.get("parent_id") != _destination_folder_id(target_org_id, "document_folders", parent_id)
+            or _row_actor(folder_row) != proof_actor
+        ):
+            raise UserError("Destination document folder chain changed after the proof run")
+
+
+async def _resolve_one_restriction_finding(finding_id: str) -> dict[str, str]:
+    """Resolve one audited restriction finding only after its current provenance is proven."""
+    _, finding, _, _, document_row, document, proof_actor = await _restriction_finding_context(finding_id)
+    target_org_id = str(finding["organization_id"])
+    source_org_id = str(finding["source_organization_id"])
+    source_id = str(finding["source_id"])
+    destination_id = str(finding["destination_id"])
+    run_id = str(finding["run_id"])
+
+    # A restricted=False destination with the proof actor is a stale finding.
+    # It changes no document state, but records why this open review item closed.
+    if document.get("restricted") is False:
+        await tables.update(
+            FINDINGS_TABLE,
+            finding_id,
+            {
+                "status": "resolved",
+                "resolved_at": _now(),
+                "detail": "Resolved: destination document was already unrestricted under the proof actor.",
+            },
+        )
+        await _write_audit(
+            target_org_id,
+            "migration.restriction_resolution",
+            "Resolved stale restriction provenance finding",
+            entity_type="documents",
+            entity_id=destination_id,
+            metadata={
+                "finding_id": finding_id,
+                "run_id": run_id,
+                "source_id": source_id,
+                "source_organization_id": source_org_id,
+                "classification": "stale_already_unrestricted",
+                "reason": "already_unrestricted_under_proof_actor",
+            },
+        )
+        return {"finding_id": finding_id, "status": "resolved", "classification": "stale_already_unrestricted"}
+
+    if document.get("restricted") is not True:
+        raise UserError("Restriction finding destination state is not a supported restricted value")
+    mapping = await _current_itglue_mapping(target_org_id, source_org_id)
+    connection = await integrations.get("IT Glue", scope=target_org_id)
+    if connection is None or str(getattr(connection, "entity_id", "") or "") != source_org_id:
+        raise UserError("IT Glue Integration mapping changed since the proof run")
+    api_key = getattr(connection, "config", {}).get("api_key")
+    if not api_key:
+        raise UserError("The IT Glue Integration has no API key configured")
+    base_url = getattr(connection, "config", {}).get("base_url") or "https://api.itglue.com"
+    # Keep a reference to the mapping so all proof inputs are evaluated before
+    # modifying the destination.  It also makes a missing mapping non-bypassable.
+    if str(getattr(mapping, "entity_id", "") or "") != source_org_id:
+        raise UserError("IT Glue organization mapping changed since the proof run")
+    async with ITGlueClient(str(api_key), base_url=str(base_url)) as client:
+        chain, expected_document_folder = await _fresh_unrestricted_folder_chain(
+            client,
+            target_org_id=target_org_id,
+            source_org_id=source_org_id,
+            source_id=source_id,
+            proof_actor=proof_actor,
+            destination_data=document,
+        )
+
+    # Re-read after the network proof.  A local edit during the source request
+    # invalidates the proof instead of overwriting it.
+    current_row = await tables.get(DOCUMENTS_TABLE, destination_id)
+    current = _data(current_row)
+    if (
+        current_row is None
+        or _row_actor(current_row) != proof_actor
+        or current.get("restricted") is not True
+        or str(current.get("organization_id") or "") != target_org_id
+        or str(current.get("source_id") or "") != source_id
+        or current.get("folder_id") != expected_document_folder
+    ):
+        raise UserError("Restriction finding document changed during source verification")
+    await _verify_destination_folder_chain(target_org_id, chain, proof_actor)
+
+    original = {
+        "restricted": current.get("restricted"),
+        "restriction_inferred": current.get("restriction_inferred"),
+        "restriction_reason": current.get("restriction_reason"),
+    }
+    await tables.update(
+        DOCUMENTS_TABLE,
+        destination_id,
+        {"restricted": False, "restriction_inferred": False, "restriction_reason": None},
+    )
+    try:
+        from functions.indexing import sync_document_index
+
+        await sync_document_index(target_org_id, destination_id)
+    except Exception as exc:
+        # The access-safe fallback wins over availability: do not leave an
+        # unrestricted document whose index may still omit or expose it.
+        await tables.update(
+            DOCUMENTS_TABLE,
+            destination_id,
+            {
+                "restricted": True,
+                "restriction_inferred": original["restriction_inferred"],
+                "restriction_reason": original["restriction_reason"] or "restriction_normalization_index_failed",
+            },
+        )
+        await _write_audit(
+            target_org_id,
+            "migration.restriction_resolution_failed",
+            "Restored document restriction after index synchronization failed",
+            entity_type="documents",
+            entity_id=destination_id,
+            metadata={
+                "finding_id": finding_id,
+                "run_id": run_id,
+                "source_id": source_id,
+                "source_organization_id": source_org_id,
+                "classification": "source_chain_unrestricted",
+                "reason": type(exc).__name__,
+            },
+        )
+        raise UserError("Document restriction was restored because index synchronization failed") from exc
+
+    await tables.update(
+        FINDINGS_TABLE,
+        finding_id,
+        {
+            "status": "resolved",
+            "resolved_at": _now(),
+            "detail": "Resolved: current IT Glue document and folder ancestry explicitly report unrestricted.",
+        },
+    )
+    await _write_audit(
+        target_org_id,
+        "migration.restriction_resolution",
+        "Resolved restriction provenance finding from current source ancestry",
+        entity_type="documents",
+        entity_id=destination_id,
+        metadata={
+            "finding_id": finding_id,
+            "run_id": run_id,
+            "source_id": source_id,
+            "source_organization_id": source_org_id,
+            "classification": "source_chain_unrestricted",
+            "reason": "current_source_document_and_ancestors_explicitly_unrestricted",
+            "folder_count": len(chain),
+        },
+    )
+    return {"finding_id": finding_id, "status": "resolved", "classification": "source_chain_unrestricted"}
+
+
+@workflow(
+    name="docs_migration_resolve_restrictions",
+    description="Bounded operator repair for audited IT Glue restriction provenance findings.",
+    category="Bifrost Docs Migration",
+)
+async def docs_migration_resolve_restrictions(finding_ids: list[str]) -> dict[str, Any]:
+    """Resolve at most 100 allowlisted findings, retaining every uncertain row restricted."""
+    _require_migration_operator()
+    normalized = [str(value).strip() for value in finding_ids if str(value).strip()]
+    if not normalized:
+        raise UserError("At least one restriction finding ID is required")
+    if len(normalized) != len(set(normalized)):
+        raise UserError("Restriction finding IDs must be unique")
+    if len(normalized) > 100:
+        raise UserError("At most 100 restriction finding IDs may be resolved per call")
+    results: list[dict[str, str]] = []
+    for finding_id in normalized:
+        try:
+            results.append(await _resolve_one_restriction_finding(finding_id))
+        except (UserError, ITGlueError) as exc:
+            results.append({"finding_id": finding_id, "status": "retained_restricted", "reason": str(exc)})
+    return {
+        "requested": len(normalized),
+        "resolved": sum(1 for result in results if result["status"] == "resolved"),
+        "retained_restricted": sum(1 for result in results if result["status"] != "resolved"),
+        "results": results,
+    }
 
 
 @tool(

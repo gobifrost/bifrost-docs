@@ -4,6 +4,8 @@ workflows:
     name: docs_migration_start
     path: functions/migration.py
     function_name: docs_migration_start
+    type: tool
+    description: "Start a checkpointed API-first IT Glue to Bifrost Docs migration after operator confirmation."
     category: Bifrost Docs Migration
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
@@ -13,6 +15,8 @@ workflows:
     name: docs_migration_resume
     path: functions/migration.py
     function_name: docs_migration_resume
+    type: tool
+    description: "Resume an interrupted Bifrost Docs IT Glue migration from persisted checkpoints."
     category: Bifrost Docs Migration
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
@@ -22,6 +26,8 @@ workflows:
     name: docs_migration_status
     path: functions/migration.py
     function_name: docs_migration_status
+    type: tool
+    description: "Read checkpoint-backed status, counts, cursors, and recent failures for a Bifrost Docs migration."
     category: Bifrost Docs Migration
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
@@ -31,6 +37,8 @@ workflows:
     name: docs_migration_retry_failures
     path: functions/migration.py
     function_name: docs_migration_retry_failures
+    type: tool
+    description: "Reset failed Bifrost Docs migration items and re-enumerate safely using deterministic IDs."
     category: Bifrost Docs Migration
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
@@ -40,6 +48,8 @@ workflows:
     name: docs_migration_cancel
     path: functions/migration.py
     function_name: docs_migration_cancel
+    type: tool
+    description: "Request cooperative cancellation of a Bifrost Docs migration at the next resource checkpoint."
     category: Bifrost Docs Migration
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
@@ -49,15 +59,30 @@ workflows:
     name: docs_migration_run
     path: functions/migration.py
     function_name: docs_migration_run
+    type: workflow
+    description: "Long-running, checkpointed IT Glue migration worker. Operational timeout is set in the Solution manifest."
     category: Bifrost Docs Migration
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
     timeout_seconds: 86400
+  8b27d3f6-4d66-4e5f-8e36-0ea48f03b1a2:
+    id: 8b27d3f6-4d66-4e5f-8e36-0ea48f03b1a2
+    name: docs_migration_resolve_restrictions
+    path: functions/migration.py
+    function_name: docs_migration_resolve_restrictions
+    type: workflow
+    description: "Bounded operator repair for audited IT Glue restriction provenance findings."
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
   00920e08-bfdd-4cca-9aa9-b2f10c1e36b4:
     id: 00920e08-bfdd-4cca-9aa9-b2f10c1e36b4
     name: docs_migration_preflight
     path: functions/migration.py
     function_name: docs_migration_preflight
+    type: tool
+    description: "List Bifrost organizations connected to IT Glue for a scoped documentation migration."
     category: Bifrost Docs Migration
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
@@ -67,6 +92,8 @@ workflows:
     name: docs_sync_knowledge_index
     path: functions/indexing.py
     function_name: docs_sync_knowledge_index
+    type: workflow
+    description: "Repair a bounded page of safe Bifrost Docs document knowledge for one organization."
     category: Bifrost Docs Administration
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
@@ -76,6 +103,8 @@ workflows:
     name: docs_search_knowledge
     path: functions/indexing.py
     function_name: docs_search_knowledge
+    type: tool
+    description: "Search safe, non-restricted Bifrost Docs document excerpts for one authorized organization and return source citations."
     category: Bifrost Docs
     access_level: role_based
     role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
@@ -85,6 +114,8 @@ workflows:
     name: docs_search_catalog
     path: functions/catalog.py
     function_name: docs_search_catalog
+    type: tool
+    description: "Search authorized Bifrost Docs documents, configurations, locations, flexible assets, and password metadata without revealing secrets."
     category: Bifrost Docs
     access_level: role_based
     role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
@@ -94,6 +125,8 @@ workflows:
     name: docs_create_draft
     path: functions/authoring.py
     function_name: docs_create_draft
+    type: tool
+    description: "Create a bounded, tenant-scoped Bifrost Docs draft with safe ticket citations."
     category: Bifrost Docs Authoring
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
@@ -103,6 +136,8 @@ workflows:
     name: docs_update_draft
     path: functions/authoring.py
     function_name: docs_update_draft
+    type: tool
+    description: "Update a bounded Bifrost Docs native draft before provider Docs Admin publication."
     category: Bifrost Docs Authoring
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
@@ -112,6 +147,8 @@ workflows:
     name: docs_publish_draft
     path: functions/authoring.py
     function_name: docs_publish_draft
+    type: tool
+    description: "Publish a confirmed native Bifrost Docs draft and index its safe organization-scoped content."
     category: Bifrost Docs Authoring
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
@@ -121,6 +158,8 @@ workflows:
     name: docs_archive_native
     path: functions/authoring.py
     function_name: docs_archive_native
+    type: tool
+    description: "Archive a native Bifrost Docs document and remove its knowledge entry."
     category: Bifrost Docs Authoring
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
@@ -130,6 +169,8 @@ workflows:
     name: docs_update_document
     path: functions/document_mutations.py
     function_name: docs_update_document
+    type: workflow
+    description: "Update title, content, and folder for one tenant-scoped Bifrost Docs document."
     category: Bifrost Docs
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
@@ -139,6 +180,8 @@ workflows:
     name: docs_move_document_folder
     path: functions/folders.py
     function_name: docs_move_document_folder
+    type: workflow
+    description: "Move a local Bifrost Docs folder copy and recompute its visible descendant hierarchy."
     category: Bifrost Docs
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
@@ -148,6 +191,8 @@ workflows:
     name: docs_delete_document
     path: functions/document_mutations.py
     function_name: docs_delete_document
+    type: workflow
+    description: "Delete one tenant-scoped Bifrost Docs document and its managed children."
     category: Bifrost Docs
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
@@ -157,6 +202,8 @@ workflows:
     name: docs_bulk_archive_documents
     path: functions/document_mutations.py
     function_name: docs_bulk_archive_documents
+    type: workflow
+    description: "Archive a bounded selection of native Bifrost Docs documents without changing source-owned records."
     category: Bifrost Docs
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
@@ -166,6 +213,8 @@ workflows:
     name: docs_ensure_file_grant
     path: functions/file_grants.py
     function_name: docs_ensure_file_grant
+    type: workflow
+    description: "Establish the exact Bifrost organization file prefix before a native attachment upload."
     category: Bifrost Docs
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
@@ -175,6 +224,8 @@ workflows:
     name: docs_register_attachment
     path: functions/attachments.py
     function_name: docs_register_attachment
+    type: workflow
+    description: "Register a verified browser-uploaded Bifrost Docs document attachment."
     category: Bifrost Docs
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
@@ -184,6 +235,8 @@ workflows:
     name: docs_delete_attachment
     path: functions/attachments.py
     function_name: docs_delete_attachment
+    type: workflow
+    description: "Delete a verified Bifrost Docs attachment file and its metadata with version protection."
     category: Bifrost Docs
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]

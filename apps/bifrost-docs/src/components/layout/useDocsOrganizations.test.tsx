@@ -7,7 +7,7 @@ const mocks = vi.hoisted(() => ({ scope: null as string | null, fetch: vi.fn() }
 vi.mock("bifrost", () => ({ useBifrostContext: () => ({ orgScope: mocks.scope, authedFetch: mocks.fetch }) }));
 function Consumer({ name }: { name: string }) {
  const state = useDocsOrganizations(); const navigate = useNavigate();
- return <div><output aria-label={name}>{state.organizationId}:{state.selected?.name ?? "none"}</output><button onClick={() => state.setOrganizationId("org-2")}>Select {name}</button><button onClick={() => navigate("/org/org-1/documents")}>Route {name}</button><button onClick={() => navigate("/global/documents")}>Global {name}</button></div>;
+ return <div><output aria-label={name}>{state.organizationId}:{state.selected?.name ?? "none"}</output><output aria-label={`${name} load`}>{state.loading ? "loading" : "settled"}:{state.error}</output><button onClick={() => state.setOrganizationId("org-2")}>Select {name}</button><button onClick={() => navigate("/org/org-1/documents")}>Route {name}</button><button onClick={() => navigate("/global/documents")}>Global {name}</button></div>;
 }
 function app(path = "/") { return render(<MemoryRouter initialEntries={[path]}><DocsOrganizationsProvider><Consumer name="header" /><Consumer name="catalog" /></DocsOrganizationsProvider></MemoryRouter>); }
 afterEach(cleanup);
@@ -15,6 +15,7 @@ beforeEach(() => { localStorage.clear(); mocks.scope = null; mocks.fetch.mockRes
 describe("shared Docs organization state", () => {
  it("loads once for all consumers and shares selection, route scope, and global scope", async () => {
   app(); await waitFor(() => expect(mocks.fetch).toHaveBeenCalledTimes(1));
+  expect(mocks.fetch).toHaveBeenCalledWith("/api/organizations");
   fireEvent.click(screen.getByText("Select header"));
   await waitFor(() => expect(screen.getByLabelText("catalog")).toHaveTextContent("org-2:Other"));
   fireEvent.click(screen.getByText("Route catalog"));
@@ -23,11 +24,14 @@ describe("shared Docs organization state", () => {
   expect(screen.getByLabelText("catalog")).toHaveTextContent(":none");
   expect(mocks.fetch).toHaveBeenCalledTimes(1);
  });
- it("keeps a fixed tenant scoped even on a foreign or global deep link", async () => {
+ it("uses the fixed customer scope without listing organizations and guards switching", () => {
   mocks.scope = "org-1"; app("/org/org-2/documents");
-  await waitFor(() => expect(screen.getByLabelText("header")).toHaveTextContent("org-1:Contoso"));
+  expect(screen.getByLabelText("header")).toHaveTextContent("org-1:Your organization");
+  expect(screen.getByLabelText("header load")).toHaveTextContent("settled:");
+  expect(mocks.fetch).not.toHaveBeenCalled();
   fireEvent.click(screen.getByText("Select header"));
   fireEvent.click(screen.getByText("Global header"));
-  expect(screen.getByLabelText("catalog")).toHaveTextContent("org-1:Contoso");
+  expect(screen.getByLabelText("catalog")).toHaveTextContent("org-1:Your organization");
+  expect(mocks.fetch).not.toHaveBeenCalled();
  });
 });
