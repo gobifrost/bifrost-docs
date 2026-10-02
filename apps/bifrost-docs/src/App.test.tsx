@@ -18,7 +18,7 @@ const mocks = vi.hoisted(() => ({
 }));
 
 vi.mock("bifrost", () => ({
-  BifrostHeader: ({ title, action }: { title: string; action: React.ReactNode }) => <header><h1>{title}</h1>{action}</header>,
+  BifrostHeader: ({ title, action, logo }: { title: string; action: React.ReactNode; logo?: string | null }) => <header data-logo={logo === null ? "none" : "default"}><h1>{title}</h1>{action}</header>,
   FileAccessDeniedError: class FileAccessDeniedError extends Error {},
   FilePolicyError: class FilePolicyError extends Error {},
   TableAccessDeniedError: class TableAccessDeniedError extends Error {},
@@ -63,6 +63,12 @@ describe("Bifrost Docs write access and confirmations", () => {
     mocks.subscribe.mockReset().mockReturnValue(mocks.unsubscribe);
     mocks.unsubscribe.mockReset();
     mocks.download.mockReset();
+  });
+
+  it("opts out of the optional deployed app-logo request when no Docs logo is configured", async () => {
+    renderApp("/");
+    await screen.findByRole("heading", { name: "Dashboard" });
+    expect(document.querySelector("header[data-logo]")).toHaveAttribute("data-logo", "none");
   });
 
   it("keeps browsing available to readers while hiding write controls", async () => {
