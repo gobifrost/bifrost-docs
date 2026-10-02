@@ -771,6 +771,24 @@ async def docs_migration_retry_failures(run_id: str) -> dict[str, Any]:
     _require_no_active_recovery(run)
     if run.get("status") in ACTIVE_STATUSES:
         raise UserError("Cancel the active migration before retrying failed items")
+    # Capture existing pending rows before changing failed rows. A prior retry
+    # may have reset those rows before being interrupted, and their checkpoint
+    # scopes must remain eligible for replay on the next retry.
+    retry_items: list[Any] = []
+    pending_offset = 0
+    while True:
+        pending = await tables.query(
+            ITEMS_TABLE,
+            where={"run_id": run_id, "status": "pending"},
+            limit=1000,
+            offset=pending_offset,
+        )
+        pending_rows = list(pending.documents or [])
+        retry_items.extend(pending_rows)
+        if len(pending_rows) < 1000:
+            break
+        pending_offset += len(pending_rows)
+
     reset = 0
     while True:
         failures = await tables.query(
@@ -780,6 +798,7 @@ async def docs_migration_retry_failures(run_id: str) -> dict[str, Any]:
         )
         if not failures.documents:
             break
+        retry_items.extend(failures.documents)
         for row in failures.documents:
             await tables.update(
                 ITEMS_TABLE,
@@ -792,7 +811,7 @@ async def docs_migration_retry_failures(run_id: str) -> dict[str, Any]:
         {
             "status": "queued",
             "cancel_requested": False,
-            "cursors": {},
+            "cursors": _retry_cursors_after_failures(run.get("cursors") or {}, retry_items),
             "completed_at": None,
             "last_error": None,
         },
@@ -800,6 +819,46 @@ async def docs_migration_retry_failures(run_id: str) -> dict[str, Any]:
     execution_id = await workflows.execute(RUN_REF, input_data={"run_id": run_id})
     await _update_run(run_id, {"execution_id": execution_id})
     return {"run_id": run_id, "reset_failures": reset, "execution_id": execution_id}
+
+
+def _retry_cursors_after_failures(
+    cursors: Mapping[str, Any], retry_items: list[Any]
+) -> dict[str, Any]:
+    """Replay only checkpoints with failed or previously reset pending items.
+
+    An incomplete legacy retry row cannot safely identify its checkpoint, so
+    retain the prior full-reset behavior in that case.
+    """
+    known_resources = {spec.name for spec in RESOURCE_SPECS}
+    retry_scopes: set[tuple[str, str]] = set()
+    for retry_item in retry_items:
+        data = _data(retry_item)
+        target_org_id = str(data.get("organization_id") or "").strip()
+        resource_type = str(data.get("resource_type") or "").strip()
+        if not target_org_id or resource_type not in known_resources:
+            return {}
+        retry_scopes.add((target_org_id, resource_type))
+    if not retry_scopes:
+        return {}
+
+    retained: dict[str, Any] = {}
+    for key, value in cursors.items():
+        # Cursor keys are source-org:target-org:resource-type. Source IDs are
+        # deliberately not part of retry scope: a target can have more than one
+        # source mapping and every matching resource checkpoint must replay.
+        _, separator, remainder = str(key).partition(":")
+        target_org_id, separator_after_target, resource_key = remainder.partition(":")
+        if not separator or not separator_after_target:
+            retained[str(key)] = value
+            continue
+        if any(
+            target_org_id == failed_target
+            and (resource_key == failed_resource or resource_key.startswith(f"{failed_resource}:"))
+            for failed_target, failed_resource in retry_scopes
+        ):
+            continue
+        retained[str(key)] = value
+    return retained
 
 
 @tool(
@@ -2121,7 +2180,7 @@ async def _process_resource(
     destination_id = stable_id(target_org_id, spec.name, source_id)
     item_id = migration_item_id(run_id, target_org_id, spec.name, source_id)
     existing = await tables.get(ITEMS_TABLE, item_id)
-    if _data(existing).get("status") == "succeeded":
+    if _data(existing).get("status") in {"succeeded", "skipped"}:
         return "skipped"
     attempts = int(_data(existing).get("attempts") or 0) + 1
     source_attrs = attributes(source)
