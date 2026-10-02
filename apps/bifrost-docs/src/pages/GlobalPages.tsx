@@ -84,26 +84,20 @@ function useGlobalTypedCards(organizationId: string) {
     Promise.all([
       loadGlobalAssetTypeGroups(tables.query as TableQuery, organizationId, pageOptions),
       queryAllPages(tables.query as TableQuery, "docs-configuration-types", { order_by: "name", order_dir: "asc", where: organizationId ? { organization_id: organizationId } : undefined }, pageOptions),
-      queryAllPages(tables.query as TableQuery, "docs-configurations", { order_by: "configuration_type_name", order_dir: "asc", where: organizationId ? { organization_id: organizationId } : undefined }, pageOptions),
-    ]).then(async ([groups, configurationRows, configurations]) => {
-      if (!active || groups === null || configurationRows === null || configurations === null) return;
+    ]).then(async ([groups, configurationRows]) => {
+      if (!active || groups === null || configurationRows === null) return;
+      const configurationNames = [...new Set(configurationRows.map((row) => optionalText(row.data?.name)).filter(Boolean))].sort((left, right) => left.localeCompare(right));
       const counts = await loadTableCountsSnapshot(
         tables.query as TableQuery,
-        groups.map((group) => ({ key: group.id, table: "docs-flexible-assets", where: { flexible_asset_type_id: { in: group.typeIds } } })),
+        [
+          ...groups.map((group) => ({ key: group.id, table: "docs-flexible-assets", where: { flexible_asset_type_id: { in: group.typeIds } } })),
+          ...configurationNames.map((name) => ({ key: `configuration:${name}`, table: "docs-configurations", where: { configuration_type_name: name } })),
+        ],
         organizationId ? { organization_id: organizationId } : undefined,
       );
       if (!active) return;
-      const configurationCounts = new Map<string, number>();
-      for (const row of configurationRows) {
-        const name = optionalText(row.data?.name);
-        if (name) configurationCounts.set(name, configurationCounts.get(name) ?? 0);
-      }
-      for (const row of configurations) {
-        const name = optionalText(row.data?.configuration_type_name);
-        if (name) configurationCounts.set(name, (configurationCounts.get(name) ?? 0) + 1);
-      }
       setAssetTypes(groups.map((group) => ({ ...group, count: counts.counts[group.id] ?? 0 })));
-      setConfigurationTypes([...configurationCounts.entries()].map(([name, count]) => ({ name, count })).sort((left, right) => left.name.localeCompare(right.name)));
+      setConfigurationTypes(configurationNames.map((name) => ({ name, count: counts.counts[`configuration:${name}`] ?? 0 })));
       setTableIds([...new Set([...resolvedTableIds, ...counts.tableIds])]);
       setLoading(false);
     }).catch((failure: unknown) => {

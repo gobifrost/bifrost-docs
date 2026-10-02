@@ -16,7 +16,7 @@ const importedB = { id: "destination-b", data: { name: "Endpoints", source_syste
 
 function response(table: string) {
   if (table === "docs-flexible-asset-types") return { table_id: "types-uuid", documents: [importedA, importedB], total: 2 };
-  if (table === "docs-configuration-types") return { table_id: "configuration-types-uuid", documents: [{ id: "configuration-type", data: { name: /Firewall/ } }], total: 1 };
+  if (table === "docs-configuration-types") return { table_id: "configuration-types-uuid", documents: [{ id: "configuration-type", data: { name: "Firewall" } }], total: 1 };
   if (table === "docs-configurations") return { table_id: "configurations-uuid", documents: [{ id: "configuration", data: { configuration_type_name: "Firewall" } }], total: 1 };
   if (table === "docs-flexible-assets") return { table_id: "assets-uuid", documents: [{ id: "asset", data: { name: "Router", organization_id: "org-b" } }], total: 7 };
   return { table_id: `${table}-uuid`, documents: [], total: 2 };
@@ -39,6 +39,22 @@ describe("Global pages", () => {
     await waitFor(() => expect(screen.getByRole("link", { name: /Endpoints/ })).toHaveAttribute("href", "/global/assets/destination-a"));
     expect(screen.getByRole("link", { name: /Firewall/ })).toHaveAttribute("href", "/global/configurations?type=Firewall");
     expect(screen.getByRole("link", { name: /Endpoints/ })).toHaveTextContent("7");
+  });
+
+  it("loads typed configuration totals without downloading every configuration record", async () => {
+    mocks.query.mockImplementation(async (table: string, options: Record<string, unknown>) => {
+      if (table === "docs-configuration-types") return { table_id: "configuration-types-uuid", documents: [{ id: "configuration-type", data: { name: "Firewall" } }], total: 1 };
+      if (table === "docs-configurations") {
+        const where = options.where as Record<string, unknown> | undefined;
+        if (options.limit === 1 && where?.configuration_type_name === "Firewall") return { table_id: "configurations-uuid", documents: [], total: 12500 };
+        throw new Error("Detailed configuration payload exceeds the request budget");
+      }
+      return response(table);
+    });
+    render(<MemoryRouter><GlobalPage /></MemoryRouter>);
+
+    expect(await screen.findByRole("link", { name: /Firewall/ })).toHaveTextContent("12,500");
+    expect(screen.queryByText(/Detailed configuration payload/)).not.toBeInTheDocument();
   });
 
   it("filters a global asset route across every matching imported destination type", async () => {
