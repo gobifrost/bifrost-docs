@@ -28,6 +28,7 @@ export function useTableInvalidation(
     if (!canonicalTableId) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
+    let subscribed = false;
     const schedule = () => {
       if (disposed || timer) return;
       timer = setTimeout(() => {
@@ -37,6 +38,12 @@ export function useTableInvalidation(
     };
     const onEvent = (event: TableEvent) => {
       if (disposed) return;
+      if (event.type === "subscribed") {
+        // Close the initial query → subscription gap once the server confirms
+        // this listener. Reconnects use the SDK's separate callback below.
+        if (!subscribed) { subscribed = true; schedule(); }
+        return;
+      }
       if (event.type === "error" || event.type === "subscription_revoked") {
         if (timer) clearTimeout(timer);
         timer = null;
@@ -73,6 +80,7 @@ export function useTableInvalidations(
     if (!ids.length) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
+    const subscribed = new Set<string>();
     const schedule = () => {
       if (disposed || timer) return;
       timer = setTimeout(() => {
@@ -80,8 +88,12 @@ export function useTableInvalidations(
         if (!disposed) callback.current();
       }, debounceMs);
     };
-    const onEvent = (event: TableEvent) => {
+    const onEvent = (event: TableEvent, tableId: string) => {
       if (disposed) return;
+      if (event.type === "subscribed") {
+        if (!subscribed.has(tableId)) { subscribed.add(tableId); schedule(); }
+        return;
+      }
       if (event.type === "error" || event.type === "subscription_revoked") {
         if (timer) clearTimeout(timer);
         timer = null;
@@ -92,7 +104,7 @@ export function useTableInvalidations(
       if (event.type === "document_change" || event.type === "table_invalidated") schedule();
     };
     const filter = organizationFilter(organizationId);
-    const unsubscribers = ids.map((id) => tables.subscribe(id, filter, onEvent, schedule));
+    const unsubscribers = ids.map((id) => tables.subscribe(id, filter, (event: TableEvent) => onEvent(event, id), schedule));
     return () => {
       disposed = true;
       if (timer) clearTimeout(timer);

@@ -1,6 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter } from "react-router-dom";
+import { MemoryRouter, useNavigate } from "react-router-dom";
+import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -11,6 +12,8 @@ const mocks = vi.hoisted(() => ({
   insert: vi.fn(),
   update: vi.fn(),
   delete: vi.fn(),
+  subscribe: vi.fn(),
+  unsubscribe: vi.fn(),
   download: vi.fn(),
 }));
 
@@ -20,7 +23,7 @@ vi.mock("bifrost", () => ({
   FilePolicyError: class FilePolicyError extends Error {},
   TableAccessDeniedError: class TableAccessDeniedError extends Error {},
   files: { download: mocks.download, upload: vi.fn(), delete: vi.fn() },
-  tables: { query: mocks.query, get: mocks.get, insert: mocks.insert, update: mocks.update, delete: mocks.delete },
+  tables: { query: mocks.query, get: mocks.get, insert: mocks.insert, update: mocks.update, delete: mocks.delete, subscribe: mocks.subscribe },
   useBifrostContext: () => ({ authedFetch: vi.fn().mockResolvedValue({ ok: true, json: async () => mocks.viewer }) }),
   useWorkflowMutation: (reference: string) => ({ loading: false, mutate: reference === "functions/catalog.py::docs_list_organizations"
     ? async () => ({ caller_mode: "picker", own_organization_id: null, organizations: [{ id: "org-1", name: "Contoso" }] })
@@ -40,6 +43,12 @@ function renderApp(path: string) {
   return render(<MemoryRouter initialEntries={[path]}><App /></MemoryRouter>);
 }
 
+function RouteChange({ to }: { to: string | null }) {
+  const navigate = useNavigate();
+  useEffect(() => { if (to) navigate(to); }, [navigate, to]);
+  return null;
+}
+
 describe("Bifrost Docs write access and confirmations", () => {
   afterEach(cleanup);
 
@@ -51,6 +60,8 @@ describe("Bifrost Docs write access and confirmations", () => {
     mocks.insert.mockReset().mockResolvedValue({ id: "new-record" });
     mocks.update.mockReset().mockResolvedValue({});
     mocks.delete.mockReset().mockResolvedValue({});
+    mocks.subscribe.mockReset().mockReturnValue(mocks.unsubscribe);
+    mocks.unsubscribe.mockReset();
     mocks.download.mockReset();
   });
 
@@ -161,6 +172,47 @@ describe("Bifrost Docs write access and confirmations", () => {
     fireEvent.click(picker);
     fireEvent.click(await screen.findByRole("option", { name: "Runbooks" }));
     expect(picker).toHaveTextContent("Runbooks");
+  });
+
+  it("keeps the canonical folder subscription through the first acknowledgement refresh", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
+    const events: Array<(event: { type: string }) => void> = [];
+    mocks.subscribe.mockImplementation((_tableId: string, _filter: unknown, onEvent: (event: { type: string }) => void) => {
+      events.push(onEvent);
+      return mocks.unsubscribe;
+    });
+    mocks.query.mockImplementation(async (table: string) => table === "docs-document-folders"
+      ? { table_id: "folders-canonical-uuid", documents: [{ id: "folder-1", data: { name: "Runbooks", organization_id: "org-1" } }], total: 1 }
+      : { documents: [], total: 0 });
+
+    renderApp("/org/org-1/documents/new");
+    await screen.findByRole("combobox", { name: "Document folder" });
+    await waitFor(() => expect(events).toHaveLength(1));
+    events[0]({ type: "subscribed" });
+
+    await waitFor(() => expect(mocks.query.mock.calls.filter(([table]) => table === "docs-document-folders")).toHaveLength(2));
+    expect(mocks.subscribe).toHaveBeenCalledTimes(1);
+    expect(mocks.unsubscribe).not.toHaveBeenCalled();
+  });
+
+  it("clears a prior organization table ID before the replacement scope snapshot resolves", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
+    let resolveSecondScope!: (result: unknown) => void;
+    mocks.query.mockImplementation((table: string, options?: { where?: { organization_id?: string } }) => {
+      if (table !== "docs-document-folders") return Promise.resolve({ documents: [], total: 0 });
+      if (options?.where?.organization_id === "org-b") return new Promise((resolve) => { resolveSecondScope = resolve; });
+      return Promise.resolve({ table_id: "folders-canonical-uuid", documents: [{ id: "folder-a", data: { name: "A runbooks", organization_id: "org-a" } }], total: 1 });
+    });
+    const view = render(<MemoryRouter initialEntries={["/org/org-a/documents/new"]}><RouteChange to={null} /><App /></MemoryRouter>);
+    await screen.findByRole("combobox", { name: "Document folder" });
+    await waitFor(() => expect(mocks.subscribe).toHaveBeenCalledWith("folders-canonical-uuid", { eq: [{ row: "organization_id" }, "org-a"] }, expect.any(Function), expect.any(Function)));
+
+    view.rerender(<MemoryRouter initialEntries={["/org/org-a/documents/new"]}><RouteChange to="/org/org-b/documents/new" /><App /></MemoryRouter>);
+    await waitFor(() => expect(mocks.unsubscribe).toHaveBeenCalledTimes(1));
+    expect(mocks.subscribe).toHaveBeenCalledTimes(1);
+
+    resolveSecondScope({ table_id: "folders-canonical-uuid", documents: [{ id: "folder-b", data: { name: "B runbooks", organization_id: "org-b" } }], total: 1 });
+    await waitFor(() => expect(mocks.subscribe).toHaveBeenCalledWith("folders-canonical-uuid", { eq: [{ row: "organization_id" }, "org-b"] }, expect.any(Function), expect.any(Function)));
   });
 
   it("renders the dashboard with quick links and counts", async () => {    mocks.query.mockImplementation(async () => ({ documents: [], total: 7 }));

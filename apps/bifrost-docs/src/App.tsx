@@ -72,7 +72,9 @@ function CreationOrganizationField({ target }: { target: ReturnType<typeof useCr
 function useCatalogPage(entry: CatalogEntry, search: string, page: number, organizationId: string, sort: BfDataTableSort, refreshKey = 0, folderId: string | null = null, assetTypeId: string | null = null, configurationType: string | null = null, configurationStatus: string | null = null) {
   const [state, setState] = useState<{ rows: Row[]; total: number; loading: boolean; error: Error | null }>({ rows: [], total: 0, loading: true, error: null });
   const [tableId, setTableId] = useState<string | null>(null);
+  const [tableScope, setTableScope] = useState("");
   const [realtimeRefresh, setRealtimeRefresh] = useState(0);
+  const scope = `${entry.table}:${organizationId}`;
   const where = useMemo(() => {
     const base = catalogSearchWhere(entry, search) as Record<string, unknown> | undefined;
     const extra: Record<string, unknown> = {};
@@ -85,37 +87,46 @@ function useCatalogPage(entry: CatalogEntry, search: string, page: number, organ
     return base;
   }, [entry, search, organizationId, folderId, assetTypeId, configurationType, configurationStatus]);
   useEffect(() => {
+    setTableId(null); setTableScope(""); setState({ rows: [], total: 0, loading: true, error: null });
+  }, [scope]);
+  useEffect(() => {
     let active = true;
     setState((current) => ({ ...current, loading: true, error: null }));
     const orderBy = sort.columnId === "name" ? "name" : "source_updated_at";
     tables.query(entry.table, { where, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, order_by: orderBy, order_dir: sort.direction === "ascending" ? "asc" : "desc" })
-      .then((result) => { if (!active) return; setTableId(typeof result.table_id === "string" ? result.table_id : null); const documents = Array.isArray(result.documents) ? result.documents : []; setState({ rows: documents.map((document: TableDocument) => flatten(document)).filter((row): row is Row => row !== null), total: Number(result.total) || 0, loading: false, error: null }); })
-      .catch((error: unknown) => { if (active) { setTableId(null); setState({ rows: [], total: 0, loading: false, error: error instanceof Error ? error : new Error(String(error)) }); } });
+      .then((result) => { if (!active) return; setTableId(typeof result.table_id === "string" ? result.table_id : null); setTableScope(scope); const documents = Array.isArray(result.documents) ? result.documents : []; setState({ rows: documents.map((document: TableDocument) => flatten(document)).filter((row): row is Row => row !== null), total: Number(result.total) || 0, loading: false, error: null }); })
+      .catch((error: unknown) => { if (active) { setTableId(null); setTableScope(""); setState({ rows: [], total: 0, loading: false, error: error instanceof Error ? error : new Error(String(error)) }); } });
     return () => { active = false; };
-  }, [entry.table, page, refreshKey, realtimeRefresh, sort, where]);
-  useTableInvalidation(tableId, organizationId || null, () => setRealtimeRefresh((value) => value + 1), () => { setTableId(null); setState({ rows: [], total: 0, loading: false, error: null }); });
+  }, [entry.table, page, refreshKey, realtimeRefresh, sort, where, scope]);
+  useTableInvalidation(tableScope === scope ? tableId : null, organizationId || null, () => setRealtimeRefresh((value) => value + 1), () => { setTableId(null); setTableScope(""); setState({ rows: [], total: 0, loading: false, error: null }); });
   return state;
 }
 
 function useDocumentFolderOptions(organizationId: string) {
   const [state, setState] = useState<{ options: BfComboboxOption[]; loading: boolean; error: string }>({ options: [], loading: Boolean(organizationId), error: "" });
   const [tableId, setTableId] = useState<string | null>(null);
+  const [tableScope, setTableScope] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const scope = `folders:${organizationId}`;
   useEffect(() => {
-    if (!organizationId) { setTableId(null); setState({ options: [], loading: false, error: "" }); return; }
+    setTableId(null); setTableScope("");
+    setState({ options: [], loading: Boolean(organizationId), error: "" });
+  }, [scope, organizationId]);
+  useEffect(() => {
+    if (!organizationId) return;
     let active = true;
-    setTableId(null); setState({ options: [], loading: true, error: "" });
-    queryAllPages(tables.query, "docs-document-folders", { where: { organization_id: organizationId }, order_by: "name", order_dir: "asc" }, { isCurrent: () => active, onTableResolved: setTableId }).then((documents) => {
+    setState((current) => ({ ...current, loading: true, error: "" }));
+    queryAllPages(tables.query, "docs-document-folders", { where: { organization_id: organizationId }, order_by: "name", order_dir: "asc" }, { isCurrent: () => active, onTableResolved: (id) => { if (active) { setTableId(id); setTableScope(scope); } } }).then((documents) => {
       if (!active) return;
       const options = (documents ?? []).flatMap((document: TableDocument): BfComboboxOption[] => {
         const name = typeof document.data?.name === "string" ? document.data.name.trim() : "";
         return name ? [{ value: document.id, label: name }] : [];
       });
       setState({ options, loading: false, error: "" });
-    }).catch((error: unknown) => { if (active) { setTableId(null); setState({ options: [], loading: false, error: errorText(error) }); } });
+    }).catch((error: unknown) => { if (active) { setTableId(null); setTableScope(""); setState({ options: [], loading: false, error: errorText(error) }); } });
     return () => { active = false; };
-  }, [organizationId, refresh]);
-  useTableInvalidation(tableId, organizationId || null, () => setRefresh((value) => value + 1), () => { setTableId(null); setState({ options: [], loading: false, error: "" }); });
+  }, [organizationId, refresh, scope]);
+  useTableInvalidation(tableScope === scope ? tableId : null, organizationId || null, () => setRefresh((value) => value + 1), () => { setTableId(null); setTableScope(""); setState({ options: [], loading: false, error: "" }); });
   return state;
 }
 
@@ -127,33 +138,39 @@ function DocumentFolderField({ organizationId, value, onValueChange, label = "Do
 function useRecord(table: string, id: string | undefined, refreshKey = 0, realtimeEnabled = true, organizationId?: string) {
   const [state, setState] = useState<{ row: Row | null; loading: boolean; error: Error | null }>({ row: null, loading: true, error: null });
   const [tableId, setTableId] = useState<string | null>(null);
+  const [tableScope, setTableScope] = useState("");
   const [realtimeRefresh, setRealtimeRefresh] = useState(0);
+  const scope = `${table}:${id ?? ""}:${organizationId ?? ""}`;
+  useEffect(() => { setTableId(null); setTableScope(""); setState({ row: null, loading: Boolean(id), error: id ? null : new Error("A record ID is required.") }); }, [scope, id]);
   useEffect(() => {
     let active = true;
-    if (!id) { setTableId(null); setState({ row: null, loading: false, error: new Error("A record ID is required.") }); return () => { active = false; }; }
-    setState({ row: null, loading: true, error: null });
-    tables.get(table, id, organizationId || undefined).then((result: (TableDocument & { table_id?: string }) | null) => { if (active) { setTableId(typeof result?.table_id === "string" ? result.table_id : null); setState({ row: flatten(result), loading: false, error: null }); } }).catch((error: unknown) => { if (active) { setTableId(null); setState({ row: null, loading: false, error: error instanceof Error ? error : new Error(String(error)) }); } });
+    if (!id) return () => { active = false; };
+    setState((current) => ({ ...current, loading: true, error: null }));
+    tables.get(table, id, organizationId || undefined).then((result: (TableDocument & { table_id?: string }) | null) => { if (active) { setTableId(typeof result?.table_id === "string" ? result.table_id : null); setTableScope(scope); setState({ row: flatten(result), loading: false, error: null }); } }).catch((error: unknown) => { if (active) { setTableId(null); setTableScope(""); setState({ row: null, loading: false, error: error instanceof Error ? error : new Error(String(error)) }); } });
     return () => { active = false; };
-  }, [id, organizationId, refreshKey, realtimeRefresh, table]);
+  }, [id, organizationId, refreshKey, realtimeRefresh, table, scope]);
   const rowOrganizationId = typeof state.row?.organization_id === "string" ? state.row.organization_id : null;
-  useTableInvalidation(realtimeEnabled ? tableId : null, organizationId || rowOrganizationId, () => setRealtimeRefresh((value) => value + 1), () => { setTableId(null); setState({ row: null, loading: false, error: null }); });
+  useTableInvalidation(realtimeEnabled && tableScope === scope ? tableId : null, organizationId || rowOrganizationId, () => setRealtimeRefresh((value) => value + 1), () => { setTableId(null); setTableScope(""); setState({ row: null, loading: false, error: null }); });
   return state;
 }
 
 function useRelatedRows(table: string, where: Record<string, unknown>, refreshKey = 0, organizationId?: string) {
   const [state, setState] = useState<{ rows: Row[]; loading: boolean; error: Error | null }>({ rows: [], loading: true, error: null });
   const [tableId, setTableId] = useState<string | null>(null);
+  const [tableScope, setTableScope] = useState("");
   const [realtimeRefresh, setRealtimeRefresh] = useState(0);
   const scopedWhere = organizationId ? { ...where, organization_id: organizationId } : where;
   const key = JSON.stringify(scopedWhere);
+  const scope = `${table}:${key}`;
+  useEffect(() => { setTableId(null); setTableScope(""); setState({ rows: [], loading: true, error: null }); }, [scope]);
   useEffect(() => {
     let active = true;
-    setState({ rows: [], loading: true, error: null });
-    tables.query(table, { where: scopedWhere, limit: 100, order_by: "updated_at", order_dir: "desc" }).then((result) => { if (!active) return; setTableId(typeof result.table_id === "string" ? result.table_id : null); const documents = Array.isArray(result.documents) ? result.documents : []; setState({ rows: documents.map((document: TableDocument) => flatten(document)).filter((row): row is Row => row !== null), loading: false, error: null }); }).catch((error: unknown) => { if (active) { setTableId(null); setState({ rows: [], loading: false, error: error instanceof Error ? error : new Error(String(error)) }); } });
+    setState((current) => ({ ...current, loading: true, error: null }));
+    tables.query(table, { where: scopedWhere, limit: 100, order_by: "updated_at", order_dir: "desc" }).then((result) => { if (!active) return; setTableId(typeof result.table_id === "string" ? result.table_id : null); setTableScope(scope); const documents = Array.isArray(result.documents) ? result.documents : []; setState({ rows: documents.map((document: TableDocument) => flatten(document)).filter((row): row is Row => row !== null), loading: false, error: null }); }).catch((error: unknown) => { if (active) { setTableId(null); setTableScope(""); setState({ rows: [], loading: false, error: error instanceof Error ? error : new Error(String(error)) }); } });
     return () => { active = false; };
-  }, [key, refreshKey, realtimeRefresh, table]);
+  }, [key, refreshKey, realtimeRefresh, table, scope]);
   const rowOrganizationId = typeof where.organization_id === "string" ? where.organization_id : null;
-  useTableInvalidation(tableId, organizationId || rowOrganizationId, () => setRealtimeRefresh((value) => value + 1), () => { setTableId(null); setState({ rows: [], loading: false, error: null }); });
+  useTableInvalidation(tableScope === scope ? tableId : null, organizationId || rowOrganizationId, () => setRealtimeRefresh((value) => value + 1), () => { setTableId(null); setTableScope(""); setState({ rows: [], loading: false, error: null }); });
   return state;
 }
 
@@ -322,21 +339,25 @@ function recordPath(kind: CatalogKind, id: string, organizationId = "", assetTyp
 function useTaxonomyFilterOptions(organizationId: string, table: string) {
   const [options, setOptions] = useState<Array<{ label: string; value: string }>>([]);
   const [tableId, setTableId] = useState<string | null>(null);
+  const [tableScope, setTableScope] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const scope = `${table}:${organizationId}`;
   useEffect(() => {
-    if (!organizationId) { setTableId(null); setOptions([]); return; }
+    setTableId(null); setTableScope(""); setOptions([]);
+  }, [scope]);
+  useEffect(() => {
+    if (!organizationId) return;
     let active = true;
-    setTableId(null); setOptions([]);
-    queryAllPages(tables.query, table, { where: { organization_id: organizationId }, order_by: "name", order_dir: "asc" }, { isCurrent: () => active, onTableResolved: setTableId }).then((documents) => {
+    queryAllPages(tables.query, table, { where: { organization_id: organizationId }, order_by: "name", order_dir: "asc" }, { isCurrent: () => active, onTableResolved: (id) => { if (active) { setTableId(id); setTableScope(scope); } } }).then((documents) => {
       if (!active) return;
       setOptions((documents ?? []).flatMap((document: TableDocument) => {
         const name = typeof document.data?.name === "string" ? document.data.name.trim() : "";
         return name && document.data?.active !== false ? [{ label: name, value: name }] : [];
       }));
-    }).catch(() => { if (active) { setTableId(null); setOptions([]); } });
+    }).catch(() => { if (active) { setTableId(null); setTableScope(""); setOptions([]); } });
     return () => { active = false; };
-  }, [organizationId, table, refresh]);
-  useTableInvalidation(tableId, organizationId || null, () => setRefresh((value) => value + 1), () => { setTableId(null); setOptions([]); });
+  }, [organizationId, table, refresh, scope]);
+  useTableInvalidation(tableScope === scope ? tableId : null, organizationId || null, () => setRefresh((value) => value + 1), () => { setTableId(null); setTableScope(""); setOptions([]); });
   return options;
 }
 function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId }: { canWrite: boolean; isAdmin: boolean; forcedKind?: CatalogKind; forcedAssetTypeId?: string }) {
@@ -404,33 +425,39 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId }: { c
   const [assetFields, setAssetFields] = useState<ReturnType<typeof safeAssetFields>>([]);
   const [assetTypeNamesTableId, setAssetTypeNamesTableId] = useState<string | null>(null);
   const [assetFieldsTableId, setAssetFieldsTableId] = useState<string | null>(null);
+  const [assetTypeNamesTableScope, setAssetTypeNamesTableScope] = useState("");
+  const [assetFieldsTableScope, setAssetFieldsTableScope] = useState("");
   const [assetTypeNamesRefresh, setAssetTypeNamesRefresh] = useState(0);
   const [assetFieldsRefresh, setAssetFieldsRefresh] = useState(0);
   useEffect(() => {
-    if (kind !== "flexible-assets") { setAssetTypeNames({}); setAssetTypeNamesTableId(null); return; }
+    const scope = `asset-types:${scopedOrganizationId}`;
+    if (kind !== "flexible-assets") { setAssetTypeNames({}); setAssetTypeNamesTableId(null); setAssetTypeNamesTableScope(""); return; }
     let active = true;
-    setAssetTypeNames({}); setAssetTypeNamesTableId(null);
-    queryAllPages(tables.query, "docs-flexible-asset-types", { where: scopedOrganizationId ? { organization_id: scopedOrganizationId } : undefined, order_by: "name", order_dir: "asc" }, { isCurrent: () => active, onTableResolved: setAssetTypeNamesTableId }).then((documents) => {
+    if (assetTypeNamesTableScope && assetTypeNamesTableScope !== scope) { setAssetTypeNames({}); setAssetTypeNamesTableId(null); setAssetTypeNamesTableScope(""); }
+    queryAllPages(tables.query, "docs-flexible-asset-types", { where: scopedOrganizationId ? { organization_id: scopedOrganizationId } : undefined, order_by: "name", order_dir: "asc" }, { isCurrent: () => active, onTableResolved: (id) => { if (active) { setAssetTypeNamesTableId(id); setAssetTypeNamesTableScope(scope); } } }).then((documents) => {
       if (!active) return;
       const map: Record<string, string> = {};
       for (const doc of documents ?? []) {
         if (typeof doc.data?.name === "string" && doc.data.name) map[doc.id] = doc.data.name;
       }
       setAssetTypeNames((current) => (JSON.stringify(current) === JSON.stringify(map) ? current : map));
-    }).catch(() => { if (active) { setAssetTypeNames({}); setAssetTypeNamesTableId(null); } });
+    }).catch(() => { if (active) { setAssetTypeNames({}); setAssetTypeNamesTableId(null); setAssetTypeNamesTableScope(""); } });
     return () => { active = false; };
   }, [kind, scopedOrganizationId, assetTypeNamesRefresh]);
   useEffect(() => {
-    if (kind !== "flexible-assets" || !assetType) { setAssetFields([]); setAssetFieldsTableId(null); return; }
+    const scope = `asset-fields:${scopedOrganizationId}:${assetType ?? ""}`;
+    if (kind !== "flexible-assets" || !assetType) { setAssetFields([]); setAssetFieldsTableId(null); setAssetFieldsTableScope(""); return; }
     let active = true;
-    setAssetFields([]); setAssetFieldsTableId(null);
+    if (assetFieldsTableScope && assetFieldsTableScope !== scope) { setAssetFields([]); setAssetFieldsTableId(null); setAssetFieldsTableScope(""); }
     tables.get("docs-flexible-asset-types", assetType, scopedOrganizationId || undefined).then((document) => {
-      if (active) { setAssetFieldsTableId(typeof document?.table_id === "string" ? document.table_id : null); setAssetFields(safeAssetFields(document?.data?.fields)); }
-    }).catch(() => { if (active) { setAssetFields([]); setAssetFieldsTableId(null); } });
+      if (active) { setAssetFieldsTableId(typeof document?.table_id === "string" ? document.table_id : null); setAssetFieldsTableScope(scope); setAssetFields(safeAssetFields(document?.data?.fields)); }
+    }).catch(() => { if (active) { setAssetFields([]); setAssetFieldsTableId(null); setAssetFieldsTableScope(""); } });
     return () => { active = false; };
   }, [assetType, kind, scopedOrganizationId, assetFieldsRefresh]);
-  useTableInvalidation(kind === "flexible-assets" ? assetTypeNamesTableId : null, scopedOrganizationId || null, () => setAssetTypeNamesRefresh((value) => value + 1), () => { setAssetTypeNames({}); setAssetTypeNamesTableId(null); });
-  useTableInvalidation(kind === "flexible-assets" && assetType ? assetFieldsTableId : null, scopedOrganizationId || null, () => setAssetFieldsRefresh((value) => value + 1), () => { setAssetFields([]); setAssetFieldsTableId(null); });
+  const assetTypeNamesScope = `asset-types:${scopedOrganizationId}`;
+  const assetFieldsScope = `asset-fields:${scopedOrganizationId}:${assetType ?? ""}`;
+  useTableInvalidation(kind === "flexible-assets" && assetTypeNamesTableScope === assetTypeNamesScope ? assetTypeNamesTableId : null, scopedOrganizationId || null, () => setAssetTypeNamesRefresh((value) => value + 1), () => { setAssetTypeNames({}); setAssetTypeNamesTableId(null); setAssetTypeNamesTableScope(""); });
+  useTableInvalidation(kind === "flexible-assets" && assetType && assetFieldsTableScope === assetFieldsScope ? assetFieldsTableId : null, scopedOrganizationId || null, () => setAssetFieldsRefresh((value) => value + 1), () => { setAssetFields([]); setAssetFieldsTableId(null); setAssetFieldsTableScope(""); });
   const columns: BfDataColumn<Row>[] = useMemo(() => {
     const supportsEnabledState = ["configurations", "locations", "flexible-assets"].includes(kind);
     const shared: BfDataColumn<Row>[] = [{ id: "name", header: supportsEnabledState ? "Name" : entry.singular, accessor: (row) => supportsEnabledState && row.is_enabled === false ? <span className="inline-flex items-center gap-2 opacity-60"><span className="line-through">{asText(row.name)}</span><BfChip tone="warning">Disabled</BfChip></span> : asText(row.name), sortable: true, sortValue: (row) => asText(row.name, "") }];

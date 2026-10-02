@@ -18,7 +18,7 @@ function MultiListener({ organizationId, onInvalidate, onAccessLost }: { organiz
 afterEach(() => { mocks.subscribe.mockReset(); mocks.unsubscribe.mockReset(); });
 
 describe("useTableInvalidation", () => {
-  it.each([false, true])("ignores handshake and heartbeat frames without starting a refresh loop (multiple=%s)", async (multiple) => {
+  it.each([false, true])("ignores connection and heartbeat frames without starting a refresh loop (multiple=%s)", async (multiple) => {
     const events: Array<(event: { type: string }) => void> = [];
     mocks.subscribe.mockImplementation((_tableId, _filter, event) => { events.push(event); return mocks.unsubscribe; });
     const invalidate = vi.fn();
@@ -26,10 +26,28 @@ describe("useTableInvalidation", () => {
     render(multiple
       ? <MultiListener organizationId="org-a" onInvalidate={invalidate} onAccessLost={accessLost} />
       : <Listener tableId="table-uuid" organizationId="org-a" onInvalidate={invalidate} onAccessLost={accessLost} />);
-    for (const event of events) for (const type of ["connected", "subscribed", "unsubscribed", "ping", "pong"]) event({ type });
+    for (const event of events) for (const type of ["connected", "unsubscribed", "ping", "pong"]) event({ type });
     await new Promise((resolve) => setTimeout(resolve, 5));
     expect(invalidate).not.toHaveBeenCalled();
     expect(accessLost).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("closes the query-to-subscribe gap once per confirmed table subscription (multiple=%s)", async (multiple) => {
+    const events: Array<(event: { type: string }) => void> = [];
+    mocks.subscribe.mockImplementation((_tableId, _filter, event) => { events.push(event); return mocks.unsubscribe; });
+    const invalidate = vi.fn();
+    render(multiple ? <MultiListener organizationId="org-a" onInvalidate={invalidate} /> : <Listener tableId="table-uuid" organizationId="org-a" onInvalidate={invalidate} />);
+    events[0]({ type: "subscribed" });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    events[0]({ type: "subscribed" });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(invalidate).toHaveBeenCalledTimes(1);
+    if (multiple) {
+      events[1]({ type: "subscribed" });
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(invalidate).toHaveBeenCalledTimes(2);
+    }
   });
 
   it("subscribes by the canonical table UUID and coalesces bursts plus reconnect", async () => {

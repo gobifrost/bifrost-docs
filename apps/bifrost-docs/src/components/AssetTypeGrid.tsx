@@ -24,11 +24,16 @@ export function AssetTypeGrid({ onSelect }: { onSelect: (typeId: string) => void
   const [types, setTypes] = useState<AssetTypeSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [tableIds, setTableIds] = useState<string[]>([]);
+  const [tableScope, setTableScope] = useState("");
+  const scope = `asset-type-grid:${organizationId}`;
+
+  useEffect(() => {
+    setTypes([]); setTableIds([]); setTableScope(""); setError(""); setLoading(true);
+  }, [scope]);
 
   useEffect(() => {
     let active = true;
     setLoading(true); setError("");
-    setTypes([]); setTableIds([]);
     let typeTableId: string | null = null;
     const queryTypes: TableQuery = async (table, options) => {
       const result = await tables.query(table, options);
@@ -58,17 +63,18 @@ export function AssetTypeGrid({ onSelect }: { onSelect: (typeId: string) => void
         );
         if (!active) return;
         setTableIds([typeTableId, ...counts.tableIds].filter((id): id is string => Boolean(id)));
+        setTableScope(scope);
         setTypes(rows.map((row) => ({ ...row, assets: counts.counts[row.id] })));
         setLoading(false);
       })
       .catch((failure) => {
-        if (active) { setTypes([]); setTableIds([]); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
+        if (active) { setTypes([]); setTableIds([]); setTableScope(""); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
       });
     return () => {
       active = false;
     };
-  }, [organizationId, refresh]);
-  useTableInvalidations(tableIds, organizationId || null, () => setRefresh((value) => value + 1), () => { setTypes([]); setTableIds([]); setLoading(false); setError(""); });
+  }, [organizationId, refresh, scope]);
+  useTableInvalidations(tableScope === scope ? tableIds : [], organizationId || null, () => setRefresh((value) => value + 1), () => { setTypes([]); setTableIds([]); setTableScope(""); setLoading(false); setError(""); });
 
   if (loading) {
     return (
@@ -116,25 +122,30 @@ export function AssetTypeLink({ typeId, fallback }: { typeId: string; fallback: 
   const [name, setName] = useState<string | null>(null);
   const [tableId, setTableId] = useState<string | null>(null);
   const [organizationId, setOrganizationId] = useState<string | null>(null);
+  const [tableScope, setTableScope] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const scope = typeId;
+  useEffect(() => {
+    setName(null); setTableId(null); setOrganizationId(null); setTableScope("");
+  }, [scope]);
   useEffect(() => {
     let active = true;
-    setName(null); setTableId(null); setOrganizationId(null);
     tables
       .get("docs-flexible-asset-types", typeId)
       .then((doc) => {
         if (!active) return;
         setTableId(typeof doc?.table_id === "string" ? doc.table_id : null);
+        setTableScope(scope);
         setOrganizationId(typeof doc?.data?.organization_id === "string" ? doc.data.organization_id : null);
         if (doc && typeof doc.data?.name === "string") setName(doc.data.name);
       })
       .catch(() => {
-        if (active) { setName(null); setTableId(null); setOrganizationId(null); }
+        if (active) { setName(null); setTableId(null); setOrganizationId(null); setTableScope(""); }
       });
     return () => {
       active = false;
     };
-  }, [typeId, refresh]);
-  useTableInvalidation(tableId, organizationId, () => setRefresh((value) => value + 1), () => { setName(null); setTableId(null); setOrganizationId(null); });
+  }, [typeId, refresh, scope]);
+  useTableInvalidation(tableScope === scope ? tableId : null, organizationId, () => setRefresh((value) => value + 1), () => { setName(null); setTableId(null); setOrganizationId(null); setTableScope(""); });
   return <Link to={`/flexible-asset-types/${typeId}`}>{name ?? fallback}</Link>;
 }

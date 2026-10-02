@@ -45,6 +45,12 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
     error: null,
   });
   const [tableId, setTableId] = useState<string | null>(null);
+  const [tableScope, setTableScope] = useState("");
+  const scopeKey = `audit:${scope}`;
+  useEffect(() => {
+    setTableId(null); setTableScope("");
+    setState({ rows: [], total: 0, loading: true, error: null });
+  }, [scopeKey]);
 
   useEffect(() => {
     let active = true;
@@ -53,7 +59,7 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
       .query("docs-audit-events", { where: { ...(scope ? { organization_id: scope } : {}), ...(search.trim() ? { event_type: { $ilike: `%${search.trim()}%` } } : {}) }, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, order_by: "occurred_at", order_dir: "desc" })
       .then((result) => {
         if (!active) return;
-        setTableId(typeof result.table_id === "string" ? result.table_id : null);
+        setTableId(typeof result.table_id === "string" ? result.table_id : null); setTableScope(scopeKey);
         const documents = Array.isArray(result.documents) ? result.documents : [];
         setState({
           rows: documents.map((doc) => ({ ...(doc.data ?? {}), id: doc.id })),
@@ -63,13 +69,13 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
         });
       })
       .catch((error: unknown) => {
-        if (active) { setTableId(null); setState({ rows: [], total: 0, loading: false, error: error instanceof Error ? error : new Error(String(error)) }); }
+        if (active) { setTableId(null); setTableScope(""); setState({ rows: [], total: 0, loading: false, error: error instanceof Error ? error : new Error(String(error)) }); }
       });
     return () => {
       active = false;
     };
-  }, [page, scope, search, refresh]);
-  useTableInvalidation(tableId, scope || null, () => setRefresh((value) => value + 1), () => { setTableId(null); setState({ rows: [], total: 0, loading: false, error: null }); });
+  }, [page, scope, search, refresh, scopeKey]);
+  useTableInvalidation(tableScope === scopeKey ? tableId : null, scope || null, () => setRefresh((value) => value + 1), () => { setTableId(null); setTableScope(""); setState({ rows: [], total: 0, loading: false, error: null }); });
 
   return (
     <div className="docs-page">

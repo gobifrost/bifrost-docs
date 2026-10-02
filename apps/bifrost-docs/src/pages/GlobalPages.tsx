@@ -64,21 +64,26 @@ function useListedAssetFields(typeId: string | undefined, organizationId: string
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [tableId, setTableId] = useState<string | null>(null);
+  const [tableScope, setTableScope] = useState("");
+  const scope = `${organizationId}:${typeId ?? ""}`;
   useEffect(() => {
-    if (!typeId) { setFields([]); setTableId(null); setLoading(false); setError(""); return; }
+    setFields([]); setTableId(null); setTableScope(""); setLoading(Boolean(typeId)); setError("");
+  }, [scope, typeId]);
+  useEffect(() => {
+    if (!typeId) return;
     let active = true;
-    setFields([]); setLoading(true); setError("");
+    setLoading(true); setError("");
     tables.get("docs-flexible-asset-types", typeId).then((type) => {
       if (!active) return;
-      setTableId(typeof type?.table_id === "string" ? type.table_id : null);
+      setTableId(typeof type?.table_id === "string" ? type.table_id : null); setTableScope(scope);
       setFields(safeAssetFields(type?.data?.fields).filter((field) => field.showInList));
       setLoading(false);
     }).catch((failure: unknown) => {
-      if (active) { setFields([]); setTableId(null); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
+      if (active) { setFields([]); setTableId(null); setTableScope(""); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
     });
     return () => { active = false; };
-  }, [typeId, refresh]);
-  useTableInvalidation(tableId, organizationId || null, () => setRefresh((value) => value + 1), () => { setFields([]); setTableId(null); setLoading(false); setError(""); });
+  }, [typeId, refresh, scope]);
+  useTableInvalidation(tableScope === scope ? tableId : null, organizationId || null, () => setRefresh((value) => value + 1), () => { setFields([]); setTableId(null); setTableScope(""); setLoading(false); setError(""); });
   return { fields, loading, error, retry: () => setRefresh((value) => value + 1) };
 }
 
@@ -153,7 +158,13 @@ export function GlobalKindPage() {
       ? (normalizedKind as CatalogKind)
       : null;
   const entry = validKind ? catalogEntry(validKind) : null;
+  const tableScope = `${entry?.table ?? ""}:${organizationId}`;
+  const [resolvedTableScope, setResolvedTableScope] = useState("");
   const assetFields = useListedAssetFields(validKind === "flexible-assets" ? typeId : undefined, organizationId);
+  useEffect(() => {
+    setTableId(null); setResolvedTableScope("");
+    setState({ rows: [], total: 0, loading: Boolean(entry), error: null });
+  }, [tableScope, entry]);
 
   const columns: Array<BfDataColumn<Row>> = useMemo(
     () => {
@@ -176,11 +187,12 @@ export function GlobalKindPage() {
   useEffect(() => {
     if (!entry) {
       setTableId(null);
+      setResolvedTableScope("");
       setState({ rows: [], total: 0, loading: false, error: null });
       return;
     }
     let active = true;
-    setState({ rows: [], total: 0, loading: true, error: null });
+    setState((current) => ({ ...current, loading: true, error: null }));
     const where: Record<string, unknown> =
       { ...(catalogSearchWhere(entry, search) ?? {}), ...(organizationId ? { organization_id: organizationId } : {}), ...(validKind === "flexible-assets" && typeId ? { flexible_asset_type_id: typeId } : {}) };
     tables
@@ -188,6 +200,7 @@ export function GlobalKindPage() {
       .then((result) => {
         if (!active) return;
         setTableId(typeof result.table_id === "string" ? result.table_id : null);
+        setResolvedTableScope(tableScope);
         const documents = Array.isArray(result.documents) ? result.documents : [];
         setState({
           rows: documents.map((doc) => ({ ...(doc.data ?? {}), id: doc.id })),
@@ -197,13 +210,13 @@ export function GlobalKindPage() {
         });
       })
       .catch((error: unknown) => {
-        if (active) { setTableId(null); setState({ rows: [], total: 0, loading: false, error: error instanceof Error ? error : new Error(String(error)) }); }
+        if (active) { setTableId(null); setResolvedTableScope(""); setState({ rows: [], total: 0, loading: false, error: error instanceof Error ? error : new Error(String(error)) }); }
       });
     return () => {
       active = false;
     };
-  }, [entry, page, typeId, validKind, search, refresh, sort, organizationId]);
-  useTableInvalidation(tableId, organizationId || null, () => setRefresh((value) => value + 1), () => { setTableId(null); setState({ rows: [], total: 0, loading: false, error: null }); });
+  }, [entry, page, typeId, validKind, search, refresh, sort, organizationId, tableScope]);
+  useTableInvalidation(resolvedTableScope === tableScope ? tableId : null, organizationId || null, () => setRefresh((value) => value + 1), () => { setTableId(null); setResolvedTableScope(""); setState({ rows: [], total: 0, loading: false, error: null }); });
 
   if (!entry || !validKind) {
     return (

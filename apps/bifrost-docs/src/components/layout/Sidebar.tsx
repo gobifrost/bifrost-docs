@@ -43,21 +43,24 @@ function useCoreCounts(organizationId: string) {
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [tableIds, setTableIds] = useState<string[]>([]);
+  const [tableScope, setTableScope] = useState("");
+  const scope = `core-counts:${organizationId}`;
+  useEffect(() => { setCounts({}); setTableIds([]); setTableScope(""); setLoading(true); setError(""); }, [scope]);
   useEffect(() => {
     let active = true;
-    setCounts({}); setTableIds([]); setLoading(true); setError("");
+    setLoading(true); setError("");
     loadTableCountsSnapshot(
       tables.query as TableQuery,
       CORE_TABLES.map(({ kind, table }) => ({ key: kind, table })),
       organizationId ? { organization_id: organizationId } : undefined,
     )
-      .then((next) => { if (active) { setCounts(next.counts); setTableIds(next.tableIds); setLoading(false); } })
-      .catch((failure: unknown) => { if (active) { setCounts({}); setTableIds([]); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); } });
+      .then((next) => { if (active) { setCounts(next.counts); setTableIds(next.tableIds); setTableScope(scope); setLoading(false); } })
+      .catch((failure: unknown) => { if (active) { setCounts({}); setTableIds([]); setTableScope(""); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); } });
     return () => {
       active = false;
     };
-  }, [organizationId, refresh]);
-  useTableInvalidations(tableIds, organizationId || null, () => setRefresh((value) => value + 1), () => { setCounts({}); setTableIds([]); setLoading(false); setError(""); });
+  }, [organizationId, refresh, scope]);
+  useTableInvalidations(tableScope === scope ? tableIds : [], organizationId || null, () => setRefresh((value) => value + 1), () => { setCounts({}); setTableIds([]); setTableScope(""); setLoading(false); setError(""); });
   return { counts, loading, error, retry: () => setRefresh((value) => value + 1) };
 }
 
@@ -67,9 +70,12 @@ function useAssetTypes(organizationId: string) {
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
   const [tableIds, setTableIds] = useState<string[]>([]);
+  const [tableScope, setTableScope] = useState("");
+  const scope = `asset-types:${organizationId}`;
+  useEffect(() => { setTypes([]); setTableIds([]); setTableScope(""); setLoading(true); setError(""); }, [scope]);
   useEffect(() => {
     let active = true;
-    setTypes([]); setTableIds([]); setLoading(true); setError("");
+    setLoading(true); setError("");
     let tableId: string | null = null;
     const query: TableQuery = async (table, options) => {
       const result = await tables.query(table, options);
@@ -84,19 +90,20 @@ function useAssetTypes(organizationId: string) {
     ).then((documents) => {
       if (!active || documents === null) return;
       setTableIds(tableId ? [tableId] : []);
+      setTableScope(scope);
       setTypes(documents.map((doc) => ({
         id: doc.id,
         name: typeof doc.data?.name === "string" && doc.data.name ? doc.data.name : doc.id,
       })).sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id)));
       setLoading(false);
     }).catch((failure: unknown) => {
-      if (active) { setTypes([]); setTableIds([]); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
+      if (active) { setTypes([]); setTableIds([]); setTableScope(""); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
     });
     return () => {
       active = false;
     };
-  }, [organizationId, refresh]);
-  useTableInvalidations(tableIds, organizationId || null, () => setRefresh((value) => value + 1), () => { setTypes([]); setTableIds([]); setLoading(false); setError(""); });
+  }, [organizationId, refresh, scope]);
+  useTableInvalidations(tableScope === scope ? tableIds : [], organizationId || null, () => setRefresh((value) => value + 1), () => { setTypes([]); setTableIds([]); setTableScope(""); setLoading(false); setError(""); });
   return { types, loading, error, retry: () => setRefresh((value) => value + 1) };
 }
 

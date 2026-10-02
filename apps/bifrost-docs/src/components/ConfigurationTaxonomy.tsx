@@ -49,29 +49,35 @@ export function ConfigurationTaxonomySelect({
   const [loading, setLoading] = useState(Boolean(organizationId));
   const [error, setError] = useState("");
   const [tableId, setTableId] = useState<string | null>(null);
+  const [tableScope, setTableScope] = useState("");
   const [refresh, setRefresh] = useState(0);
   const table = taxonomyTable(kind);
   const label = labelFor(kind);
+  const scope = `${organizationId}:${table}`;
 
   useEffect(() => {
-    if (!organizationId) { setRows([]); setTableId(null); setLoading(false); return; }
+    setRows([]); setTableId(null); setTableScope(""); setLoading(Boolean(organizationId)); setError("");
+  }, [scope, organizationId]);
+
+  useEffect(() => {
+    if (!organizationId) return;
     let active = true;
-    setRows([]); setTableId(null); setLoading(true); setError("");
+    setLoading(true); setError("");
     tables.query(table, { where: { organization_id: organizationId }, limit: 500, order_by: "name", order_dir: "asc" })
       .then((result) => {
         if (!active) return;
-        setTableId(typeof result.table_id === "string" ? result.table_id : null);
+        setTableId(typeof result.table_id === "string" ? result.table_id : null); setTableScope(scope);
         const documents = Array.isArray(result.documents) ? result.documents : [];
         setRows(documents.map(flatten));
         setLoading(false);
       })
       .catch((loadError: unknown) => {
         if (!active) return;
-        setRows([]); setTableId(null); setError(errorText(loadError)); setLoading(false);
+        setRows([]); setTableId(null); setTableScope(""); setError(errorText(loadError)); setLoading(false);
       });
     return () => { active = false; };
-  }, [organizationId, table, refresh]);
-  useTableInvalidation(tableId, organizationId || null, () => setRefresh((value) => value + 1), () => { setTableId(null); setRows([]); setLoading(false); setError(""); });
+  }, [organizationId, table, refresh, scope]);
+  useTableInvalidation(tableScope === scope ? tableId : null, organizationId || null, () => setRefresh((value) => value + 1), () => { setTableId(null); setTableScope(""); setRows([]); setLoading(false); setError(""); });
 
   const options = useMemo(() => activeTaxonomyOptions(rows, value), [rows, value]);
   return <BfCombobox
@@ -139,6 +145,7 @@ export function ConfigurationTaxonomyAdmin({ organizationId, initialKind = "type
   const [removing, setRemoving] = useState<TaxonomyRecord | null>(null);
   const [workingId, setWorkingId] = useState("");
   const [tableId, setTableId] = useState<string | null>(null);
+  const [tableScope, setTableScope] = useState("");
   const [realtimeRefresh, setRealtimeRefresh] = useState(0);
   const requestRef = useRef(0);
   const scopeRef = useRef("");
@@ -151,23 +158,26 @@ export function ConfigurationTaxonomyAdmin({ organizationId, initialKind = "type
     if (scopeRef.current !== scopeKey) return;
     const request = ++requestRef.current;
     const current = () => request === requestRef.current && scopeRef.current === scopeKey;
-    if (!organizationId) { if (current()) { setRows([]); setTableId(null); setLoading(false); } return; }
+    if (!organizationId) { if (current()) { setRows([]); setTableId(null); setTableScope(""); setLoading(false); } return; }
     setLoading(true); setError("");
     tables.query(table, { where: { organization_id: organizationId }, limit: 500, order_by: "name", order_dir: "asc" })
       .then((result) => {
         if (!current()) return;
-        setTableId(typeof result.table_id === "string" ? result.table_id : null);
+        setTableId(typeof result.table_id === "string" ? result.table_id : null); setTableScope(scopeKey);
         const documents = Array.isArray(result.documents) ? result.documents : [];
         setRows(documents.map(flatten)); setLoading(false);
       })
-      .catch((loadError: unknown) => { if (current()) { setTableId(null); setRows([]); setError(errorText(loadError)); setLoading(false); } });
+      .catch((loadError: unknown) => { if (current()) { setTableId(null); setTableScope(""); setRows([]); setError(errorText(loadError)); setLoading(false); } });
   };
 
   useEffect(() => {
-    setRows([]); setTableId(null); setError(""); setEditing(null);
+    requestRef.current += 1;
+    setRows([]); setTableId(null); setTableScope(""); setError(""); setEditing(null);
+  }, [organizationId, table]);
+  useEffect(() => {
     refresh();
   }, [organizationId, table, realtimeRefresh]);
-  useTableInvalidation(editing ? null : tableId, organizationId || null, () => setRealtimeRefresh((value) => value + 1), () => { setTableId(null); setRows([]); setLoading(false); setError(""); });
+  useTableInvalidation(editing || tableScope !== scopeKey ? null : tableId, organizationId || null, () => setRealtimeRefresh((value) => value + 1), () => { setTableId(null); setTableScope(""); setRows([]); setLoading(false); setError(""); });
 
   async function setActive(row: TaxonomyRecord, active: boolean) {
     const mutationScope = scopeKey;

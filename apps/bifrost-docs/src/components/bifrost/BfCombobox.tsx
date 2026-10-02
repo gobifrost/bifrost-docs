@@ -155,6 +155,10 @@ function ViewportPopover({ anchorRef, popoverRef, children }: ViewportPopoverPro
     "--bds-popover-max-height": `${position.maxHeight}px`,
   } as CSSProperties) : undefined;
 
+  // A native modal dialog occupies the browser top layer. Portaling to body
+  // would place its option list behind that layer, even with a high z-index.
+  const portalTarget = anchorRef.current?.closest("dialog") ?? document.body;
+
   return createPortal(
     <div
       ref={popoverRef}
@@ -164,7 +168,7 @@ function ViewportPopover({ anchorRef, popoverRef, children }: ViewportPopoverPro
     >
       {children}
     </div>,
-    document.body,
+    portalTarget,
   );
 }
 
