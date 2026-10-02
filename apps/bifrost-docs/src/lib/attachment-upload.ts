@@ -1,5 +1,7 @@
 const FILE_NAME_PATTERN = /[^A-Za-z0-9._-]+/g;
 
+export type NativeAttachmentParentType = "documents" | "configurations" | "locations" | "flexible_assets";
+
 export const attachmentWorkflowRefs = {
   ensureGrant: "functions/file_grants.py::docs_ensure_file_grant",
   register: "functions/attachments.py::docs_register_attachment",
@@ -15,6 +17,6 @@ export function attachmentLocation(restricted: boolean): "docs-attachments" | "d
   return restricted ? "docs-restricted-attachments" : "docs-attachments";
 }
 
-export function nativeAttachmentPath(organizationId: string, documentId: string, attachmentId: string, fileName: string): string {
-  return `${organizationId}/bifrost/documents/${documentId}/${attachmentId}/${fileName}`;
+export function nativeAttachmentPath(organizationId: string, parentId: string, attachmentId: string, fileName: string, parentType: NativeAttachmentParentType = "documents"): string {
+  return `${organizationId}/bifrost/${parentType}/${parentId}/${attachmentId}/${fileName}`;
 }

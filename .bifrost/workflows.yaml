@@ -236,7 +236,7 @@ workflows:
     path: functions/attachments.py
     function_name: docs_register_attachment
     type: workflow
-    description: "Register a verified browser-uploaded Bifrost Docs document attachment."
+    description: "Register a verified browser-uploaded Bifrost Docs record attachment."
     category: Bifrost Docs
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]

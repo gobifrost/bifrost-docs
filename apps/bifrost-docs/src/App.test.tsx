@@ -104,7 +104,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(mocks.update).not.toHaveBeenCalled();
   });
 
-  it("lists migrated attachments on non-document records without upload controls", async () => {
+  it("offers the same attachment upload control for supported non-document records", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
     mocks.get.mockResolvedValue({ id: "config-1", data: { name: "NETBIRD", source_system: "itglue", organization_id: "org-1", restricted: false } });
     mocks.query.mockImplementation(async (table: string) => table === "docs-attachments"
@@ -115,7 +115,31 @@ describe("Bifrost Docs write access and confirmations", () => {
     await screen.findByRole("heading", { name: "NETBIRD" });
     expect(await screen.findByText("example.pem")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Download" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /upload attachment/i })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upload attachment" })).toBeInTheDocument();
+  });
+
+  it("registers a configuration attachment with its normalized parent type and canonical path", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
+    mocks.get.mockResolvedValue({ id: "config-1", data: { name: "NETBIRD", source_system: "itglue", organization_id: "org-1", restricted: false } });
+    mocks.query.mockResolvedValue({ documents: [], total: 0 });
+    const randomUUID = vi.spyOn(crypto, "randomUUID").mockReturnValue("cc1e9bc7-5f15-4c98-bb65-c1dc6a610b6f");
+    renderApp("/configurations/config-1");
+
+    await screen.findByRole("heading", { name: "NETBIRD" });
+    fireEvent.change(screen.getByLabelText("Choose attachment"), {
+      target: { files: [new File(["configuration notes"], "network guide.pdf", { type: "application/pdf" })] },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Upload attachment" }));
+
+    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith(
+      "functions/attachments.py::docs_register_attachment",
+      expect.objectContaining({
+        parent_document_id: "config-1",
+        parent_type: "configurations",
+        storage_path: "org-1/bifrost/configurations/config-1/cc1e9bc7-5f15-4c98-bb65-c1dc6a610b6f/network_guide.pdf",
+      }),
+    ));
+    randomUUID.mockRestore();
   });
 
   it("provides a phone-friendly document section jump", async () => {

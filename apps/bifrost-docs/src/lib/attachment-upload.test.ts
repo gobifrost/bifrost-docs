@@ -11,6 +11,12 @@ describe("native document attachment uploads", () => {
     );
   });
 
+  it("keeps native attachments within their supported parent-type paths", () => {
+    expect(nativeAttachmentPath("org-1", "config-7", "cc1e9bc7-5f15-4c98-bb65-c1dc6a610b6f", "guide.pdf", "configurations")).toBe(
+      "org-1/bifrost/configurations/config-7/cc1e9bc7-5f15-4c98-bb65-c1dc6a610b6f/guide.pdf",
+    );
+  });
+
   it("uses cleanup-aware workflows to register and delete attachment metadata", () => {
     expect(attachmentWorkflowRefs.ensureGrant).toBe("functions/file_grants.py::docs_ensure_file_grant");
     expect(attachmentWorkflowRefs.register).toBe("functions/attachments.py::docs_register_attachment");

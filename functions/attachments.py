@@ -1,4 +1,4 @@
-"""Tenant-safe registration and deletion of browser-uploaded document files."""
+"""Tenant-safe registration and deletion of browser-uploaded record files."""
 
 from __future__ import annotations
 
@@ -14,7 +14,14 @@ from modules.migration_core import safe_file_name
 DOCUMENTS_TABLE = "docs-documents"
 ATTACHMENTS_TABLE = "docs-attachments"
 AUDIT_TABLE = "docs-audit-events"
+_PARENT_TABLES = {
+    "documents": DOCUMENTS_TABLE,
+    "configurations": "docs-configurations",
+    "locations": "docs-locations",
+    "flexible_assets": "docs-flexible-assets",
+}
 _ATTACHMENT_LOCATIONS = frozenset({"docs-attachments", "docs-restricted-attachments"})
+_IMAGE_LOCATIONS = frozenset({"docs-content", "docs-restricted-content"})
 _MAX_CONTENT_TYPE_CHARS = 200
 
 
@@ -60,6 +67,18 @@ def _attachment_location(restricted: bool) -> str:
     return "docs-restricted-attachments" if restricted else "docs-attachments"
 
 
+def _content_location(restricted: bool) -> str:
+    return "docs-restricted-content" if restricted else "docs-content"
+
+
+def _parent_table(parent_type: Any) -> tuple[str, str]:
+    normalized = str(parent_type or "").strip()
+    table = _PARENT_TABLES.get(normalized)
+    if table is None:
+        raise UserError("parent_type is not supported for native attachments")
+    return normalized, table
+
+
 def _validate_content_type(value: str) -> str:
     content_type = str(value or "").strip()
     if (
@@ -79,7 +98,7 @@ def _validate_size(size_bytes: int) -> int:
 
 
 def _parse_native_attachment_path(
-    organization_id: str, parent_document_id: str, storage_path: str, file_name: str
+    organization_id: str, parent_type: str, parent_document_id: str, storage_path: str, file_name: str
 ) -> tuple[str, str]:
     parent_id = str(parent_document_id or "").strip()
     if not parent_id or "/" in parent_id or "\\" in parent_id:
@@ -91,14 +110,14 @@ def _parse_native_attachment_path(
     path = str(storage_path or "").strip()
     parts = path.split("/")
     if len(parts) != 6 or any(part in {"", ".", ".."} for part in parts):
-        raise UserError("storage_path must be an organization-scoped Bifrost document path")
-    if parts[:4] != [organization_id, "bifrost", "documents", parent_id] or parts[5] != safe_name:
-        raise UserError("storage_path does not match the document's organization and filename")
+        raise UserError("storage_path must be an organization-scoped Bifrost record path")
+    if parts[:4] != [organization_id, "bifrost", parent_type, parent_id] or parts[5] != safe_name:
+        raise UserError("storage_path does not match the record's organization, type, and filename")
     try:
         attachment_id = str(uuid.UUID(parts[4]))
     except (ValueError, AttributeError):
         raise UserError("storage_path must include a UUID attachment segment") from None
-    expected_path = f"{organization_id}/bifrost/documents/{parent_id}/{attachment_id}/{safe_name}"
+    expected_path = f"{organization_id}/bifrost/{parent_type}/{parent_id}/{attachment_id}/{safe_name}"
     if path != expected_path:
         raise UserError("storage_path must use a canonical UUID attachment segment")
     return attachment_id, path
@@ -135,7 +154,7 @@ async def _write_audit(
 
 @workflow(
     name="docs_register_attachment",
-    description="Register a verified browser-uploaded Bifrost Docs document attachment.",
+    description="Register a verified browser-uploaded Bifrost Docs record attachment.",
 )
 async def docs_register_attachment(
     parent_document_id: str,
@@ -143,16 +162,18 @@ async def docs_register_attachment(
     file_name: str,
     content_type: str,
     size_bytes: int,
+    parent_type: str = "documents",
 ) -> dict[str, Any]:
     """Register an existing managed file only after tenant and path verification."""
     parent_id = str(parent_document_id or "").strip()
-    parent = await tables.get(DOCUMENTS_TABLE, parent_id)
+    normalized_parent_type, parent_table = _parent_table(parent_type)
+    parent = await tables.get(parent_table, parent_id)
     if parent is None:
-        raise UserError("Parent document not found")
+        raise UserError("Parent record not found")
     parent_data = _data(parent)
     organization_id = _require_target_org(parent_data.get("organization_id"))
     attachment_id, path = _parse_native_attachment_path(
-        organization_id, parent_id, storage_path, file_name
+        organization_id, normalized_parent_type, parent_id, storage_path, file_name
     )
     safe_content_type = _validate_content_type(content_type)
     safe_size = _validate_size(size_bytes)
@@ -172,7 +193,7 @@ async def docs_register_attachment(
         "organization_id": organization_id,
         "source_system": "bifrost",
         "source_id": attachment_id,
-        "parent_type": "documents",
+        "parent_type": normalized_parent_type,
         "parent_id": parent_id,
         "file_kind": "attachment",
         "restricted": restricted,
@@ -217,9 +238,20 @@ async def docs_delete_attachment(attachment_id: str) -> dict[str, Any]:
     data = _data(attachment)
     organization_id = _require_target_org(data.get("organization_id"))
     location = str(data.get("storage_location") or "").strip()
-    if location not in _ATTACHMENT_LOCATIONS:
-        raise UserError("Attachment storage location is not permitted")
-    expected_location = _attachment_location(bool(data.get("restricted")))
+    file_kind = str(data.get("file_kind") or "").strip()
+    restricted = bool(data.get("restricted"))
+    if file_kind == "attachment":
+        expected_location = _attachment_location(restricted)
+        if location not in _ATTACHMENT_LOCATIONS:
+            raise UserError("Attachment storage location is not permitted")
+    elif file_kind == "document_image":
+        if data.get("parent_type") != "documents" or data.get("metadata_registered") is not True:
+            raise UserError("Document image metadata is not a verified managed image")
+        expected_location = _content_location(restricted)
+        if location not in _IMAGE_LOCATIONS:
+            raise UserError("Document image storage location is not permitted")
+    else:
+        raise UserError("Attachment file kind is not permitted")
     if location != expected_location:
         raise UserError("Attachment storage location does not match its restriction")
     path = _validate_attachment_storage_path(organization_id, data.get("storage_path"))
