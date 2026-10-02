@@ -1745,12 +1745,114 @@ async def _streamed_transfer(
         ) from exc
 
 
+def _related_target_spec(resource_type: str) -> ResourceSpec | None:
+    """Return a supported related-item target without widening the resource surface."""
+    return next((spec for spec in RESOURCE_SPECS if spec.name == resource_type), None)
+
+
+async def _current_related_target_mappings() -> dict[str, list[str]]:
+    """Read the current, non-secret IT Glue organization mapping authority."""
+    mappings = await integrations.list_mappings("IT Glue", scope="global")
+    if mappings is None:
+        return {}
+    current: dict[str, list[str]] = {}
+    for mapping in mappings:
+        target_org_id = str(_value(mapping, "organization_id", default="") or "")
+        source_org_id = str(_value(mapping, "entity_id", default="") or "")
+        if target_org_id and source_org_id:
+            current.setdefault(target_org_id, []).append(source_org_id)
+    return current
+
+
+async def _verified_related_target_destination(
+    map_row: Any,
+    *,
+    parent_target_org_id: str,
+    parent_source_org_id: str,
+    target_type: str,
+    target_source_id: str,
+    current_mappings: dict[str, list[str]],
+) -> str | None:
+    """Accept only a canonical, current map whose target is still IT Glue-owned."""
+    map_data = _data(map_row)
+    target_org_id = str(map_data.get("organization_id") or "")
+    source_org_id = str(map_data.get("source_organization_id") or "")
+    destination_id = str(map_data.get("destination_id") or "")
+    target_spec = _related_target_spec(target_type)
+    if (
+        target_spec is None
+        or not target_org_id
+        or not source_org_id
+        or not destination_id
+        or str(_value(map_row, "id", default="") or "")
+            != source_map_id(target_org_id, target_type, target_source_id)
+        or str(map_data.get("resource_type") or "") != target_type
+        or str(map_data.get("source_id") or "") != target_source_id
+        or destination_id != stable_id(target_org_id, target_type, target_source_id)
+        or (target_org_id == parent_target_org_id and source_org_id != parent_source_org_id)
+    ):
+        return None
+    mapped_source_org_ids = current_mappings.get(target_org_id, [])
+    if len(mapped_source_org_ids) != 1 or mapped_source_org_ids[0] != source_org_id:
+        return None
+    destination = await tables.get(target_spec.table, destination_id)
+    if not _is_source_owned_destination(_data(destination), target_org_id, target_source_id):
+        return None
+    return destination_id
+
+
+async def _resolve_related_target_destination(
+    target_org_id: str,
+    source_org_id: str | None,
+    target_type: str | None,
+    target_source_id: str,
+    integration_mapping_cache: dict[str, dict[str, list[str]]],
+) -> str | None:
+    """Resolve a related target without turning a stale map into a foreign link."""
+    if not target_type or not target_source_id:
+        return None
+    same_org_destination_id = stable_id(target_org_id, target_type, target_source_id)
+    if not source_org_id:
+        return same_org_destination_id
+    same_org_map = await tables.get(
+        MAP_TABLE, source_map_id(target_org_id, target_type, target_source_id)
+    )
+    if same_org_map is None:
+        maps = await tables.query(
+            MAP_TABLE,
+            where={"resource_type": target_type, "source_id": target_source_id},
+            limit=2,
+        )
+        candidates = list(getattr(maps, "documents", []) or [])
+        if not candidates:
+            # The current source batch can reference a same-org target whose
+            # parent has not been processed yet. Keep its deterministic ID.
+            return same_org_destination_id
+        if len(candidates) != 1:
+            return None
+        candidate = candidates[0]
+    else:
+        candidate = same_org_map
+    if "current" not in integration_mapping_cache:
+        integration_mapping_cache["current"] = await _current_related_target_mappings()
+    return await _verified_related_target_destination(
+        candidate,
+        parent_target_org_id=target_org_id,
+        parent_source_org_id=source_org_id,
+        target_type=target_type,
+        target_source_id=target_source_id,
+        current_mappings=integration_mapping_cache["current"],
+    )
+
+
 async def _store_related_items(
     target_org_id: str,
     source_type: str,
     source_destination_id: str,
     related_items: list[dict[str, Any]],
+    source_org_id: str | None = None,
 ) -> None:
+    integration_mapping_cache: dict[str, dict[str, list[str]]] = {}
     for item in related_items:
         item_id = resource_id(item)
         attrs = attributes(item)
@@ -1775,9 +1877,12 @@ async def _store_related_items(
                 "source_destination_id": source_destination_id,
                 "target_type": stored_target_type,
                 "target_source_id": target_source_id,
-                "target_destination_id": (
-                    stable_id(target_org_id, target_type, target_source_id)
-                    if target_type and target_source_id else None
+                "target_destination_id": await _resolve_related_target_destination(
+                    target_org_id,
+                    source_org_id,
+                    target_type,
+                    target_source_id,
+                    integration_mapping_cache,
                 ),
                 "relationship_type": attr(attrs, "relationship_type", default="related"),
                 "raw": scrub_secrets(item),
@@ -1848,6 +1953,7 @@ async def _sync_resource_children(
     images: list[dict[str, Any]],
     *,
     restricted: bool,
+    source_org_id: str | None = None,
 ) -> None:
     """Synchronize source-owned file and relationship children after hydration."""
     # Password records are metadata and source links only. Their binary
@@ -1878,6 +1984,7 @@ async def _sync_resource_children(
         spec.name,
         destination_id,
         related_items,
+        source_org_id,
     )
     if spec.name != "passwords":
         await _prune_owned_children(
@@ -2114,6 +2221,7 @@ async def _process_resource(
                 included,
                 images,
                 restricted=bool(destination_data.get("restricted")),
+                source_org_id=source_org_id,
             )
             await tables.update(
                 ITEMS_TABLE,
@@ -2165,6 +2273,7 @@ async def _process_resource(
             included,
             images,
             restricted=restricted,
+            source_org_id=source_org_id,
         )
         if spec.name == "documents":
             from functions.indexing import sync_document_index

@@ -1900,3 +1900,242 @@ async def test_related_items_preserve_unsupported_type_without_inventing_destina
     assert written[0]["target_source_id"] == "target-custom"
     assert written[0]["target_destination_id"] is None
     assert written[0]["raw"]["attributes"]["resource-type-name"] == "Customer device"
+
+
+def _related_item_targeting_configuration() -> list[dict]:
+    return [{
+        "id": "related-configuration",
+        "attributes": {"asset-type": "configuration", "resource-id": "configuration-9"},
+    }]
+
+
+def _related_source_map(target_org_id: str, source_org_id: str) -> SimpleNamespace:
+    destination_id = stable_id(target_org_id, "configurations", "configuration-9")
+    return SimpleNamespace(
+        id=source_map_id(target_org_id, "configurations", "configuration-9"),
+        data={
+            "organization_id": target_org_id,
+            "source_organization_id": source_org_id,
+            "resource_type": "configurations",
+            "source_id": "configuration-9",
+            "destination_id": destination_id,
+        },
+    )
+
+
+@pytest.mark.asyncio
+async def test_related_items_link_a_unique_verified_foreign_source_map(monkeypatch) -> None:
+    written: list[dict] = []
+    foreign_map = _related_source_map("org-target", "itglue-target")
+    foreign_destination = foreign_map.data["destination_id"]
+
+    async def get(table, row_id):
+        if table == migration.MAP_TABLE:
+            assert row_id == source_map_id("org-parent", "configurations", "configuration-9")
+            return None
+        assert (table, row_id) == ("docs-configurations", foreign_destination)
+        return SimpleNamespace(data={"organization_id": "org-target", "source_system": "itglue", "source_id": "configuration-9"})
+
+    async def query(table, *, where, limit):
+        assert (table, where, limit) == (migration.MAP_TABLE, {"resource_type": "configurations", "source_id": "configuration-9"}, 2)
+        return SimpleNamespace(documents=[foreign_map])
+
+    async def list_mappings(*_args, **_kwargs):
+        return [SimpleNamespace(organization_id="org-target", entity_id="itglue-target")]
+
+    async def upsert(_table, _row_id, data):
+        written.append(data)
+
+    monkeypatch.setattr(migration.tables, "get", get)
+    monkeypatch.setattr(migration.tables, "query", query)
+    monkeypatch.setattr(migration.tables, "upsert", upsert)
+    monkeypatch.setattr(migration.integrations, "list_mappings", list_mappings)
+
+    await migration._store_related_items(
+        "org-parent", "documents", "parent-1", _related_item_targeting_configuration(), "itglue-parent"
+    )
+
+    assert written[0]["organization_id"] == "org-parent"
+    assert written[0]["target_destination_id"] == foreign_destination
+
+
+@pytest.mark.asyncio
+async def test_related_items_reject_foreign_map_when_current_integration_mapping_differs(monkeypatch) -> None:
+    written: list[dict] = []
+    foreign_map = _related_source_map("org-target", "itglue-target")
+
+    async def get(table, _row_id):
+        assert table == migration.MAP_TABLE
+        return None
+
+    async def query(*_args, **_kwargs):
+        return SimpleNamespace(documents=[foreign_map])
+
+    async def list_mappings(*_args, **_kwargs):
+        return [SimpleNamespace(organization_id="org-target", entity_id="itglue-repointed")]
+
+    async def upsert(_table, _row_id, data):
+        written.append(data)
+
+    monkeypatch.setattr(migration.tables, "get", get)
+    monkeypatch.setattr(migration.tables, "query", query)
+    monkeypatch.setattr(migration.tables, "upsert", upsert)
+    monkeypatch.setattr(migration.integrations, "list_mappings", list_mappings)
+
+    await migration._store_related_items(
+        "org-parent", "documents", "parent-1", _related_item_targeting_configuration(), "itglue-parent"
+    )
+
+    assert written[0]["target_destination_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_related_items_reject_noncanonical_foreign_source_map(monkeypatch) -> None:
+    written: list[dict] = []
+    foreign_map = _related_source_map("org-target", "itglue-target")
+    foreign_map.id = "noncanonical-map-id"
+
+    async def get(table, _row_id):
+        assert table == migration.MAP_TABLE
+        return None
+
+    async def query(*_args, **_kwargs):
+        return SimpleNamespace(documents=[foreign_map])
+
+    async def list_mappings(*_args, **_kwargs):
+        return [SimpleNamespace(organization_id="org-target", entity_id="itglue-target")]
+
+    async def upsert(_table, _row_id, data):
+        written.append(data)
+
+    monkeypatch.setattr(migration.tables, "get", get)
+    monkeypatch.setattr(migration.tables, "query", query)
+    monkeypatch.setattr(migration.tables, "upsert", upsert)
+    monkeypatch.setattr(migration.integrations, "list_mappings", list_mappings)
+
+    await migration._store_related_items(
+        "org-parent", "documents", "parent-1", _related_item_targeting_configuration(), "itglue-parent"
+    )
+
+    assert written[0]["target_destination_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_related_items_reject_ambiguous_global_source_maps(monkeypatch) -> None:
+    written: list[dict] = []
+
+    async def get(table, _row_id):
+        assert table == migration.MAP_TABLE
+        return None
+
+    async def query(*_args, **_kwargs):
+        return SimpleNamespace(documents=[
+            _related_source_map("org-target-a", "itglue-target-a"),
+            _related_source_map("org-target-b", "itglue-target-b"),
+        ])
+
+    async def upsert(_table, _row_id, data):
+        written.append(data)
+
+    monkeypatch.setattr(migration.tables, "get", get)
+    monkeypatch.setattr(migration.tables, "query", query)
+    monkeypatch.setattr(migration.tables, "upsert", upsert)
+
+    await migration._store_related_items(
+        "org-parent", "documents", "parent-1", _related_item_targeting_configuration(), "itglue-parent"
+    )
+
+    assert written[0]["target_destination_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_related_items_rejects_native_foreign_destination_collision(monkeypatch) -> None:
+    written: list[dict] = []
+    foreign_map = _related_source_map("org-target", "itglue-target")
+
+    async def get(table, row_id):
+        if table == migration.MAP_TABLE:
+            return None
+        assert (table, row_id) == ("docs-configurations", foreign_map.data["destination_id"])
+        return SimpleNamespace(data={"organization_id": "org-target", "source_system": "bifrost", "source_id": "configuration-9"})
+
+    async def query(*_args, **_kwargs):
+        return SimpleNamespace(documents=[foreign_map])
+
+    async def list_mappings(*_args, **_kwargs):
+        return [SimpleNamespace(organization_id="org-target", entity_id="itglue-target")]
+
+    async def upsert(_table, _row_id, data):
+        written.append(data)
+
+    monkeypatch.setattr(migration.tables, "get", get)
+    monkeypatch.setattr(migration.tables, "query", query)
+    monkeypatch.setattr(migration.tables, "upsert", upsert)
+    monkeypatch.setattr(migration.integrations, "list_mappings", list_mappings)
+
+    await migration._store_related_items(
+        "org-parent", "documents", "parent-1", _related_item_targeting_configuration(), "itglue-parent"
+    )
+
+    assert written[0]["target_destination_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_related_items_prefer_a_verified_same_organization_source_map(monkeypatch) -> None:
+    written: list[dict] = []
+    same_map = _related_source_map("org-parent", "itglue-parent")
+
+    async def get(table, row_id):
+        if table == migration.MAP_TABLE:
+            assert row_id == same_map.id
+            return same_map
+        assert (table, row_id) == ("docs-configurations", same_map.data["destination_id"])
+        return SimpleNamespace(data={"organization_id": "org-parent", "source_system": "itglue", "source_id": "configuration-9"})
+
+    async def query(*_args, **_kwargs):
+        raise AssertionError("A valid same-organization map must take precedence")
+
+    async def list_mappings(*_args, **_kwargs):
+        return [SimpleNamespace(organization_id="org-parent", entity_id="itglue-parent")]
+
+    async def upsert(_table, _row_id, data):
+        written.append(data)
+
+    monkeypatch.setattr(migration.tables, "get", get)
+    monkeypatch.setattr(migration.tables, "query", query)
+    monkeypatch.setattr(migration.tables, "upsert", upsert)
+    monkeypatch.setattr(migration.integrations, "list_mappings", list_mappings)
+
+    await migration._store_related_items(
+        "org-parent", "documents", "parent-1", _related_item_targeting_configuration(), "itglue-parent"
+    )
+
+    assert written[0]["target_destination_id"] == same_map.data["destination_id"]
+
+
+@pytest.mark.asyncio
+async def test_related_items_keep_same_organization_pending_id_when_no_map_exists(monkeypatch) -> None:
+    written: list[dict] = []
+    map_queries: list[tuple[dict, int]] = []
+
+    async def get(table, _row_id):
+        assert table == migration.MAP_TABLE
+        return None
+
+    async def query(_table, *, where, limit):
+        map_queries.append((where, limit))
+        return SimpleNamespace(documents=[])
+
+    async def upsert(_table, _row_id, data):
+        written.append(data)
+
+    monkeypatch.setattr(migration.tables, "get", get)
+    monkeypatch.setattr(migration.tables, "query", query)
+    monkeypatch.setattr(migration.tables, "upsert", upsert)
+
+    await migration._store_related_items(
+        "org-parent", "documents", "parent-1", _related_item_targeting_configuration(), "itglue-parent"
+    )
+
+    assert map_queries == [({"resource_type": "configurations", "source_id": "configuration-9"}, 2)]
+    assert written[0]["target_destination_id"] == stable_id("org-parent", "configurations", "configuration-9")
