@@ -46,7 +46,7 @@ FINDINGS_TABLE = "docs-reconciliation-findings"
 DOCUMENTS_TABLE = "docs-documents"
 DOCUMENT_FOLDERS_TABLE = "docs-document-folders"
 FILE_ORG_GRANTS_TABLE = "docs-file-org-grants"
-RUNTIME_REVISION = "2026-10-02-migration-worker-liveness-v8"
+RUNTIME_REVISION = "2026-10-02-migration-completed-groups-v9"
 TRANSFER_VERSION = "decoded-body-v2"
 RUN_REF = "functions/migration.py::docs_migration_run"
 ACTIVE_STATUSES = {"queued", "running", "cancelling"}
@@ -812,6 +812,9 @@ async def docs_migration_retry_failures(run_id: str) -> dict[str, Any]:
             "status": "queued",
             "cancel_requested": False,
             "cursors": _retry_cursors_after_failures(run.get("cursors") or {}, retry_items),
+            "reconciliation_counts": _retry_cursors_after_failures(
+                run.get("reconciliation_counts") or {}, retry_items
+            ),
             "completed_at": None,
             "last_error": None,
         },
@@ -2902,6 +2905,25 @@ async def docs_migration_run(run_id: str) -> dict[str, Any]:
                         return {"run_id": run_id, "status": "cancelled", "counts": counters}
                     if not await _lease_owned(run_id, lease_id):
                         return {"run_id": run_id, "status": "superseded"}
+                    group_key = migration_cursor_key(source_org_id, target_org_id, spec.name)
+                    # This checkpoint is persisted only after enumeration and
+                    # reconciliation return. A page cursor alone cannot prove
+                    # completeness. Retry removes checkpoints for failed and
+                    # pending scopes; a fresh run starts without any of them.
+                    completed = reconciliation_counts.get(group_key)
+                    if (
+                        isinstance(completed, dict)
+                        and all(
+                            type(completed.get(field)) is int and completed[field] >= 0
+                            for field in ("mapped_checked", "source_missing", "deleted")
+                        )
+                        and not any(
+                            entry.get("source_organization_id") == source_org_id
+                            and entry.get("resource_type") == spec.name
+                            for entry in incomplete_enumerations
+                        )
+                    ):
+                        continue
                     if spec.name == "flexible_assets":
                         await _update_run(
                             run_id, {"phase": spec.name, "cursors": cursors, "counts": counters}

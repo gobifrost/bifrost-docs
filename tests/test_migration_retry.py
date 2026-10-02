@@ -84,7 +84,8 @@ async def test_retry_failures_updates_only_failed_scope_cursors(monkeypatch) -> 
         migration_cursor_key("source-a", "target-a", "passwords"): 3,
         migration_cursor_key("source-a", "target-b", "documents"): 6,
     }
-    run = {"status": "completed_with_errors", "cursors": cursors}
+    reconciliation = {key: {"mapped_checked": 1, "source_missing": 0, "deleted": 0} for key in cursors}
+    run = {"status": "completed_with_errors", "cursors": cursors, "reconciliation_counts": reconciliation}
     failed = SimpleNamespace(
         id="failed-item", data={"organization_id": "target-a", "resource_type": "documents"}
     )
@@ -136,6 +137,9 @@ async def test_retry_failures_updates_only_failed_scope_cursors(monkeypatch) -> 
     assert run_updates[0]["cursors"] == {
         migration_cursor_key("source-a", "target-a", "passwords"): 3,
         migration_cursor_key("source-a", "target-b", "documents"): 6,
+    }
+    assert run_updates[0]["reconciliation_counts"] == {
+        key: reconciliation[key] for key in run_updates[0]["cursors"]
     }
 
 
