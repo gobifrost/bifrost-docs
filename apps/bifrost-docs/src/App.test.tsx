@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   insert: vi.fn(),
   update: vi.fn(),
   delete: vi.fn(),
+  download: vi.fn(),
 }));
 
 vi.mock("bifrost", () => ({
@@ -18,7 +19,7 @@ vi.mock("bifrost", () => ({
   FileAccessDeniedError: class FileAccessDeniedError extends Error {},
   FilePolicyError: class FilePolicyError extends Error {},
   TableAccessDeniedError: class TableAccessDeniedError extends Error {},
-  files: { download: vi.fn(), upload: vi.fn(), delete: vi.fn() },
+  files: { download: mocks.download, upload: vi.fn(), delete: vi.fn() },
   tables: { query: mocks.query, get: mocks.get, insert: mocks.insert, update: mocks.update, delete: mocks.delete },
   useBifrostContext: () => ({ authedFetch: vi.fn().mockResolvedValue({ ok: true, json: async () => mocks.viewer }) }),
   useWorkflowMutation: (reference: string) => ({ loading: false, mutate: (values: unknown) => mocks.mutate(reference, values) }),
@@ -48,6 +49,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     mocks.insert.mockReset().mockResolvedValue({ id: "new-record" });
     mocks.update.mockReset().mockResolvedValue({});
     mocks.delete.mockReset().mockResolvedValue({});
+    mocks.download.mockReset();
   });
 
   it("keeps browsing available to readers while hiding write controls", async () => {
@@ -91,6 +93,15 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(within(mobileNav).getByRole("link", { name: "Install agent" })).toHaveAttribute("href", "#doc-heading-1-install-agent");
   });
 
+  it("renders imported notes as sanitized rich text", async () => {
+    mocks.get.mockResolvedValue({ id: "config-1", data: { name: "NETBIRD", organization_id: "org-1", notes: '<p><strong>Restart gateway</strong></p><script>window.notesExecuted=true</script><img src="x" onerror="alert(1)">' } });
+    renderApp("/configurations/config-1");
+    expect(await screen.findByText("Restart gateway")).toHaveProperty("tagName", "STRONG");
+    const notes = screen.getByRole("heading", { name: "Notes" }).closest("section")!;
+    expect(notes.querySelector("script")).toBeNull();
+    expect(notes.querySelector("[onerror]")).toBeNull();
+  });
+
   it("quarantines unverifiable attachments instead of offering a download", async () => {
     mocks.query.mockImplementation(async (table: string) => table === "docs-attachments"
       ? { documents: [{ id: "attachment-bad", data: { file_name: "example.pem", content_type: "application/x-pem", size_bytes: 19419, quarantined: true, integrity_error: "Stored content is HTML, not a PEM file." } }], total: 1 }
@@ -99,6 +110,18 @@ describe("Bifrost Docs write access and confirmations", () => {
 
     expect(await screen.findByText(/Quarantined: Stored content is HTML/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Download" })).not.toBeInTheDocument();
+  });
+
+  it("shows quarantined managed lazy images as unavailable without requesting source URLs", async () => {
+    mocks.get.mockImplementation(async (table: string) => table === "docs-attachments"
+      ? { id: "image-1", data: { organization_id: "org-1", quarantined: true } }
+      : { ...draft, data: { ...draft.data, content: '<p><img alt="Network map" data-src="bifrost-attachment:image-1"></p>' } });
+    renderApp("/documents/document-1");
+    const image = await screen.findByAltText("Network map — image unavailable");
+    expect(image).not.toHaveAttribute("src");
+    expect(image).not.toHaveAttribute("data-src");
+    expect(mocks.get).toHaveBeenCalledWith("docs-attachments", "image-1");
+    expect(mocks.download).not.toHaveBeenCalled();
   });
 
   it("hides catalog creation from readers", async () => {
@@ -117,6 +140,7 @@ describe("Bifrost Docs write access and confirmations", () => {
 
     const picker = await screen.findByRole("combobox", { name: "Document folder" });
     expect(screen.queryByLabelText("Folder ID")).not.toBeInTheDocument();
+    await waitFor(() => expect(picker).toBeEnabled());
     fireEvent.click(picker);
     fireEvent.click(await screen.findByRole("option", { name: "Runbooks" }));
     expect(picker).toHaveTextContent("Runbooks");
@@ -138,9 +162,9 @@ describe("Bifrost Docs write access and confirmations", () => {
       }
       return { documents: [{ id: "doc-1", data: { name: "Network runbook", folder_id: "folder-1", source_system: "itglue" } }], total: 1 };
     });
-    renderApp("/browse?type=documents");
+    renderApp("/org/org-1/documents");
 
-    await screen.findByText("Runbooks");
+    await screen.findByRole("button", { name: "Runbooks" });
     expect(screen.getByRole("button", { name: "All documents" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Runbooks" }));
     await waitFor(() => {

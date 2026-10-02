@@ -115,6 +115,7 @@ tables:
       columns:
         - {name: status, type: string}
         - {name: mode, type: string}
+        - {name: implementation_version, type: string}
         - {name: bifrost_organization_ids, type: json}
         - {name: resource_types, type: json}
         - {name: phase, type: string}
@@ -122,6 +123,7 @@ tables:
         - {name: counts, type: json}
         - {name: mapping_queue, type: json}
         - {name: reconciliation_counts, type: json}
+        - {name: incomplete_enumerations, type: json}
         - {name: cancel_requested, type: bool}
         - {name: execution_id, type: string}
         - {name: lease_id, type: string}
@@ -194,6 +196,8 @@ tables:
         - {name: published_at, type: datetime}
         - {name: archived, type: bool}
         - {name: restricted, type: bool}
+        - {name: restriction_inferred, type: bool}
+        - {name: restriction_reason, type: string}
         - {name: raw, type: json}
     policies: [*admin_bypass, *tenant_read_unrestricted, *tenant_editor_write_unrestricted]
 
@@ -210,6 +214,8 @@ tables:
         - {name: ancestor_ids, type: json}
         - {name: name, type: string}
         - {name: restricted, type: bool}
+        - {name: restriction_inferred, type: bool}
+        - {name: restriction_reason, type: string}
         - {name: raw, type: json}
     policies: [*admin_bypass, *tenant_read_unrestricted, *tenant_editor_write_unrestricted]
 
@@ -229,6 +235,12 @@ tables:
         - {name: file_name, type: string}
         - {name: content_type, type: string}
         - {name: size_bytes, type: int}
+        - {name: declared_size_bytes, type: int}
+        - {name: size_verified, type: bool}
+        - {name: transfer_version, type: string}
+        - {name: metadata_registered, type: bool}
+        - {name: quarantined, type: bool}
+        - {name: integrity_error, type: string}
         - {name: storage_location, type: string}
         - {name: storage_path, type: string}
         - {name: source_updated_at, type: datetime}
@@ -242,18 +254,24 @@ tables:
     description: Tenant configuration assets including interface metadata.
     schema:
       columns:
+        - {name: is_enabled, type: bool}
         - {name: organization_id, type: string}
         - {name: source_system, type: string}
         - {name: source_id, type: string}
         - {name: source_updated_at, type: datetime}
         - {name: name, type: string}
         - {name: hostname, type: string}
+        - {name: asset_tag, type: string}
+        - {name: ip_address, type: string}
+        - {name: primary_ip, type: string}
+        - {name: mac_address, type: string}
         - {name: serial_number, type: string}
         - {name: manufacturer_name, type: string}
         - {name: model_name, type: string}
         - {name: configuration_type_name, type: string}
         - {name: configuration_status_name, type: string}
         - {name: interfaces, type: json}
+        - {name: notes, type: string}
         - {name: archived, type: bool}
         - {name: raw, type: json}
     policies: [*admin_bypass, *tenant_read, *tenant_editor_write]
@@ -294,6 +312,7 @@ tables:
     description: Tenant locations.
     schema:
       columns:
+        - {name: is_enabled, type: bool}
         - {name: organization_id, type: string}
         - {name: source_system, type: string}
         - {name: source_id, type: string}
@@ -306,6 +325,7 @@ tables:
         - {name: postal_code, type: string}
         - {name: country, type: string}
         - {name: phone, type: string}
+        - {name: notes, type: string}
         - {name: archived, type: bool}
         - {name: raw, type: json}
     policies: [*admin_bypass, *tenant_read, *tenant_editor_write]
@@ -330,6 +350,8 @@ tables:
         - {name: resource_type, type: string}
         - {name: resource_id, type: string}
         - {name: restricted, type: bool}
+        - {name: restriction_inferred, type: bool}
+        - {name: restriction_reason, type: string}
         - {name: archived, type: bool}
         - {name: has_password, type: bool}
         - {name: has_totp, type: bool}
@@ -355,6 +377,8 @@ tables:
         - {name: ancestor_ids, type: json}
         - {name: name, type: string}
         - {name: restricted, type: bool}
+        - {name: restriction_inferred, type: bool}
+        - {name: restriction_reason, type: string}
         - {name: raw, type: json}
     policies: [*admin_bypass, *tenant_read_unrestricted, *tenant_editor_write_unrestricted]
 
@@ -364,6 +388,7 @@ tables:
     description: IT Glue flexible asset type and field definitions.
     schema:
       columns:
+        - {name: active, type: bool}
         - {name: organization_id, type: string}
         - {name: source_system, type: string}
         - {name: source_id, type: string}
@@ -379,6 +404,7 @@ tables:
     description: Tenant flexible assets with source traits retained as JSON.
     schema:
       columns:
+        - {name: is_enabled, type: bool}
         - {name: organization_id, type: string}
         - {name: source_system, type: string}
         - {name: source_id, type: string}

@@ -365,6 +365,8 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId }: { c
     sync(); media.addEventListener("change", sync);
     return () => media.removeEventListener("change", sync);
   }, []);
+  const documentFolders = useDocumentFolderOptions(kind === "documents" ? scopedOrganizationId : "");
+  const documentFolderNames = useMemo(() => Object.fromEntries(documentFolders.options.map((folder) => [folder.value, folder.label])), [documentFolders.options]);
   const configurationTypeOptions = useTaxonomyFilterOptions(scopedOrganizationId, "docs-configuration-types");
   const configurationStatusOptions = useTaxonomyFilterOptions(scopedOrganizationId, "docs-configuration-statuses");
   const change = (next: Partial<{ type: CatalogKind; q: string; page: number; folder: string | null; assetType: string | null; configurationType: string | null; configurationStatus: string | null }>) => {
@@ -404,7 +406,7 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId }: { c
   const columns: BfDataColumn<Row>[] = useMemo(() => {
     const supportsEnabledState = ["configurations", "locations", "flexible-assets"].includes(kind);
     const shared: BfDataColumn<Row>[] = [{ id: "name", header: supportsEnabledState ? "Name" : entry.singular, accessor: (row) => supportsEnabledState && row.is_enabled === false ? <span className="inline-flex items-center gap-2 opacity-60"><span className="line-through">{asText(row.name)}</span><BfChip tone="warning">Disabled</BfChip></span> : asText(row.name), sortable: true, sortValue: (row) => asText(row.name, "") }];
-    if (kind === "documents") shared.push({ id: "folder", header: "Folder ID", accessor: (row) => asText(row.folder_id), width: "20%" });
+    if (kind === "documents") shared.push({ id: "folder", header: "Folder", accessor: (row) => row.folder_id ? documentFolderNames[String(row.folder_id)] ?? (scopedOrganizationId ? documentFolders.error ? "Folder unavailable" : "Loading folder…" : "Filed") : "Unfiled", width: "20%" });
     if (kind === "passwords") shared.push({ id: "username", header: "Username", accessor: (row) => asText(row.username), width: "22%" }, { id: "category", header: "Category", accessor: (row) => asText(row.category_name), width: "18%" });
     if (kind === "configurations") shared.push({ id: "type", header: "Type", accessor: (row) => asText(row.configuration_type_name), width: "15%" }, { id: "status", header: "Status", accessor: (row) => asText(row.configuration_status_name), width: "14%" }, { id: "manufacturer", header: "Manufacturer", accessor: (row) => asText(row.manufacturer_name ?? row.manufacturer), width: "15%" }, { id: "ip", header: "IP Address", accessor: (row) => asText(row.ip_address ?? row.primary_ip), width: "15%" });
     if (kind === "locations") shared.push({ id: "address", header: "Address", accessor: (row) => [asText(row.address_1, ""), asText(row.city, ""), asText(row.region, ""), asText(row.postal_code, "")].filter(Boolean).join(", ") || "—", width: "25%" }, { id: "notes", header: "Notes", accessor: (row) => asText(row.notes).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 100), width: "20%" });
@@ -417,7 +419,7 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId }: { c
     if (entry.folder) shared.push({ id: "parent", header: "Parent folder ID", accessor: (row) => asText(row.parent_id), width: "28%" });
     shared.push({ id: "updated", header: "Updated", accessor: (row) => timeLabel(row.source_updated_at ?? row.updated_at), sortable: true, sortValue: (row) => asText(row.source_updated_at ?? row.updated_at, ""), width: "18%" });
     return shared;
-  }, [entry.folder, entry.singular, kind, assetTypeNames, assetFields]);
+  }, [entry.folder, entry.singular, kind, assetTypeNames, assetFields, documentFolderNames, documentFolders.error, scopedOrganizationId]);
   const Icon = kindIcon(kind);
   const canBulkArchive = isAdmin && kind === "documents";
   const canBulkMove = canWrite && kind === "documents" && Boolean(scopedOrganizationId);
@@ -551,7 +553,17 @@ function RichContent({ html, headings, organizationId }: { html: string; heading
     setState({ clean: "", ready: false });
     import("dompurify").then((purifierModule) => {
       if (!active) return;
-      setState({ clean: purifierModule.default.sanitize(html, { FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form", "link", "meta"], ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|bifrost-attachment):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i }), ready: true });
+      const clean = purifierModule.default.sanitize(html, { FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form", "link", "meta"], ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|bifrost-attachment):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i });
+      const template = document.createElement("template");
+      template.innerHTML = clean;
+      template.content.querySelectorAll("img").forEach((image) => {
+        const source = [image.getAttribute("src"), image.getAttribute("data-src")].find((value) => value?.startsWith("bifrost-attachment:"));
+        if (!source) return;
+        image.setAttribute("data-bifrost-attachment", source.slice("bifrost-attachment:".length));
+        image.removeAttribute("src");
+        image.removeAttribute("data-src");
+      });
+      setState({ clean: template.innerHTML, ready: true });
     }).catch(() => { if (active) setState({ clean: "", ready: true }); });
     return () => { active = false; };
   }, [html]);
@@ -563,24 +575,32 @@ function RichContent({ html, headings, organizationId }: { html: string; heading
       const heading = headings[index];
       if (heading) element.id = heading.id;
     });
-    const images = root.querySelectorAll<HTMLImageElement>('img[src^="bifrost-attachment:"]');
+    let active = true;
+    const images = root.querySelectorAll<HTMLImageElement>("img[data-bifrost-attachment]");
     const urls: string[] = [];
     images.forEach((image) => {
-      const attachmentId = image.getAttribute("src")?.slice("bifrost-attachment:".length) ?? "";
+      const attachmentId = image.getAttribute("data-bifrost-attachment") ?? "";
       if (!attachmentId) return;
+      const unavailable = () => {
+        if (!active) return;
+        image.removeAttribute("src");
+        image.alt = image.alt ? `${image.alt} — image unavailable` : "Image unavailable";
+      };
       tables.get("docs-attachments", attachmentId).then((row) => {
         const data = row?.data ?? {};
         const path = typeof data.storage_path === "string" ? data.storage_path : "";
         const location = typeof data.storage_location === "string" ? data.storage_location : "";
-        if (data.quarantined === true || !path || !location) return;
+        if (data.quarantined === true || !path || !location || data.organization_id !== organizationId) { unavailable(); return; }
         return files.download(path, { location, scope: organizationId }).then((blob) => {
+          if (!active) return;
           const url = URL.createObjectURL(blob);
           urls.push(url);
           if (root.isConnected) image.src = url;
         });
-      }).catch(() => { /* unresolved images keep their placeholder source */ });
+      }).catch(unavailable);
     });
     return () => {
+      active = false;
       urls.forEach((url) => URL.revokeObjectURL(url));
     };
   }, [state.clean, headings, organizationId]);
@@ -599,6 +619,10 @@ function MobileTableOfContents({ headings }: { headings: DocumentHeading[] }) {
 function MetadataCard({ icon: Icon, title, fields }: { icon: React.ComponentType<{ size?: number | string; className?: string; ["aria-hidden"]?: boolean | "true" | "false" }>; title: string; fields: Array<[string, unknown]> }) {
   return <section className="record-content"><h2><Icon size={18} aria-hidden="true" />{title}</h2><div className="metadata-grid">{fields.map(([label, value]) => <dl key={label}><dt>{label}</dt><dd>{isValidElement(value) ? value : asText(value)}</dd></dl>)}</div></section>;
 }
+function RecordNotes({ row }: { row: Row }) {
+  const notes = asText(row.notes, "");
+  return <section className="record-content"><h2><FileText size={18} aria-hidden="true" />Notes</h2>{!notes ? <p className="muted">No notes</p> : looksLikeHtml(notes) ? <RichContent html={notes} headings={[]} organizationId={asText(row.organization_id, "")} /> : <p className="whitespace-pre-wrap break-words">{notes}</p>}</section>;
+}
 function TraitValue({ value }: { value: unknown }) {
   if (value === null || value === undefined || value === "") return <>—</>;
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return <>{String(value)}</>;
@@ -613,9 +637,9 @@ function Metadata({ entry, row }: { entry: CatalogEntry; row: Row }) {
     }
     return <article className="record-content"><h2><FileText size={18} aria-hidden="true" />Content</h2><DocumentBody content={content} /></article>;
   }
-  if (entry.kind === "passwords") return <><MetadataCard icon={KeyRound} title="Credentials" fields={[["Username", row.username], ["Category", row.category_name], ["Folder ID", row.folder_id]]} /><MetadataCard icon={Link2} title="Website" fields={[["URL", row.url]]} /><MetadataCard icon={ShieldCheck} title="Protected value" fields={[["Value", "Open this record in IT Glue to view protected values. They are not stored or revealed in Bifrost Docs."]]} /><MetadataCard icon={FileText} title="Notes" fields={[["Notes", row.notes]]} /></>;
-  if (entry.kind === "configurations") return <><MetadataCard icon={Server} title="Hardware" fields={[["Hostname", row.hostname], ["Serial number", row.serial_number], ["Asset tag", row.asset_tag], ["Manufacturer", row.manufacturer_name ?? row.manufacturer], ["Model", row.model_name ?? row.model], ["Type", row.configuration_type_name], ["Status", row.configuration_status_name]]} /><MetadataCard icon={Network} title="Network" fields={[["IP address", row.ip_address ?? row.primary_ip], ["MAC address", row.mac_address], ["Interfaces", Array.isArray(row.interfaces) ? `${row.interfaces.length} imported interface${row.interfaces.length === 1 ? "" : "s"}` : "No interface data"]]} /><MetadataCard icon={FileText} title="Notes" fields={[["Notes", row.notes]]} /></>;
-  if (entry.kind === "locations") return <><MetadataCard icon={MapPin} title="Address" fields={[["Street", [asText(row.address_1, ""), asText(row.address_2, "")].filter(Boolean).join(", ")], ["City", row.city], ["Region", row.region], ["Postal code", row.postal_code], ["Country", row.country]]} /><MetadataCard icon={FileText} title="Contact and notes" fields={[["Phone", row.phone], ["Notes", row.notes]]} /></>;
+  if (entry.kind === "passwords") return <><MetadataCard icon={KeyRound} title="Credentials" fields={[["Username", row.username], ["Category", row.category_name], ["Folder ID", row.folder_id]]} /><MetadataCard icon={Link2} title="Website" fields={[["URL", row.url]]} /><MetadataCard icon={ShieldCheck} title="Protected value" fields={[["Value", "Open this record in IT Glue to view protected values. They are not stored or revealed in Bifrost Docs."]]} /><RecordNotes row={row} /></>;
+  if (entry.kind === "configurations") return <><MetadataCard icon={Server} title="Hardware" fields={[["Hostname", row.hostname], ["Serial number", row.serial_number], ["Asset tag", row.asset_tag], ["Manufacturer", row.manufacturer_name ?? row.manufacturer], ["Model", row.model_name ?? row.model], ["Type", row.configuration_type_name], ["Status", row.configuration_status_name]]} /><MetadataCard icon={Network} title="Network" fields={[["IP address", row.ip_address ?? row.primary_ip], ["MAC address", row.mac_address], ["Interfaces", Array.isArray(row.interfaces) ? `${row.interfaces.length} imported interface${row.interfaces.length === 1 ? "" : "s"}` : "No interface data"]]} /><RecordNotes row={row} /></>;
+  if (entry.kind === "locations") return <><MetadataCard icon={MapPin} title="Address" fields={[["Street", [asText(row.address_1, ""), asText(row.address_2, "")].filter(Boolean).join(", ")], ["City", row.city], ["Region", row.region], ["Postal code", row.postal_code], ["Country", row.country]]} /><MetadataCard icon={FileText} title="Contact" fields={[["Phone", row.phone]]} /><RecordNotes row={row} /></>;
   if (entry.kind === "flexible-assets") {
     const traits = typeof row.traits === "object" && row.traits !== null ? row.traits as Record<string, unknown> : {};
     const names = Object.keys(traits);

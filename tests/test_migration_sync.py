@@ -14,6 +14,12 @@ from modules.migration_core import (
     stable_id,
 )
 
+SHA256 = "a" * 64
+
+
+async def _complete_upload(**kwargs) -> None:
+    return None
+
 
 def _spec(name: str):
     return next(item for item in RESOURCE_SPECS if item.name == name)
@@ -112,7 +118,7 @@ async def test_attachment_paths_are_organization_prefixed_and_replace_legacy_pat
     class Client:
         async def stream_to_signed_url(self, *args, **kwargs):
             assert args[1] == "https://bifrost.test/api/files/local-upload/attachment-1"
-            return 3, "sha256", True
+            return 3, SHA256, True
 
     monkeypatch.setattr(migration.tables, "get", get)
     monkeypatch.setattr(migration.tables, "upsert", upsert)
@@ -121,6 +127,7 @@ async def test_attachment_paths_are_organization_prefixed_and_replace_legacy_pat
     monkeypatch.setattr(migration.files, "stat", stat)
     monkeypatch.setattr(migration.files, "delete", delete)
     monkeypatch.setattr(migration.context, "public_url", "https://bifrost.test", raising=False)
+    monkeypatch.setattr(migration, "complete_signed_upload", _complete_upload)
 
     await migration._transfer_file(
         Client(),
@@ -135,9 +142,50 @@ async def test_attachment_paths_are_organization_prefixed_and_replace_legacy_pat
     )
 
     attachment_id = stable_id("org-a", "attachment", "attachment-1")
-    assert uploaded == [f"org-a/itglue/documents/parent/{attachment_id}/guide.pdf"]
+    assert uploaded[0].startswith(f"org-a/itglue/documents/parent/{attachment_id}/v-")
+    assert uploaded[0].endswith("/guide.pdf")
     assert stored["storage_path"] == uploaded[0]
     assert removed == [("itglue/documents/parent/attachment-1/guide.pdf", "docs-attachments", "org-a")]
+
+
+@pytest.mark.asyncio
+async def test_quarantined_attachment_retries_even_when_source_watermark_is_unchanged(monkeypatch) -> None:
+    prior = SimpleNamespace(data={
+        "storage_path": "org-a/itglue/documents/parent/attachment-1/guide.pdf",
+        "storage_location": "docs-attachments",
+        "source_updated_at": "2026-09-01T00:00:00Z",
+        "quarantined": True,
+        "integrity_error": "unexpected_html",
+    })
+    uploads = 0
+    stored: dict = {}
+
+    async def get(*args, **kwargs): return prior
+    async def exists(*args, **kwargs): return True
+    async def stat(*args, **kwargs): return {"exists": False}
+    async def signed(*args, **kwargs): return {"url": "/api/files/local-upload/attachment-1"}
+    async def stream(*args, **kwargs):
+        nonlocal uploads
+        uploads += 1
+        return 3, SHA256, True
+    async def upsert(table, row_id, data): stored.update(data)
+
+    monkeypatch.setattr(migration.tables, "get", get)
+    monkeypatch.setattr(migration.tables, "upsert", upsert)
+    monkeypatch.setattr(migration.files, "exists", exists)
+    monkeypatch.setattr(migration.files, "stat", stat)
+    monkeypatch.setattr(migration.files, "get_signed_url", signed)
+    monkeypatch.setattr(migration.context, "public_url", "https://bifrost.test", raising=False)
+    monkeypatch.setattr(migration, "complete_signed_upload", _complete_upload)
+
+    await migration._transfer_file(
+        SimpleNamespace(stream_to_signed_url=stream), "org-a", "documents", "parent",
+        {"id": "attachment-1", "attributes": {"download-url": "https://source.test/guide.pdf", "attachment-file-name": "guide.pdf", "updated-at": "2026-09-01T00:00:00Z"}}, file_kind="attachment",
+    )
+
+    assert uploads == 1
+    assert stored["quarantined"] is False
+    assert stored["integrity_error"] is None
 
 
 @pytest.mark.asyncio
@@ -162,7 +210,7 @@ async def test_transfer_retries_old_file_cleanup_before_repointing_restricted_me
         return {"url": "/api/files/local-upload/attachment-1"}
 
     async def stream_to_signed_url(*args, **kwargs):
-        return 3, "sha256", True
+        return 3, SHA256, True
 
     async def stat(*args, **kwargs):
         return {"exists": True, "version": "v1"}
@@ -183,6 +231,7 @@ async def test_transfer_retries_old_file_cleanup_before_repointing_restricted_me
     monkeypatch.setattr(migration.files, "stat", stat)
     monkeypatch.setattr(migration.files, "delete", delete)
     monkeypatch.setattr(migration.context, "public_url", "https://bifrost.test", raising=False)
+    monkeypatch.setattr(migration, "complete_signed_upload", _complete_upload)
 
     item = {"id": "attachment-1", "attributes": {
         "download-url": "https://source.test/guide.pdf",
@@ -205,6 +254,28 @@ async def test_transfer_retries_old_file_cleanup_before_repointing_restricted_me
 
     assert delete_attempts == 2
     assert upserts[0]["storage_location"] == "docs-restricted-attachments"
+
+
+@pytest.mark.asyncio
+async def test_streamed_transfer_error_does_not_expose_source_url_or_body() -> None:
+    class Client:
+        async def stream_to_signed_url(self, *args, **kwargs):
+            raise RuntimeError("request to https://source.test/download?token=secret failed")
+
+    with pytest.raises(ITGlueError) as exc_info:
+        await migration._streamed_transfer(
+            Client(),
+            "https://source.test/download?token=secret",
+            "https://storage.test/upload",
+            content_type="application/pdf",
+            size_bytes=42,
+            file_kind="attachment",
+            item_id="attachment-1",
+        )
+
+    assert "https://" not in str(exc_info.value)
+    assert "secret" not in str(exc_info.value)
+    assert "cause=RuntimeError" in str(exc_info.value)
 
 
 @pytest.mark.asyncio
@@ -385,7 +456,7 @@ async def test_repoint_cleanup_preserves_native_row_and_fails_closed(monkeypatch
 
 
 async def _process_location(
-    monkeypatch, *, source: dict, mapped: dict | None, destination: dict | None, mode: str
+    monkeypatch, *, source: dict, mapped: dict | None, destination: dict | None, mode: str, updates: list | None = None
 ) -> tuple[str, list[tuple[str, str, dict]], int]:
     spec = _spec("locations")
     source_id = source["id"]
@@ -408,6 +479,8 @@ async def _process_location(
         upserts.append((table, row_id, data))
 
     async def update(*args, **kwargs):
+        if updates is not None:
+            updates.append(args)
         return None
 
     async def hydrate(*args, **kwargs):
@@ -743,6 +816,71 @@ async def test_source_delete_removes_only_itglue_owned_incoming_relationships(mo
 
 
 @pytest.mark.asyncio
+async def test_document_delete_keeps_index_until_file_cleanup_succeeds(monkeypatch) -> None:
+    spec = _spec("documents")
+    destination_id = stable_id("org-a", spec.name, "document-1")
+    child = SimpleNamespace(
+        id="attachment-1",
+        data={"storage_path": "org-a/attachment.pdf", "storage_location": "docs-attachments"},
+    )
+    children = [child]
+    delete_attempts = 0
+    index_deletes: list[tuple[str, str]] = []
+    deleted_rows: list[tuple[str, str]] = []
+
+    async def get(table, row_id):
+        assert (table, row_id) == (spec.table, destination_id)
+        return SimpleNamespace(data={
+            "organization_id": "org-a", "source_system": "itglue", "source_id": "document-1"
+        })
+
+    async def query(table, *, where, limit):
+        if table == migration.ATTACHMENTS_TABLE:
+            return SimpleNamespace(documents=list(children))
+        return SimpleNamespace(documents=[])
+
+    async def stat(*args, **kwargs):
+        return {"exists": True, "version": "v1"}
+
+    async def delete_file(*args, **kwargs):
+        nonlocal delete_attempts
+        delete_attempts += 1
+        if delete_attempts == 1:
+            raise RuntimeError("storage temporarily unavailable")
+
+    async def delete_document(table, row_id):
+        deleted_rows.append((table, row_id))
+        if table == migration.ATTACHMENTS_TABLE:
+            children.clear()
+
+    async def delete_index(org_id, doc_id):
+        index_deletes.append((org_id, doc_id))
+
+    monkeypatch.setattr(migration.tables, "get", get)
+    monkeypatch.setattr(migration.tables, "query", query)
+    monkeypatch.setattr(migration.tables, "delete_document", delete_document)
+    monkeypatch.setattr(migration.files, "stat", stat)
+    monkeypatch.setattr(migration.files, "delete", delete_file)
+    monkeypatch.setattr("functions.indexing.delete_document_index", delete_index)
+
+    with pytest.raises(RuntimeError, match="storage temporarily unavailable"):
+        await migration._delete_owned_resource("org-a", spec, "document-1", destination_id)
+
+    assert index_deletes == []
+    assert children == [child]
+
+    await migration._delete_owned_resource("org-a", spec, "document-1", destination_id)
+
+    assert delete_attempts == 2
+    assert index_deletes == [("org-a", destination_id)]
+    assert deleted_rows == [
+        (migration.ATTACHMENTS_TABLE, "attachment-1"),
+        (spec.table, destination_id),
+        (migration.MAP_TABLE, source_map_id("org-a", spec.name, "document-1")),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_unchanged_document_parent_watermark_still_overwrites_when_sections_change(monkeypatch) -> None:
     """Section content is document content, so it is an effective source change."""
     spec = _spec("documents")
@@ -998,6 +1136,25 @@ async def test_document_hydration_uses_supported_sections_and_image_routes() -> 
     ]
 
 
+@pytest.mark.asyncio
+async def test_folder_hydration_uses_organization_relationship_detail_route() -> None:
+    requested: list[str] = []
+
+    class Client:
+        async def get_document(self, path, params=None):
+            requested.append(path)
+            return {"data": {"id": "folder-7", "attributes": {"name": "Runbooks"}}}
+
+    data, included, images = await migration._hydrate_resource(
+        Client(), _spec("document_folders"), {"id": "folder-7"}, source_org_id="itglue-42"
+    )
+
+    assert data["id"] == "folder-7"
+    assert included == []
+    assert images == []
+    assert requested == ["/organizations/itglue-42/relationships/document_folders/folder-7"]
+
+
 def test_resume_cursors_are_isolated_by_both_source_and_target_organization() -> None:
     assert migration_cursor_key("itglue-42", "bifrost-a", "documents") != migration_cursor_key(
         "itglue-42", "bifrost-b", "documents"
@@ -1088,22 +1245,17 @@ async def test_resume_does_not_share_a_legacy_cursor_between_target_organization
 
 
 @pytest.mark.asyncio
-async def test_empty_list_route_404_skips_spec_without_interrupting_run(monkeypatch) -> None:
-    """A 404 from an org-relationship list route means that type is empty.
-
-    Regression coverage for the live Contoso proof run, where IT Glue returned
-    404 for ``/organizations/{org}/relationships/flexible_assets`` and the
-    whole run was marked interrupted instead of continuing to passwords.
-    """
+async def test_flexible_assets_enumerate_each_source_type_with_independent_resume_cursors(monkeypatch) -> None:
     run = {
         "status": "queued",
         "resource_types": ["flexible_assets", "passwords"],
         "mode": "proof",
-        "cursors": {},
+        "cursors": {migration_cursor_key("itglue-42", "bifrost-a", "flexible_assets:type-9"): 3},
         "counts": {},
         "reconciliation_counts": {},
     }
-    audits: list[tuple] = []
+    requests: list[tuple[str, dict, int]] = []
+    reconciliations: list[str] = []
 
     async def get_run(run_id):
         return SimpleNamespace(id=run_id, data=run), run
@@ -1121,8 +1273,8 @@ async def test_empty_list_route_404_skips_spec_without_interrupting_run(monkeypa
     async def no_op(*args, **kwargs):
         return None
 
-    async def audit(organization_id, event_type, summary, **kwargs):
-        audits.append((organization_id, event_type))
+    async def audit(*args, **kwargs):
+        return None
 
     async def true(*args, **kwargs):
         return True
@@ -1134,7 +1286,16 @@ async def test_empty_list_route_404_skips_spec_without_interrupting_run(monkeypa
         return {"failed": 0}
 
     async def reconcile(*args, **kwargs):
+        reconciliations.append(args[4].name)
         return {"deleted": 0}
+
+    async def query(table, *, where, limit, offset=0):
+        assert table == "docs-flexible-asset-types"
+        assert where == {"organization_id": "bifrost-a", "source_system": "itglue"}
+        return SimpleNamespace(documents=[
+            SimpleNamespace(data={"source_id": "type-9"}),
+            SimpleNamespace(data={"source_id": "type-10"}),
+        ])
 
     class Client:
         def __init__(self, *args, **kwargs):
@@ -1147,8 +1308,8 @@ async def test_empty_list_route_404_skips_spec_without_interrupting_run(monkeypa
             return None
 
         async def iter_pages(self, endpoint, *, params, start_page):
-            if endpoint.endswith("/relationships/flexible_assets"):
-                raise ITGlueError("IT Glue returned HTTP 404", status_code=404)
+            if endpoint == "/flexible_assets":
+                requests.append((endpoint, params, start_page))
             if False:
                 yield None
 
@@ -1161,13 +1322,18 @@ async def test_empty_list_route_404_skips_spec_without_interrupting_run(monkeypa
     monkeypatch.setattr(migration, "_lease_owned", true)
     monkeypatch.setattr(migration, "_item_counts", item_counts)
     monkeypatch.setattr(migration, "_reconcile_resource", reconcile)
+    monkeypatch.setattr(migration.tables, "query", query)
     monkeypatch.setattr(migration, "ITGlueClient", Client)
     monkeypatch.setattr(migration.context, "is_platform_admin", True, raising=False)
 
     result = await migration.docs_migration_run("run-1")
 
     assert result["status"] == "completed"
-    assert ("bifrost-a", "migration.spec.empty") in audits
+    assert requests == [
+        ("/flexible_assets", {"include": _spec("flexible_assets").include, "filter[organization_id]": "itglue-42", "filter[flexible_asset_type_id]": "type-9"}, 3),
+        ("/flexible_assets", {"include": _spec("flexible_assets").include, "filter[organization_id]": "itglue-42", "filter[flexible_asset_type_id]": "type-10"}, 1),
+    ]
+    assert reconciliations == ["flexible_assets", "passwords"]
 
 
 @pytest.mark.asyncio
@@ -1185,3 +1351,407 @@ async def test_password_hydration_never_requests_password_values() -> None:
 
     assert requested_params is not None
     assert "show_password" not in requested_params
+
+
+@pytest.mark.asyncio
+async def test_unchanged_source_backfills_new_columns_without_overwriting_local_edits(monkeypatch):
+    source = {"id": "loc-1", "attributes": {"name": "Source", "notes": "Source notes", "updated-at": "same"}}
+    destination = {"organization_id": "org-a", "source_system": "itglue", "source_id": "loc-1", "name": "Local", "is_enabled": False}
+    updates = []
+    result, upserts, _ = await _process_location(
+        monkeypatch, source=source, mapped={"source_updated_at": "same"},
+        destination=destination, mode="bulk", updates=updates,
+    )
+    assert result == "skipped"
+    domain_changes = [args[2] for args in updates if args[0] == _spec("locations").table]
+    assert domain_changes == [{"notes": "Source notes"}]
+    assert not any(table == _spec("locations").table for table, _, _ in upserts)
+
+
+@pytest.mark.asyncio
+async def test_attachment_completion_precedes_repoint_and_marks_verified_metadata(monkeypatch) -> None:
+    events: list[str] = []
+    stored: dict = {}
+
+    async def get(*args, **kwargs):
+        return SimpleNamespace(data={})
+
+    async def exists(*args, **kwargs):
+        return False
+
+    async def signed_url(*args, **kwargs):
+        return {"url": "/api/files/local-upload/attachment-1"}
+
+    async def complete(**kwargs):
+        assert kwargs["sha256"] == SHA256
+        events.append("complete")
+
+    async def upsert(table, row_id, data):
+        events.append("upsert")
+        stored.update(data)
+
+    async def stream(*args, **kwargs):
+        events.append("put")
+        return 3, SHA256, True
+
+    monkeypatch.setattr(migration.tables, "get", get)
+    monkeypatch.setattr(migration.tables, "upsert", upsert)
+    monkeypatch.setattr(migration.files, "exists", exists)
+    monkeypatch.setattr(migration.files, "get_signed_url", signed_url)
+    monkeypatch.setattr(migration.context, "public_url", "https://bifrost.test", raising=False)
+    monkeypatch.setattr(migration, "complete_signed_upload", complete)
+
+    await migration._transfer_file(
+        SimpleNamespace(stream_to_signed_url=stream),
+        "org-a", "documents", "parent",
+        {"id": "attachment-1", "attributes": {
+            "download-url": "https://source.test/guide.pdf",
+            "attachment-file-name": "guide.pdf",
+        }},
+        file_kind="attachment",
+    )
+
+    assert events == ["put", "complete", "upsert"]
+    assert stored["transfer_version"] == migration.TRANSFER_VERSION
+    assert stored["metadata_registered"] is True
+    assert stored["size_verified"] is True
+
+
+@pytest.mark.asyncio
+async def test_attachment_completion_failure_preserves_valid_prior_metadata(monkeypatch) -> None:
+    """A failed finalization cannot replace or delete a previously readable attachment."""
+    prior = SimpleNamespace(data={
+        "storage_path": f"org-a/itglue/documents/parent/{stable_id('org-a', 'attachment', 'attachment-1')}/guide.pdf",
+        "storage_location": "docs-attachments",
+        "source_updated_at": "2026-09-01T00:00:00Z",
+        "transfer_version": migration.TRANSFER_VERSION,
+        "metadata_registered": True,
+        "size_verified": True,
+        "sha256": SHA256,
+    })
+    mutations: list[str] = []
+    signed_paths: list[str] = []
+
+    async def get(*args, **kwargs): return prior
+    async def exists(*args, **kwargs): return False
+    async def signed_url(path, **kwargs):
+        signed_paths.append(path)
+        return {"url": "/api/files/local-upload/attachment-1"}
+    async def stream(*args, **kwargs): return 3, SHA256, True
+    async def complete(**kwargs): raise RuntimeError("metadata unavailable")
+    async def upsert(*args, **kwargs): mutations.append("upsert")
+    async def delete(*args, **kwargs): mutations.append("delete")
+
+    monkeypatch.setattr(migration.tables, "get", get)
+    monkeypatch.setattr(migration.tables, "upsert", upsert)
+    monkeypatch.setattr(migration.files, "exists", exists)
+    monkeypatch.setattr(migration.files, "get_signed_url", signed_url)
+    monkeypatch.setattr(migration.files, "delete", delete)
+    monkeypatch.setattr(migration.context, "public_url", "https://bifrost.test", raising=False)
+    monkeypatch.setattr(migration, "complete_signed_upload", complete)
+
+    with pytest.raises(RuntimeError, match="metadata unavailable"):
+        await migration._transfer_file(
+            SimpleNamespace(stream_to_signed_url=stream), "org-a", "documents", "parent",
+            {"id": "attachment-1", "attributes": {
+                "download-url": "https://source.test/guide.pdf",
+                "attachment-file-name": "guide.pdf",
+                "updated-at": "2026-09-01T00:00:00Z",
+            }},
+            file_kind="attachment",
+        )
+
+    assert mutations == []
+    assert signed_paths != [prior.data["storage_path"]]
+
+
+@pytest.mark.asyncio
+async def test_legacy_same_watermark_retransfers_until_metadata_is_registered(monkeypatch) -> None:
+    attachment_id = stable_id("org-a", "attachment", "attachment-1")
+    path = f"org-a/itglue/documents/parent/{attachment_id}/guide.pdf"
+    prior = SimpleNamespace(data={
+        "storage_path": path,
+        "storage_location": "docs-attachments",
+        "source_updated_at": "2026-09-01T00:00:00Z",
+        "size_verified": True,
+        "sha256": SHA256,
+        # Deliberately no transfer_version or metadata_registered: the old
+        # presigned PUT path never populated platform file metadata.
+    })
+    uploads = 0
+    finalized = 0
+
+    async def get(*args, **kwargs): return prior
+    async def exists(*args, **kwargs): return True
+    async def signed_url(*args, **kwargs): return {"url": "/api/files/local-upload/attachment-1"}
+    async def stream(*args, **kwargs):
+        nonlocal uploads
+        uploads += 1
+        return 3, SHA256, True
+    async def complete(**kwargs):
+        nonlocal finalized
+        finalized += 1
+    async def upsert(*args, **kwargs): return None
+    async def stat(*args, **kwargs): return {"exists": False}
+
+    monkeypatch.setattr(migration.tables, "get", get)
+    monkeypatch.setattr(migration.tables, "upsert", upsert)
+    monkeypatch.setattr(migration.files, "exists", exists)
+    monkeypatch.setattr(migration.files, "get_signed_url", signed_url)
+    monkeypatch.setattr(migration.files, "stat", stat)
+    monkeypatch.setattr(migration.context, "public_url", "https://bifrost.test", raising=False)
+    monkeypatch.setattr(migration, "complete_signed_upload", complete)
+
+    await migration._transfer_file(
+        SimpleNamespace(stream_to_signed_url=stream), "org-a", "documents", "parent",
+        {"id": "attachment-1", "attributes": {
+            "download-url": "https://source.test/guide.pdf",
+            "attachment-file-name": "guide.pdf",
+            "updated-at": "2026-09-01T00:00:00Z",
+        }},
+        file_kind="attachment",
+    )
+
+    assert (uploads, finalized) == (1, 1)
+
+
+@pytest.mark.asyncio
+async def test_measured_fallback_finalizes_and_records_stale_declared_size(monkeypatch) -> None:
+    finalized: dict = {}
+    stored: dict = {}
+
+    async def get(*args, **kwargs): return None
+    async def signed_url(*args, **kwargs): return {"url": "/api/files/local-upload/attachment-1"}
+    async def stream(*args, **kwargs): return 3, SHA256, False
+    async def complete(**kwargs): finalized.update(kwargs)
+    async def upsert(table, row_id, data): stored.update(data)
+
+    monkeypatch.setattr(migration.tables, "get", get)
+    monkeypatch.setattr(migration.tables, "upsert", upsert)
+    monkeypatch.setattr(migration.files, "get_signed_url", signed_url)
+    monkeypatch.setattr(migration.context, "public_url", "https://bifrost.test", raising=False)
+    monkeypatch.setattr(migration, "complete_signed_upload", complete)
+
+    await migration._transfer_file(
+        SimpleNamespace(stream_to_signed_url=stream), "org-a", "documents", "parent",
+        {"id": "attachment-1", "attributes": {
+            "download-url": "https://source.test/guide.pdf",
+            "attachment-file-name": "guide.pdf",
+            "attachment-file-size": 42,
+        }},
+        file_kind="attachment",
+    )
+
+    assert finalized["size_bytes"] == 3
+    assert finalized["sha256"] == SHA256
+    assert stored["size_verified"] is False
+    assert stored["metadata_registered"] is True
+
+
+@pytest.mark.asyncio
+async def test_finalized_measured_fallback_can_skip_unchanged_source(monkeypatch) -> None:
+    attachment_id = stable_id("org-a", "attachment", "attachment-1")
+    item = {"id": "attachment-1", "attributes": {
+        "download-url": "https://source.test/guide.pdf",
+        "attachment-file-name": "guide.pdf",
+        "updated-at": "2026-09-01T00:00:00Z",
+    }}
+    path = migration._attachment_storage_path(
+        "org-a", "documents", "parent", attachment_id, "guide.pdf", item
+    )
+    prior = SimpleNamespace(data={
+        "storage_path": path,
+        "storage_location": "docs-attachments",
+        "source_updated_at": "2026-09-01T00:00:00Z",
+        "transfer_version": migration.TRANSFER_VERSION,
+        "metadata_registered": True,
+        "size_verified": False,
+        "sha256": SHA256,
+    })
+
+    async def get(*args, **kwargs): return prior
+    async def exists(*args, **kwargs): return True
+    async def signed_url(*args, **kwargs): raise AssertionError("unchanged fallback must skip")
+
+    monkeypatch.setattr(migration.tables, "get", get)
+    monkeypatch.setattr(migration.files, "exists", exists)
+    monkeypatch.setattr(migration.files, "get_signed_url", signed_url)
+
+    await migration._transfer_file(
+        SimpleNamespace(), "org-a", "documents", "parent", item, file_kind="attachment"
+    )
+
+
+@pytest.mark.asyncio
+async def test_invalid_digest_is_never_finalized_or_attached(monkeypatch) -> None:
+    finalized = False
+    upserted = False
+
+    async def get(*args, **kwargs): return None
+    async def signed_url(*args, **kwargs): return {"url": "/api/files/local-upload/attachment-1"}
+    async def stream(*args, **kwargs): return 3, "not-a-sha256", True
+    async def complete(**kwargs):
+        nonlocal finalized
+        finalized = True
+    async def upsert(*args, **kwargs):
+        nonlocal upserted
+        upserted = True
+
+    monkeypatch.setattr(migration.tables, "get", get)
+    monkeypatch.setattr(migration.tables, "upsert", upsert)
+    monkeypatch.setattr(migration.files, "get_signed_url", signed_url)
+    monkeypatch.setattr(migration.context, "public_url", "https://bifrost.test", raising=False)
+    monkeypatch.setattr(migration, "complete_signed_upload", complete)
+
+    with pytest.raises(ITGlueError, match="valid SHA-256"):
+        await migration._transfer_file(
+            SimpleNamespace(stream_to_signed_url=stream), "org-a", "documents", "parent",
+            {"id": "attachment-1", "attributes": {
+                "download-url": "https://source.test/guide.pdf",
+                "attachment-file-name": "guide.pdf",
+            }},
+            file_kind="attachment",
+        )
+
+    assert finalized is False
+    assert upserted is False
+
+
+@pytest.mark.asyncio
+async def test_child_transfer_failure_keeps_failed_source_seen_while_syncing_siblings_and_relationships(
+    monkeypatch,
+) -> None:
+    spec = _spec("documents")
+    attachments = [
+        {"id": "attachment-bad", "type": "attachments", "attributes": {}},
+        {"id": "attachment-good", "type": "attachments", "attributes": {}},
+    ]
+    images = [{"id": "image-good", "type": "document_images", "attributes": {}}]
+    related = [{"id": "related-good", "type": "related_items", "attributes": {}}]
+    transferred: list[str] = []
+    stored_relationships: list[str] = []
+    pruned: list[tuple[str, set[str]]] = []
+
+    async def transfer_file(*args, **kwargs):
+        source_id = args[4]["id"]
+        if source_id == "attachment-bad":
+            raise ITGlueError("source https://example.test/signed?token=secret failed", status_code=429)
+        transferred.append(source_id)
+
+    async def store_related(*args):
+        stored_relationships.extend(item["id"] for item in args[3])
+
+    async def prune(*args):
+        pruned.append((args[3], args[4]))
+
+    monkeypatch.setattr(migration, "_transfer_file", transfer_file)
+    monkeypatch.setattr(migration, "_store_related_items", store_related)
+    monkeypatch.setattr(migration, "_prune_owned_children", prune)
+
+    with pytest.raises(ITGlueError) as exc_info:
+        await migration._sync_resource_children(
+            object(), "org-a", spec, "document-1", [*attachments, *related], images, restricted=False
+        )
+
+    assert exc_info.value.status_code == 429
+    assert "attachment-bad" in str(exc_info.value)
+    assert "https://" not in str(exc_info.value)
+    assert "secret" not in str(exc_info.value)
+    assert transferred == ["attachment-good", "image-good"]
+    assert stored_relationships == ["related-good"]
+    assert pruned == [
+        (migration.ATTACHMENTS_TABLE, {"attachment-bad", "attachment-good", "image-good"}),
+        (migration.RELATIONSHIPS_TABLE, {"related-good"}),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_child_sync_keeps_existing_all_valid_transfer_and_pruning_behavior(monkeypatch) -> None:
+    spec = _spec("documents")
+    transferred: list[str] = []
+    pruned: list[tuple[str, set[str]]] = []
+
+    async def transfer_file(*args, **kwargs):
+        transferred.append(args[4]["id"])
+
+    async def store_related(*args):
+        return None
+
+    async def prune(*args):
+        pruned.append((args[3], args[4]))
+
+    monkeypatch.setattr(migration, "_transfer_file", transfer_file)
+    monkeypatch.setattr(migration, "_store_related_items", store_related)
+    monkeypatch.setattr(migration, "_prune_owned_children", prune)
+
+    await migration._sync_resource_children(
+        object(), "org-a", spec, "document-1",
+        [{"id": "attachment-1", "type": "attachments", "attributes": {}}, {"id": "related-1", "type": "related_items", "attributes": {}}],
+        [{"id": "image-1", "type": "document_images", "attributes": {}}],
+        restricted=False,
+    )
+
+    assert transferred == ["attachment-1", "image-1"]
+    assert pruned == [
+        (migration.ATTACHMENTS_TABLE, {"attachment-1", "image-1"}),
+        (migration.RELATIONSHIPS_TABLE, {"related-1"}),
+    ]
+
+
+
+@pytest.mark.asyncio
+async def test_legacy_html_transfer_failure_quarantines_prior_attachment_but_current_verified_prior_is_preserved(
+    monkeypatch,
+) -> None:
+    stored: list[dict] = []
+    prior_data = {
+        "organization_id": "org-a",
+        "source_system": "itglue",
+        "source_id": "attachment-1",
+        "storage_path": "org-a/legacy/attachment-1.pdf",
+        "storage_location": "docs-attachments",
+        "transfer_version": "legacy-put-v1",
+        "metadata_registered": False,
+    }
+
+    async def get(*args, **kwargs):
+        return SimpleNamespace(data=prior_data)
+
+    async def signed_url(*args, **kwargs):
+        return {"url": "/api/files/local-upload/attachment-1"}
+
+    async def stream(*args, **kwargs):
+        raise ITGlueError("[xfer-v7] File transfer rejected unexpected HTML (response_html=True)")
+
+    async def upsert(table, row_id, data):
+        assert (table, row_id) == (migration.ATTACHMENTS_TABLE, stable_id("org-a", "attachment", "attachment-1"))
+        stored.append(data)
+
+    monkeypatch.setattr(migration.tables, "get", get)
+    monkeypatch.setattr(migration.tables, "upsert", upsert)
+    monkeypatch.setattr(migration.files, "get_signed_url", signed_url)
+    monkeypatch.setattr(migration.context, "public_url", "https://bifrost.test", raising=False)
+
+    item = {"id": "attachment-1", "attributes": {
+        "download-url": "https://source.test/attachment?token=secret",
+        "attachment-file-name": "guide.pdf",
+    }}
+    with pytest.raises(ITGlueError, match="unexpected HTML"):
+        await migration._transfer_file(
+            SimpleNamespace(stream_to_signed_url=stream), "org-a", "documents", "parent", item, file_kind="attachment"
+        )
+
+    assert len(stored) == 1
+    assert stored[0]["storage_path"] == prior_data["storage_path"]
+    assert stored[0]["quarantined"] is True
+    assert "https://" not in stored[0]["integrity_error"]
+
+    stored.clear()
+    prior_data["transfer_version"] = migration.TRANSFER_VERSION
+    prior_data["metadata_registered"] = True
+    prior_data["sha256"] = SHA256
+    with pytest.raises(ITGlueError, match="unexpected HTML"):
+        await migration._transfer_file(
+            SimpleNamespace(stream_to_signed_url=stream), "org-a", "documents", "parent", item, file_kind="attachment"
+        )
+    assert stored == []

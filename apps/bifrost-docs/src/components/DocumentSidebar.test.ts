@@ -8,6 +8,7 @@ import { buildFolderTree, canMoveFolder, DocumentSidebar } from "./DocumentSideb
 const mocks = vi.hoisted(() => ({
   query: vi.fn(),
   mutate: vi.fn(),
+  organization: { organizationId: "org-acme", selected: { id: "org-acme", name: "Acme" } as { id: string; name: string } | null },
 }));
 
 vi.mock("bifrost", () => ({
@@ -18,10 +19,7 @@ vi.mock("bifrost", () => ({
 }));
 
 vi.mock("@/components/layout/useDocsOrganizations", () => ({
-  useDocsOrganizations: () => ({
-    organizationId: "org-acme",
-    selected: { id: "org-acme", name: "Acme" },
-  }),
+  useDocsOrganizations: () => mocks.organization,
 }));
 
 const folders = [
@@ -55,6 +53,7 @@ afterEach(() => {
   cleanup();
   mocks.query.mockReset();
   mocks.mutate.mockReset();
+  mocks.organization = { organizationId: "org-acme", selected: { id: "org-acme", name: "Acme" } };
 });
 
 describe("document folder tree helpers", () => {
@@ -104,6 +103,36 @@ describe("DocumentSidebar document navigation", () => {
 
     expect(screen.getByRole("button", { name: "Audit checklist" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Network runbook" })).not.toBeInTheDocument();
+  });
+
+  it("does not query folders or documents until an organization is selected", async () => {
+    mocks.organization = { organizationId: "", selected: null };
+    renderSidebar();
+
+    expect(await screen.findByText("Choose an organization to browse its document tree.")).toBeInTheDocument();
+    expect(mocks.query).not.toHaveBeenCalled();
+  });
+
+  it("ignores an old organization response after the selected organization changes", async () => {
+    type QueryResult = { documents: Array<{ id: string; data: Record<string, unknown> }> };
+    const oldResolvers: Array<(value: QueryResult) => void> = [];
+    mocks.organization = { organizationId: "org-old", selected: { id: "org-old", name: "Old" } };
+    mocks.query.mockImplementation((_table: string, params: { where?: { organization_id?: string } }) => {
+      if (params.where?.organization_id === "org-old") return new Promise((resolve) => oldResolvers.push(resolve));
+      return Promise.resolve({ documents: _table === "docs-document-folders" ? [{ id: "folder-new", data: { name: "New folder", parent_id: "" } }] : [{ id: "document-new", data: { name: "New document", folder_id: "folder-new" } }] });
+    });
+    const view = renderSidebar();
+
+    mocks.organization = { organizationId: "org-new", selected: { id: "org-new", name: "New" } };
+    view.rerender(createElement(MemoryRouter, { initialEntries: ["/org/org-new/documents"] }, createElement(DocumentSidebar, { selectedFolderId: null, onSelect: vi.fn(), canWrite: true })));
+    expect(await screen.findByRole("button", { name: "New document" })).toBeInTheDocument();
+
+    const oldFolderPage = Array.from({ length: 200 }, (_, index) => ({ id: `old-folder-${index}`, data: { name: `Old folder ${index}`, parent_id: "" } }));
+    const oldDocumentPage = Array.from({ length: 200 }, (_, index) => ({ id: `old-document-${index}`, data: { name: `Old document ${index}`, folder_id: "" } }));
+    oldResolvers.forEach((resolve, index) => resolve({ documents: index === 0 ? oldFolderPage : oldDocumentPage }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Network runbook" })).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "New document" })).toBeInTheDocument();
+    expect(mocks.query.mock.calls.filter(([, params]) => params.where?.organization_id === "org-old")).toHaveLength(2);
   });
 
   it("keeps documents in nested folders instead of flattening them into their parent", async () => {

@@ -15,6 +15,10 @@ import httpcore
 import httpx
 
 
+_HTML_SIGNATURE_BYTES = 1024
+_HTML_SIGNATURES = (b"<!doctype html", b"<html", b"<head", b"<body")
+
+
 class ITGlueError(RuntimeError):
     """Safe-to-report IT Glue error that never includes credentials or bodies."""
 
@@ -268,8 +272,9 @@ class ITGlueClient:
                 # source's own response headers when no metadata size exists.
                 # Measure the source body (still bounded-memory: stream, hash,
                 # discard), then PUT with the measured length.
-                measured, _ = await self._measure_source(
+                measured, measured_digest = await self._measure_source(
                     attempt.resolved_source, attempt.source_headers,
+                    expected_content_type=content_type,
                     declared_size=size_bytes, chunk_size=chunk_size,
                 )
                 await attempt.response.aclose()
@@ -283,12 +288,18 @@ class ITGlueClient:
                     )
                 except (httpx.LocalProtocolError, httpcore.LocalProtocolError, h11.LocalProtocolError, SizeMismatchError) as second_exc:
                     raise ITGlueError(
-                        "[xfer-v6] File transfer failed after remeasuring: metadata declared "
-                        f"{size_bytes} bytes, source measured {measured} bytes, "
-                        f"first error: {first_exc}, second error: {second_exc}"
+                        "[xfer-v7] File transfer failed after remeasuring "
+                        f"(metadata_bytes={size_bytes}, measured_bytes={measured}, "
+                        f"first_error={type(first_exc).__name__}, "
+                        f"retry_error={type(second_exc).__name__})"
                     ) from second_exc
                 finally:
                     await second.aclose()
+                if digest != measured_digest:
+                    raise ITGlueError(
+                        "[xfer-v7] File transfer retry body changed after measurement "
+                        f"(measured_bytes={measured}, retry_bytes={transferred})"
+                    )
                 return transferred, digest, False
         finally:
             await attempt.aclose()
@@ -319,7 +330,9 @@ class ITGlueClient:
         source_client = httpx.AsyncClient(timeout=None, follow_redirects=False)
         try:
             for _ in range(5):
-                request = source_client.build_request("GET", resolved_source, headers=headers)
+                request = source_client.build_request(
+                    "GET", resolved_source, headers={"Accept-Encoding": "identity", **headers}
+                )
                 response = await source_client.send(request, stream=True)
                 if response.status_code not in {301, 302, 303, 307, 308}:
                     break
@@ -346,6 +359,7 @@ class ITGlueClient:
         resolved_source: str,
         source_headers: dict[str, str],
         *,
+        expected_content_type: str,
         declared_size: int | None,
         chunk_size: int,
     ) -> tuple[int, str]:
@@ -356,7 +370,21 @@ class ITGlueClient:
         digest = hashlib.sha256()
         measured = 0
         try:
-            async for chunk in fetch.response.aiter_raw(chunk_size=chunk_size):
+            if not fetch.response.is_success:
+                raise ITGlueError(
+                    f"IT Glue file download returned HTTP {fetch.response.status_code}",
+                    status_code=fetch.response.status_code,
+                )
+            leading_chunks, remaining_chunks = await _read_leading_chunks(
+                fetch.response, chunk_size=chunk_size
+            )
+            _reject_unexpected_html(
+                expected_content_type, fetch.response.headers.get("Content-Type"), leading_chunks
+            )
+            for chunk in leading_chunks:
+                digest.update(chunk)
+                measured += len(chunk)
+            async for chunk in remaining_chunks:
                 if not chunk:
                     continue
                 digest.update(chunk)
@@ -364,8 +392,9 @@ class ITGlueClient:
             return measured, digest.hexdigest()
         except (httpx.LocalProtocolError, httpcore.LocalProtocolError, h11.LocalProtocolError) as exc:
             raise ITGlueError(
-                "IT Glue file body disagrees with its own response headers after "
-                f"{measured} bytes (metadata declared {declared_size}): {exc}"
+                "[xfer-v7] IT Glue file body disagrees with its response headers "
+                f"(received_bytes={measured}, metadata_bytes={declared_size}, "
+                f"error={type(exc).__name__})"
             ) from exc
         finally:
             await fetch.aclose()
@@ -386,10 +415,20 @@ class ITGlueClient:
                 f"IT Glue file download returned HTTP {source.status_code}",
                 status_code=source.status_code,
             )
+        leading_chunks, remaining_chunks = await _read_leading_chunks(source, chunk_size=chunk_size)
+        _reject_unexpected_html(
+            content_type, source.headers.get("Content-Type"), leading_chunks
+        )
+
         async def chunks() -> AsyncIterator[bytes]:
             nonlocal transferred
-            # Raw bytes preserve the source object's exact length and checksum.
-            async for chunk in source.aiter_raw(chunk_size=chunk_size):
+            for chunk in leading_chunks:
+                digest.update(chunk)
+                transferred += len(chunk)
+                yield chunk
+            # Decode HTTP content encoding; storage must contain the original file,
+            # not a compressed transport envelope (IT Glue can gzip error pages).
+            async for chunk in remaining_chunks:
                 if not chunk:
                     continue
                 digest.update(chunk)
@@ -397,7 +436,9 @@ class ITGlueClient:
                 yield chunk
 
         headers = {"Content-Type": content_type or "application/octet-stream"}
-        actual_size = size_bytes if size_bytes is not None else _as_int(source.headers.get("Content-Length"))
+        actual_size = size_bytes
+        if actual_size is None and source.headers.get("Content-Encoding", "identity").lower() == "identity":
+            actual_size = _as_int(source.headers.get("Content-Length"))
         if actual_size is not None:
             headers["Content-Length"] = str(actual_size)
         async with httpx.AsyncClient(timeout=None, follow_redirects=False) as destination_client:
@@ -419,3 +460,47 @@ def _as_int(value: Any) -> int | None:
         return int(value) if value is not None else None
     except (TypeError, ValueError):
         return None
+
+
+async def _read_leading_chunks(
+    source: httpx.Response, *, chunk_size: int
+) -> tuple[list[bytes], AsyncIterator[bytes]]:
+    """Read a small source prefix so HTML errors are caught before the destination PUT."""
+    iterator = source.aiter_bytes(chunk_size=max(1, min(chunk_size, _HTML_SIGNATURE_BYTES)))
+    chunks: list[bytes] = []
+    prefix_size = 0
+    while prefix_size < _HTML_SIGNATURE_BYTES:
+        try:
+            chunk = await anext(iterator)
+        except StopAsyncIteration:
+            break
+        if not chunk:
+            continue
+        chunks.append(chunk)
+        prefix_size += len(chunk)
+    return chunks, iterator
+
+
+def _reject_unexpected_html(
+    expected_content_type: str, response_content_type: str | None, leading_chunks: list[bytes]
+) -> None:
+    """Reject a likely HTML error page without including URLs or response content in errors."""
+    if _mime_is_html(expected_content_type):
+        return
+    response_html = _mime_is_html(response_content_type)
+    leading_html = _has_html_signature(b"".join(leading_chunks)[:_HTML_SIGNATURE_BYTES])
+    if response_html or leading_html:
+        raise ITGlueError(
+            "[xfer-v7] File transfer rejected unexpected HTML "
+            f"(response_html={response_html}, leading_html={leading_html})"
+        )
+
+
+def _mime_is_html(value: str | None) -> bool:
+    mime_type = str(value or "").split(";", 1)[0].strip().casefold()
+    return mime_type in {"text/html", "application/xhtml+xml"}
+
+
+def _has_html_signature(value: bytes) -> bool:
+    leading = value.lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+    return any(leading.startswith(signature) for signature in _HTML_SIGNATURES)

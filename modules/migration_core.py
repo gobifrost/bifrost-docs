@@ -39,6 +39,11 @@ def migration_cursor_key(
     return f"{source_org_id}:{target_org_id}:{resource_type}"
 
 
+def flexible_asset_cursor_key(source_org_id: str, target_org_id: str, source_type_id: str) -> str:
+    """Scope flexible-asset pagination to one source organization and source type."""
+    return migration_cursor_key(source_org_id, target_org_id, f"flexible_assets:{source_type_id}")
+
+
 def source_map_id(target_org_id: str, resource_type: str, source_id: str) -> str:
     return stable_id(target_org_id, f"map:{resource_type}", source_id)
 
@@ -251,6 +256,16 @@ class ResourceSpec:
     endpoint: str
     table: str
     include: str | None = None
+
+
+def source_detail_path(spec: ResourceSpec, source_id: str, source_org_id: str | None = None) -> str:
+    """Return the supported IT Glue detail route, failing closed for scoped folders."""
+    if spec.name in {"document_folders", "password_folders"}:
+        organization_id = str(source_org_id or "").strip()
+        if not organization_id:
+            raise ValueError(f"{spec.name} detail requires a source organization")
+        return f"/organizations/{organization_id}/relationships/{spec.name}/{source_id}"
+    return f"/{spec.name}/{source_id}"
 
 
 RESOURCE_SPECS: tuple[ResourceSpec, ...] = (

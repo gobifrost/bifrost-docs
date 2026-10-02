@@ -17,6 +17,14 @@ from modules.migration_core import (
 )
 
 
+class StaticSourceStream(httpx.AsyncByteStream):
+    def __init__(self, body: bytes) -> None:
+        self.body = body
+
+    async def __aiter__(self):
+        yield self.body
+
+
 def test_stable_ids_are_repeatable_and_tenant_specific() -> None:
     first = stable_id("org-a", "documents", "42")
     assert first == stable_id("org-a", "documents", "42")
@@ -265,3 +273,286 @@ def test_file_copy_retries_undeclared_when_metadata_size_is_stale(monkeypatch: A
     assert puts[0]["headers"]["Content-Length"] == str(len(payload) + 500)
     assert puts[1]["headers"]["Content-Length"] == str(len(payload))
     assert puts[1]["body"] == payload
+
+
+def test_file_copy_rejects_html_error_for_non_html_attachment_before_put(monkeypatch: Any) -> None:
+    error_page = b"<!doctype html><html><body>download failed</body></html>"
+    put_attempts = 0
+    source_client_type = httpx.AsyncClient
+
+    def source_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/html", "Content-Length": str(len(error_page))},
+            stream=StaticSourceStream(error_page),
+        )
+
+    class DestinationClient:
+        def __init__(self, **_: Any) -> None:
+            self.source = source_client_type(transport=httpx.MockTransport(source_handler))
+
+        async def __aenter__(self) -> "DestinationClient":
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            await self.source.aclose()
+
+        async def aclose(self) -> None:
+            await self.source.aclose()
+
+        def build_request(self, *args: Any, **kwargs: Any) -> httpx.Request:
+            return self.source.build_request(*args, **kwargs)
+
+        async def send(self, *args: Any, **kwargs: Any) -> httpx.Response:
+            return await self.source.send(*args, **kwargs)
+
+        async def put(self, *args: Any, **kwargs: Any) -> httpx.Response:
+            nonlocal put_attempts
+            put_attempts += 1
+            return httpx.Response(200, request=httpx.Request("PUT", "https://storage.test/upload/1"))
+
+    async def copy() -> None:
+        async with source_client_type(transport=httpx.MockTransport(source_handler)) as raw_client:
+            client = ITGlueClient("test-key", base_url="https://api.itglue.test", client=raw_client)
+            await client.stream_to_signed_url(
+                "https://api.itglue.test/download/1",
+                "https://storage.test/upload/1",
+                content_type="application/pdf",
+                size_bytes=len(error_page),
+            )
+
+    monkeypatch.setattr("modules.itglue_api.httpx.AsyncClient", DestinationClient)
+    with pytest.raises(ITGlueError, match="unexpected HTML") as exc_info:
+        asyncio.run(copy())
+
+    assert put_attempts == 0
+    assert "https://" not in str(exc_info.value)
+    assert "download failed" not in str(exc_info.value)
+    assert "test-key" not in str(exc_info.value)
+
+
+def test_file_copy_permits_expected_html_attachment(monkeypatch: Any) -> None:
+    document = b"<!doctype html><html><body>Guide</body></html>"
+    uploaded: list[bytes] = []
+    source_client_type = httpx.AsyncClient
+
+    def source_handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "text/html; charset=utf-8", "Content-Length": str(len(document))},
+            stream=StaticSourceStream(document),
+        )
+
+    class DestinationClient:
+        def __init__(self, **_: Any) -> None:
+            self.source = source_client_type(transport=httpx.MockTransport(source_handler))
+
+        async def __aenter__(self) -> "DestinationClient":
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            await self.source.aclose()
+
+        async def aclose(self) -> None:
+            await self.source.aclose()
+
+        def build_request(self, *args: Any, **kwargs: Any) -> httpx.Request:
+            return self.source.build_request(*args, **kwargs)
+
+        async def send(self, *args: Any, **kwargs: Any) -> httpx.Response:
+            return await self.source.send(*args, **kwargs)
+
+        async def put(self, url: str, *, content: Any, **kwargs: Any) -> httpx.Response:
+            uploaded.append(b"".join([chunk async for chunk in content]))
+            return httpx.Response(200, request=httpx.Request("PUT", url))
+
+    async def copy() -> tuple[int, str, bool]:
+        async with source_client_type(transport=httpx.MockTransport(source_handler)) as raw_client:
+            client = ITGlueClient("test-key", base_url="https://api.itglue.test", client=raw_client)
+            return await client.stream_to_signed_url(
+                "https://api.itglue.test/download/1",
+                "https://storage.test/upload/1",
+                content_type="text/html",
+                size_bytes=len(document),
+            )
+
+    monkeypatch.setattr("modules.itglue_api.httpx.AsyncClient", DestinationClient)
+    transferred, sha256, size_verified = asyncio.run(copy())
+
+    assert uploaded == [document]
+    assert (transferred, sha256, size_verified) == (
+        len(document), hashlib.sha256(document).hexdigest(), True
+    )
+
+
+def test_file_copy_fallback_rejects_html_response_before_retry_put(monkeypatch: Any) -> None:
+    first_body = b"original attachment"
+    error_page = b"<!doctype html><html><body>expired</body></html>"
+    downloads = 0
+    put_attempts = 0
+    source_client_type = httpx.AsyncClient
+
+    def source_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal downloads
+        downloads += 1
+        body = first_body if downloads == 1 else error_page
+        content_type = "application/pdf" if downloads == 1 else "text/html"
+        return httpx.Response(
+            200,
+            headers={"Content-Type": content_type, "Content-Length": str(len(body))},
+            stream=StaticSourceStream(body),
+        )
+
+    class DestinationClient:
+        def __init__(self, **_: Any) -> None:
+            self.source = source_client_type(transport=httpx.MockTransport(source_handler))
+
+        async def __aenter__(self) -> "DestinationClient":
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            await self.source.aclose()
+
+        async def aclose(self) -> None:
+            await self.source.aclose()
+
+        def build_request(self, *args: Any, **kwargs: Any) -> httpx.Request:
+            return self.source.build_request(*args, **kwargs)
+
+        async def send(self, *args: Any, **kwargs: Any) -> httpx.Response:
+            return await self.source.send(*args, **kwargs)
+
+        async def put(self, *args: Any, **kwargs: Any) -> httpx.Response:
+            nonlocal put_attempts
+            put_attempts += 1
+            async for _ in kwargs["content"]:
+                pass
+            return httpx.Response(200, request=httpx.Request("PUT", "https://storage.test/upload/1"))
+
+    async def copy() -> None:
+        async with source_client_type(transport=httpx.MockTransport(source_handler)) as raw_client:
+            client = ITGlueClient("test-key", base_url="https://api.itglue.test", client=raw_client)
+            await client.stream_to_signed_url(
+                "https://api.itglue.test/download/1",
+                "https://storage.test/upload/1",
+                content_type="application/pdf",
+                size_bytes=len(first_body) + 1,
+            )
+
+    monkeypatch.setattr("modules.itglue_api.httpx.AsyncClient", DestinationClient)
+    with pytest.raises(ITGlueError, match="unexpected HTML"):
+        asyncio.run(copy())
+
+    assert downloads == 2
+    assert put_attempts == 1
+
+
+def test_file_copy_fallback_rejects_same_size_changed_body(monkeypatch: Any) -> None:
+    first_body = b"first source body"
+    measured_body = b"measured source!!"
+    retry_body = b"retry body wrong!"
+    assert len(first_body) == len(measured_body) == len(retry_body)
+    downloads = 0
+    uploads: list[bytes] = []
+    source_client_type = httpx.AsyncClient
+
+    def source_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal downloads
+        body = (first_body, measured_body, retry_body)[downloads]
+        downloads += 1
+        return httpx.Response(
+            200,
+            headers={"Content-Type": "application/pdf", "Content-Length": str(len(body))},
+            stream=StaticSourceStream(body),
+        )
+
+    class DestinationClient:
+        def __init__(self, **_: Any) -> None:
+            self.source = source_client_type(transport=httpx.MockTransport(source_handler))
+
+        async def __aenter__(self) -> "DestinationClient":
+            return self
+
+        async def __aexit__(self, *_: object) -> None:
+            await self.source.aclose()
+
+        async def aclose(self) -> None:
+            await self.source.aclose()
+
+        def build_request(self, *args: Any, **kwargs: Any) -> httpx.Request:
+            return self.source.build_request(*args, **kwargs)
+
+        async def send(self, *args: Any, **kwargs: Any) -> httpx.Response:
+            return await self.source.send(*args, **kwargs)
+
+        async def put(self, url: str, *, content: Any, **kwargs: Any) -> httpx.Response:
+            uploads.append(b"".join([chunk async for chunk in content]))
+            return httpx.Response(200, request=httpx.Request("PUT", url))
+
+    async def copy() -> None:
+        async with source_client_type(transport=httpx.MockTransport(source_handler)) as raw_client:
+            client = ITGlueClient("test-key", base_url="https://api.itglue.test", client=raw_client)
+            await client.stream_to_signed_url(
+                "https://api.itglue.test/download/1",
+                "https://storage.test/upload/1",
+                content_type="application/pdf",
+                size_bytes=len(first_body) + 1,
+            )
+
+    monkeypatch.setattr("modules.itglue_api.httpx.AsyncClient", DestinationClient)
+    with pytest.raises(ITGlueError, match="body changed"):
+        asyncio.run(copy())
+
+    assert downloads == 3
+    assert uploads == [first_body, retry_body]
+
+
+@pytest.mark.parametrize("html", [False, True])
+def test_http_gzip_is_decoded_before_file_validation_and_storage(monkeypatch: Any, html: bool) -> None:
+    import gzip
+
+    payload = b"<!DOCTYPE html><html><body>Expired download</body></html>" if html else b"%PDF-1.7\nfile bytes\n"
+    compressed = gzip.compress(payload)
+    client_type = httpx.AsyncClient
+    uploaded: list[bytes] = []
+
+    class Stream(httpx.AsyncByteStream):
+        async def __aiter__(self):
+            yield compressed
+
+    def source_handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["Accept-Encoding"] == "identity"
+        return httpx.Response(200, headers={"Content-Encoding": "gzip", "Content-Length": str(len(compressed)), "Content-Type": "application/octet-stream"}, stream=Stream())
+
+    class Client:
+        def __init__(self, **_: Any) -> None:
+            self.source = client_type(transport=httpx.MockTransport(source_handler))
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *_: object):
+            await self.source.aclose()
+        async def aclose(self):
+            await self.source.aclose()
+        def build_request(self, *args: Any, **kwargs: Any):
+            return self.source.build_request(*args, **kwargs)
+        async def send(self, *args: Any, **kwargs: Any):
+            return await self.source.send(*args, **kwargs)
+        async def put(self, url: str, *, headers: dict[str, str], content: Any):
+            assert headers["Content-Length"] == str(len(payload))
+            uploaded.append(b"".join([chunk async for chunk in content]))
+            return httpx.Response(200, request=httpx.Request("PUT", url))
+
+    async def copy():
+        async with client_type(transport=httpx.MockTransport(source_handler)) as raw:
+            client = ITGlueClient("fixture", client=raw)
+            return await client.stream_to_signed_url("https://source.test/file", "https://storage.test/file", content_type="application/pdf", size_bytes=len(payload))
+
+    monkeypatch.setattr("modules.itglue_api.httpx.AsyncClient", Client)
+    if html:
+        with pytest.raises(ITGlueError, match="unexpected HTML"):
+            asyncio.run(copy())
+        assert uploaded == []
+    else:
+        size, digest, verified = asyncio.run(copy())
+        assert (size, digest, verified) == (len(payload), hashlib.sha256(payload).hexdigest(), True)
+        assert uploaded == [payload]
