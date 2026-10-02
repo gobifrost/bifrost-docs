@@ -1137,6 +1137,41 @@ async def test_document_hydration_uses_supported_sections_and_image_routes() -> 
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("status", [404, 503])
+async def test_missing_inline_image_preserves_document_but_transient_hydration_errors_propagate(status) -> None:
+    class Client:
+        async def get_document(self, path, params=None):
+            if path == "/documents/7":
+                return {"data": {"id": "7", "attributes": {"name": "Guide"}}}
+            raise ITGlueError("source unavailable", status_code=status)
+
+        async def iter_pages(self, path, params=None):
+            yield ITGluePage(
+                number=1, records=[{"id": "section-1", "attributes": {
+                    "content": '<p>Usable content</p><img src="/developer/images/34">'
+                }}], included=[], total_pages=1, total_count=1,
+            )
+
+    if status != 404:
+        with pytest.raises(ITGlueError) as error:
+            await migration._hydrate_resource(Client(), _spec("documents"), {"id": "7"})
+        assert error.value.status_code == 503
+        return
+
+    data, _, images = await migration._hydrate_resource(Client(), _spec("documents"), {"id": "7"})
+    assert "Usable content" in data["_sections"][0]["attributes"]["content"]
+    assert images == [{"id": "34", "type": "document_images", "_source_missing": True, "attributes": {}}]
+    projected = migration._domain_row(_spec("documents"), data, "org-a", "parent", images=images)
+    assert "Usable content" in projected["content"]
+    assert "/developer/images/34" not in projected["content"]
+    with pytest.raises(ITGlueError, match="metadata is unavailable") as error:
+        await migration._transfer_file(
+            Client(), "org-a", "documents", "parent", images[0], file_kind="document_image"
+        )
+    assert error.value.status_code == 404
+
+
+@pytest.mark.asyncio
 async def test_folder_hydration_uses_organization_relationship_detail_route() -> None:
     requested: list[str] = []
 

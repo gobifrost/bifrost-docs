@@ -44,7 +44,7 @@ FINDINGS_TABLE = "docs-reconciliation-findings"
 DOCUMENTS_TABLE = "docs-documents"
 DOCUMENT_FOLDERS_TABLE = "docs-document-folders"
 FILE_ORG_GRANTS_TABLE = "docs-file-org-grants"
-RUNTIME_REVISION = "2026-10-02-record-checkpoints-v4"
+RUNTIME_REVISION = "2026-10-02-source-missing-images-v5"
 TRANSFER_VERSION = "decoded-body-v2"
 RUN_REF = "functions/migration.py::docs_migration_run"
 ACTIVE_STATUSES = {"queued", "running", "cancelling"}
@@ -1029,7 +1029,22 @@ async def _hydrate_resource(
                 if image_id in seen_image_ids:
                     continue
                 seen_image_ids.add(image_id)
-                image_doc = await client.get_document(f"/document_images/{image_id}")
+                try:
+                    image_doc = await client.get_document(f"/document_images/{image_id}")
+                except ITGlueError as exc:
+                    if exc.status_code != 404:
+                        raise
+                    # Keep the referenced child in the reconciliation set so
+                    # its failure cannot discard otherwise usable document
+                    # content or prune an existing copy. Transfer records the
+                    # unavailable source explicitly after the parent upsert.
+                    images.append({
+                        "id": image_id,
+                        "type": "document_images",
+                        "_source_missing": True,
+                        "attributes": {},
+                    })
+                    continue
                 if isinstance(image_doc.get("data"), dict):
                     images.append(image_doc["data"])
     return data, included, images
@@ -1360,6 +1375,11 @@ async def _transfer_file(
     restricted: bool = False,
 ) -> None:
     item_id = resource_id(item)
+    if item.get("_source_missing") is True:
+        raise ITGlueError(
+            f"{file_kind} {item_id} metadata is unavailable from IT Glue",
+            status_code=404,
+        )
     attrs = attributes(item)
     source_url = attr(attrs, "download_url", "original_src")
     if not source_url:
