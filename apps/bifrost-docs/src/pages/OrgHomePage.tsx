@@ -5,7 +5,7 @@ import { BfButton } from "@/components/bifrost/BfButton";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
-import { readRecentRecords } from "@/components/layout/recentRecords";
+import { useRecentRecords } from "@/components/layout/recentRecords";
 const LINKS = [
   { kind: "passwords", label: "Passwords", description: "Password metadata and source links", icon: KeyRound },
   { kind: "configurations", label: "Configurations", description: "Devices and infrastructure", icon: Server },
@@ -15,7 +15,7 @@ const LINKS = [
 ];
 export function OrgHomePage() {
   const { organizationId, selected, loading, error, retry } = useDocsOrganizations();
-  const recent = readRecentRecords().filter((record) => record.organizationId === organizationId).slice(0, 8);
+  const recent = useRecentRecords().filter((record) => record.organizationId === organizationId).slice(0, 8);
   if (loading) return <div className="docs-page"><Skeleton className="h-10 w-64" /><div className="grid gap-4 md:grid-cols-3">{LINKS.map((item) => <Skeleton key={item.kind} className="h-36" />)}</div></div>;
   if (error) return <div className="docs-page"><BfAlert tone="danger" title="Organization could not load">{error}<BfButton variant="secondary" onClick={retry}>Retry</BfButton></BfAlert></div>;
   if (!selected) return <div className="docs-page"><BfAlert tone="warning" title="Organization unavailable">This organization is outside your Bifrost scope or no longer exists.</BfAlert><Link to="/organizations">Browse organizations</Link></div>;

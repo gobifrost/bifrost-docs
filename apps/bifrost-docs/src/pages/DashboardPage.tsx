@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
-import { readRecentRecords } from "@/components/layout/recentRecords";
+import { useRecentRecords } from "@/components/layout/recentRecords";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
 import { loadTableCountsSnapshot, type TableQuery } from "@/lib/table-query";
@@ -63,7 +63,7 @@ function useTotals(organizationId: string) {
 export function DashboardPage() {
   const { organizations, selected, organizationId } = useDocsOrganizations();
   const { totals, loading, error, retry } = useTotals(organizationId);
-  const recent = readRecentRecords()
+  const recent = useRecentRecords()
     .filter((item) => KIND_DETAIL_ROUTES[item.kind] && (!organizationId || item.organizationId === organizationId))
     .slice(0, 8);
 
@@ -148,7 +148,7 @@ export function DashboardPage() {
                 {recent.map((item) => (
                   <li key={`${item.kind}:${item.id}`}>
                     <Link
-                      to={`/${KIND_DETAIL_ROUTES[item.kind]}/${item.id}`}
+                      to={`/org/${encodeURIComponent(item.organizationId)}/${KIND_DETAIL_ROUTES[item.kind]}/${item.id}`}
                       className="block truncate rounded-md border border-[var(--bf-line)] px-3 py-2 text-sm transition-colors hover:border-[var(--bf-primary)]"
                     >
                       {item.name}

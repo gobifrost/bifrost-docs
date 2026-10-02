@@ -38,11 +38,13 @@ export function useTableInvalidation(
     const onEvent = (event: TableEvent) => {
       if (disposed) return;
       if (event.type === "error" || event.type === "subscription_revoked") {
+        if (timer) clearTimeout(timer);
+        timer = null;
         accessLost.current?.();
         callback.current();
         return;
       }
-      schedule();
+      if (event.type === "document_change" || event.type === "table_invalidated") schedule();
     };
     const unsubscribe = tables.subscribe(canonicalTableId, organizationFilter(organizationId), onEvent, schedule);
     return () => {
@@ -81,11 +83,13 @@ export function useTableInvalidations(
     const onEvent = (event: TableEvent) => {
       if (disposed) return;
       if (event.type === "error" || event.type === "subscription_revoked") {
+        if (timer) clearTimeout(timer);
+        timer = null;
         accessLost.current?.();
         callback.current();
         return;
       }
-      schedule();
+      if (event.type === "document_change" || event.type === "table_invalidated") schedule();
     };
     const filter = organizationFilter(organizationId);
     const unsubscribers = ids.map((id) => tables.subscribe(id, filter, onEvent, schedule));

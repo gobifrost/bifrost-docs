@@ -4,7 +4,7 @@ import { useLocation } from "react-router-dom";
 import { organizationTargetMode } from "@/lib/organization-target";
 
 export type DocsOrganization = { id: string; name: string };
-export type DocsOrganizationViewer = { is_superuser?: boolean; organization_id?: string | null };
+export type DocsOrganizationViewer = { id?: string; is_superuser?: boolean; organization_id?: string | null };
 type DirectoryMode = "fixed" | "picker" | "missing";
 type DocsOrganizationDirectory = { caller_mode: DirectoryMode; own_organization_id: string | null; organizations: DocsOrganization[] };
 const STORAGE_KEY = "bifrost-docs-org";
@@ -89,7 +89,9 @@ function useOrganizationState(viewer?: DocsOrganizationViewer | null) {
   }, [fixedId, canPick]);
   const selected = availableOrganizations.find((org) => org.id === organizationId) ?? null;
   const retry = useCallback(() => setAttempt((value) => value + 1), []);
-  return useMemo(() => ({ mode, organizations: availableOrganizations, organizationId, selected, setOrganizationId, loading, error, retry }), [mode, availableOrganizations, organizationId, selected, setOrganizationId, loading, error, retry]);
+  const viewerId = typeof viewer?.id === "string" && viewer.id ? viewer.id : null;
+  const viewerSettled = viewer !== null && viewer !== undefined;
+  return useMemo(() => ({ mode, organizations: availableOrganizations, organizationId, selected, setOrganizationId, loading, error, retry, viewerId, viewerSettled }), [mode, availableOrganizations, organizationId, selected, setOrganizationId, loading, error, retry, viewerId, viewerSettled]);
 }
 type OrganizationState = ReturnType<typeof useOrganizationState>;
 const OrganizationContext = createContext<OrganizationState | null>(null);
