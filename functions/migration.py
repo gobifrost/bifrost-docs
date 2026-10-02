@@ -19,6 +19,7 @@ from modules.migration_core import (
     RESOURCE_SPECS,
     ResourceSpec,
     attr,
+    canonical_related_item_resource_kind,
     canonical_source_fingerprint,
     flexible_asset_cursor_key,
     hydrated_document_content_fingerprint,
@@ -1552,7 +1553,15 @@ async def _store_related_items(
         item_id = resource_id(item)
         attrs = attributes(item)
         target_source_id = str(attr(attrs, "destination_id", "resource_id", default="") or "")
-        target_type = str(attr(attrs, "destination_type", "resource_type", default="unknown") or "unknown")
+        raw_target_type = str(
+            attr(attrs, "destination_type", "resource_type", "asset_type", default="") or ""
+        ).strip()
+        target_type = canonical_related_item_resource_kind(raw_target_type)
+        # Keep the source-provided type for diagnostics when Docs has no matching
+        # resource table, but never manufacture a destination ID for it.
+        stored_target_type = target_type or raw_target_type or str(
+            attr(attrs, "resource_type_name", default="unknown") or "unknown"
+        )
         await tables.upsert(
             RELATIONSHIPS_TABLE,
             stable_id(target_org_id, "related_item", item_id),
@@ -1562,9 +1571,12 @@ async def _store_related_items(
                 "source_id": item_id,
                 "source_type": source_type,
                 "source_destination_id": source_destination_id,
-                "target_type": target_type,
+                "target_type": stored_target_type,
                 "target_source_id": target_source_id,
-                "target_destination_id": stable_id(target_org_id, target_type, target_source_id) if target_source_id else None,
+                "target_destination_id": (
+                    stable_id(target_org_id, target_type, target_source_id)
+                    if target_type and target_source_id else None
+                ),
                 "relationship_type": attr(attrs, "relationship_type", default="related"),
                 "raw": scrub_secrets(item),
             },

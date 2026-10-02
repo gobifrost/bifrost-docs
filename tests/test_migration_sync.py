@@ -1817,3 +1817,86 @@ async def test_legacy_html_transfer_failure_quarantines_prior_attachment_but_cur
             SimpleNamespace(stream_to_signed_url=stream), "org-a", "documents", "parent", item, file_kind="attachment"
         )
     assert stored == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("asset_type", "expected_type"),
+    [
+        ("configuration", "configurations"),
+        ("configurations", "configurations"),
+        ("location", "locations"),
+        ("locations", "locations"),
+        ("document", "documents"),
+        ("documents", "documents"),
+        ("flexible_asset", "flexible_assets"),
+        ("flexible-assets", "flexible_assets"),
+        ("password", "passwords"),
+        ("passwords", "passwords"),
+    ],
+)
+async def test_related_items_project_hyphenated_asset_type_to_canonical_destination(
+    monkeypatch, asset_type, expected_type
+) -> None:
+    written: list[tuple[str, str, dict]] = []
+
+    async def upsert(table, row_id, data):
+        written.append((table, row_id, data))
+
+    monkeypatch.setattr(migration.tables, "upsert", upsert)
+    await migration._store_related_items("org-a", "documents", "source-document", [{
+        "id": "related-1",
+        "attributes": {
+            "asset-type": asset_type,
+            "resource-id": "target-9",
+            "resource-type-name": "Customer-defined display label",
+        },
+    }])
+
+    table, row_id, data = written.pop()
+    assert table == migration.RELATIONSHIPS_TABLE
+    assert row_id == stable_id("org-a", "related_item", "related-1")
+    assert data["target_type"] == expected_type
+    assert data["target_source_id"] == "target-9"
+    assert data["target_destination_id"] == stable_id("org-a", expected_type, "target-9")
+
+
+@pytest.mark.asyncio
+async def test_related_items_keeps_legacy_destination_type_fields_compatible(monkeypatch) -> None:
+    written: list[dict] = []
+
+    async def upsert(_table, _row_id, data):
+        written.append(data)
+
+    monkeypatch.setattr(migration.tables, "upsert", upsert)
+    await migration._store_related_items("org-a", "documents", "source-document", [{
+        "id": "related-legacy",
+        "attributes": {"destination-type": "location", "destination-id": "legacy-9"},
+    }])
+
+    assert written[0]["target_type"] == "locations"
+    assert written[0]["target_source_id"] == "legacy-9"
+    assert written[0]["target_destination_id"] == stable_id("org-a", "locations", "legacy-9")
+
+
+@pytest.mark.asyncio
+async def test_related_items_preserve_unsupported_type_without_inventing_destination_id(monkeypatch) -> None:
+    written: list[dict] = []
+
+    async def upsert(_table, _row_id, data):
+        written.append(data)
+
+    monkeypatch.setattr(migration.tables, "upsert", upsert)
+    await migration._store_related_items("org-a", "documents", "source-document", [{
+        "id": "related-custom",
+        "attributes": {
+            "asset-type": "custom_device",
+            "resource-id": "target-custom",
+            "resource-type-name": "Customer device",
+        },
+    }])
+
+    assert written[0]["target_type"] == "custom_device"
+    assert written[0]["target_source_id"] == "target-custom"
+    assert written[0]["target_destination_id"] is None
+    assert written[0]["raw"]["attributes"]["resource-type-name"] == "Customer device"

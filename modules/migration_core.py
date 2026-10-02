@@ -285,3 +285,26 @@ RESOURCE_SPECS: tuple[ResourceSpec, ...] = (
 
 
 DEFAULT_RESOURCE_TYPES = tuple(spec.name for spec in RESOURCE_SPECS)
+
+
+_RELATED_ITEM_RESOURCE_KIND_ALIASES = {
+    "configuration": "configurations",
+    "configurations": "configurations",
+    "location": "locations",
+    "locations": "locations",
+    "document": "documents",
+    "documents": "documents",
+    "flexible_asset": "flexible_assets",
+    "flexible_assets": "flexible_assets",
+    "password": "passwords",
+    "passwords": "passwords",
+}
+
+
+def canonical_related_item_resource_kind(value: Any) -> str | None:
+    """Map IT Glue related-item asset types to supported Docs resource kinds."""
+    normalized = str(value or "").strip().casefold().replace("-", "_")
+    canonical = _RELATED_ITEM_RESOURCE_KIND_ALIASES.get(normalized)
+    if canonical in DEFAULT_RESOURCE_TYPES:
+        return canonical
+    return None
