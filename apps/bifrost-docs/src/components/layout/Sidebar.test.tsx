@@ -62,4 +62,49 @@ describe("Sidebar realtime data", () => {
     expect(screen.getByRole("link", { name: "Endpoints" })).toHaveAttribute("href", "/global/assets/type-a");
     Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia });
   });
+
+  it("uses an in-flow full-width sidebar inside the mobile dialog", async () => {
+    mocks.query.mockImplementation(async (table: string) => response(table));
+    mocks.subscribe.mockReturnValue(vi.fn());
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      value: () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
+    });
+    render(<MemoryRouter><Sidebar isMobileMenuOpen setIsMobileMenuOpen={vi.fn()} isAdmin={false} /></MemoryRouter>);
+
+    await waitFor(() => expect(document.querySelector("aside")).not.toBeNull());
+    const sidebar = document.querySelector("aside") as HTMLElement;
+    expect(sidebar).toHaveClass("relative", "w-full", "min-w-0");
+    expect(sidebar).not.toHaveClass("fixed", "w-64");
+    Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia });
+  });
+
+  it("keeps verified navigation usable while a same-scope realtime refresh is pending", async () => {
+    let assetEvent!: (event: { type: string }) => void;
+    let deferTypeRefresh = false;
+    let resolveTypeRefresh!: (value: ReturnType<typeof response>) => void;
+    mocks.query.mockImplementation((table: string) => {
+      if (table === "docs-flexible-asset-types" && deferTypeRefresh) {
+        return new Promise((resolve) => { resolveTypeRefresh = resolve; });
+      }
+      return Promise.resolve(response(table));
+    });
+    mocks.subscribe.mockImplementation((tableId, _filter, onEvent) => {
+      if (tableId === "asset-types-uuid") assetEvent = onEvent;
+      return vi.fn();
+    });
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
+    render(<MemoryRouter><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} isAdmin={false} /></MemoryRouter>);
+
+    await screen.findByRole("link", { name: "Endpoints" });
+    deferTypeRefresh = true;
+    assetEvent({ type: "document_change" });
+    await waitFor(() => expect(resolveTypeRefresh).toBeTypeOf("function"), { timeout: 1000 });
+    expect(screen.getByRole("link", { name: "Endpoints" })).toBeVisible();
+    resolveTypeRefresh(response("docs-flexible-asset-types"));
+    Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia });
+  });
+
 });

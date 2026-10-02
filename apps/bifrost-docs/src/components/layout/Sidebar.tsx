@@ -45,8 +45,9 @@ function useCoreCounts(organizationId: string) {
   const [refresh, setRefresh] = useState(0);
   const [tableIds, setTableIds] = useState<string[]>([]);
   const [tableScope, setTableScope] = useState("");
+  const [snapshotScope, setSnapshotScope] = useState("");
   const scope = `core-counts:${organizationId}`;
-  useEffect(() => { setCounts({}); setTableIds([]); setTableScope(""); setLoading(true); setError(""); }, [scope]);
+  useEffect(() => { setCounts({}); setTableIds([]); setTableScope(""); setSnapshotScope(""); setLoading(true); setError(""); }, [scope]);
   useEffect(() => {
     let active = true;
     setLoading(true); setError("");
@@ -55,14 +56,14 @@ function useCoreCounts(organizationId: string) {
       CORE_TABLES.map(({ kind, table }) => ({ key: kind, table })),
       organizationId ? { organization_id: organizationId } : undefined,
     )
-      .then((next) => { if (active) { setCounts(next.counts); setTableIds(next.tableIds); setTableScope(scope); setLoading(false); } })
-      .catch((failure: unknown) => { if (active) { setCounts({}); setTableIds([]); setTableScope(""); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); } });
+      .then((next) => { if (active) { setCounts(next.counts); setTableIds(next.tableIds); setTableScope(scope); setSnapshotScope(scope); setLoading(false); } })
+      .catch((failure: unknown) => { if (active) { setCounts({}); setTableIds([]); setTableScope(""); setSnapshotScope(""); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); } });
     return () => {
       active = false;
     };
   }, [organizationId, refresh, scope]);
-  useTableInvalidations(tableScope === scope ? tableIds : [], organizationId || null, () => setRefresh((value) => value + 1), () => { setCounts({}); setTableIds([]); setTableScope(""); setLoading(false); setError(""); });
-  return { counts, loading, error, retry: () => setRefresh((value) => value + 1) };
+  useTableInvalidations(tableScope === scope ? tableIds : [], organizationId || null, () => setRefresh((value) => value + 1), () => { setCounts({}); setTableIds([]); setTableScope(""); setSnapshotScope(""); setLoading(false); setError(""); });
+  return { counts, loading, error, hasSnapshot: snapshotScope === scope, retry: () => setRefresh((value) => value + 1) };
 }
 
 function useAssetTypes(organizationId: string) {
@@ -72,8 +73,9 @@ function useAssetTypes(organizationId: string) {
   const [refresh, setRefresh] = useState(0);
   const [tableIds, setTableIds] = useState<string[]>([]);
   const [tableScope, setTableScope] = useState("");
+  const [snapshotScope, setSnapshotScope] = useState("");
   const scope = `asset-types:${organizationId}`;
-  useEffect(() => { setTypes([]); setTableIds([]); setTableScope(""); setLoading(true); setError(""); }, [scope]);
+  useEffect(() => { setTypes([]); setTableIds([]); setTableScope(""); setSnapshotScope(""); setLoading(true); setError(""); }, [scope]);
   useEffect(() => {
     let active = true;
     let tableId: string | null = null;
@@ -85,15 +87,16 @@ function useAssetTypes(organizationId: string) {
       if (!active || groups === null) return;
       setTableIds(tableId ? [tableId] : []);
       setTableScope(scope);
+      setSnapshotScope(scope);
       setTypes(groups.map((group) => ({ id: group.id, name: group.name })));
       setLoading(false);
     }).catch((failure: unknown) => {
-      if (active) { setTypes([]); setTableIds([]); setTableScope(""); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
+      if (active) { setTypes([]); setTableIds([]); setTableScope(""); setSnapshotScope(""); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
     });
     return () => { active = false; };
   }, [organizationId, refresh, scope]);
-  useTableInvalidations(tableScope === scope ? tableIds : [], organizationId || null, () => setRefresh((value) => value + 1), () => { setTypes([]); setTableIds([]); setTableScope(""); setLoading(false); setError(""); });
-  return { types, loading, error, retry: () => setRefresh((value) => value + 1) };
+  useTableInvalidations(tableScope === scope ? tableIds : [], organizationId || null, () => setRefresh((value) => value + 1), () => { setTypes([]); setTableIds([]); setTableScope(""); setSnapshotScope(""); setLoading(false); setError(""); });
+  return { types, loading, error, hasSnapshot: snapshotScope === scope, retry: () => setRefresh((value) => value + 1) };
 }
 
 function NavItem({
@@ -217,17 +220,22 @@ export function Sidebar({
   }, [setIsMobileMenuOpen]);
   const { organizationId } = useDocsOrganizations();
   const href = (kind: string) => organizationId ? `/org/${organizationId}/${kind === "flexible-assets" ? "assets" : kind}` : `/global/${kind}`;
-  const { counts, loading: countsLoading, error: countsError, retry: retryCounts } = useCoreCounts(organizationId);
-  const { types, loading: typesLoading, error: typesError, retry: retryTypes } = useAssetTypes(organizationId);
+  const { counts, hasSnapshot: hasCountsSnapshot, error: countsError, retry: retryCounts } = useCoreCounts(organizationId);
+  const { types, hasSnapshot: hasTypesSnapshot, error: typesError, retry: retryTypes } = useAssetTypes(organizationId);
   const closeMobileMenu = () => setIsMobileMenuOpen(false);
-  const loading = countsLoading || typesLoading;
+  const loading = (!hasCountsSnapshot && !countsError) || (!hasTypesSnapshot && !typesError);
 
   const navigation = (
       <aside
         className={cn(
-          "fixed lg:static inset-y-0 left-0 z-50 bg-sidebar border-r border-sidebar-border flex flex-col transition-all duration-300 lg:translate-x-0",
-          isMobileMenuOpen ? "translate-x-0 w-64" : "-translate-x-full w-64",
-          isCollapsed ? "lg:w-16" : "lg:w-64",
+          "z-50 min-w-0 bg-sidebar border-r border-sidebar-border flex flex-col",
+          isMobile
+            ? "relative h-full w-full translate-x-0"
+            : [
+              "fixed lg:static inset-y-0 left-0 transition-all duration-300 lg:translate-x-0",
+              isMobileMenuOpen ? "translate-x-0 w-64" : "-translate-x-full w-64",
+              isCollapsed ? "lg:w-16" : "lg:w-64",
+            ],
         )}
       >
         <div className={cn("h-16 flex items-center border-b border-sidebar-border", isCollapsed ? "justify-center px-2" : "justify-between px-4")}>
