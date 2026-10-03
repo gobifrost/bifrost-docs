@@ -81,3 +81,25 @@ async def test_queue_transition_does_not_reconcile_the_previous_worker_as_the_ne
     assert run['status'] == 'queued'
     if action_name == 'docs_migration_resume':
         assert run['cursors'] == {'saved': 12}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('previous_owner', [None, 'stopped-worker'])
+async def test_worker_claims_its_runtime_execution_before_recording_progress(monkeypatch, previous_owner):
+    """A fast worker must retain ownership while its parent saves dispatch metadata."""
+    run = {'status': 'queued', 'execution_id': previous_owner, 'cursors': {'saved': 12}}
+    monkeypatch.setattr(migration, '_require_migration_operator', lambda: None)
+    monkeypatch.setattr(migration, '_get_run', AsyncMock(return_value=(SimpleNamespace(id='run'), run)))
+    monkeypatch.setattr(migration.context, 'execution_id', 'current-worker', raising=False)
+
+    class Claimed(RuntimeError):
+        pass
+
+    async def first_progress(_run_id, changes):
+        assert changes.get('execution_id') == 'current-worker'
+        assert changes['status'] == 'running'
+        raise Claimed
+
+    monkeypatch.setattr(migration, '_update_run', first_progress)
+    with pytest.raises(Claimed):
+        await migration.docs_migration_run('run')

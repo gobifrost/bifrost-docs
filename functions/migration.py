@@ -2921,19 +2921,23 @@ async def docs_migration_run(run_id: str) -> dict[str, Any]:
         return {"run_id": run_id, "status": "completed", "already_complete": True}
     lease_id = str(uuid.uuid4())
     observed_at = _now()
-    await _update_run(
-        run_id,
-        {
-            "status": "running",
-            "implementation_version": RUNTIME_REVISION,
-            "started_at": run.get("started_at") or observed_at,
-            "watermark_started_at": run.get("watermark_started_at") or observed_at,
-            "completed_at": None,
-            "last_error": None,
-            "lease_id": lease_id,
-            "lease_heartbeat_at": _now(),
-        },
-    )
+    start_changes = {
+        "status": "running",
+        "implementation_version": RUNTIME_REVISION,
+        "started_at": run.get("started_at") or observed_at,
+        "watermark_started_at": run.get("watermark_started_at") or observed_at,
+        "completed_at": None,
+        "last_error": None,
+        "lease_id": lease_id,
+        "lease_heartbeat_at": _now(),
+    }
+    # The worker can begin before the parent persists its dispatch result.
+    # Both startup writes must carry the same owner rather than preserving a
+    # queued null/previous owner in a concurrent table update.
+    execution_id = getattr(context, "execution_id", None)
+    if isinstance(execution_id, str) and execution_id:
+        start_changes["execution_id"] = execution_id
+    await _update_run(run_id, start_changes)
     counters = dict(run.get("counts") or {"succeeded": 0, "failed": 0, "skipped": 0})
     cursors = dict(run.get("cursors") or {})
     reconciliation_counts = dict(run.get("reconciliation_counts") or {})
