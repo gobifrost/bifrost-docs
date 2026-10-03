@@ -284,6 +284,7 @@ dd { margin: 7px 0 0; overflow-wrap: anywhere; }
   .page-heading, .record-heading { align-items: start; flex-direction: column; }
   .detail-actions { justify-content: flex-start; }
   .browse-toolbar, .catalog-controls, .migration-layout, .documents-layout, .detail-layout, .settings-layout { grid-template-columns: minmax(0, 1fr); }
+  .settings-nav { position: static; }
   .scope-note { max-width: none; }
 }
 @media (max-width: 560px) {

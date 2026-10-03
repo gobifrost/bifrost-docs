@@ -69,6 +69,20 @@ describe("Bifrost Docs write access and confirmations", () => {
     mocks.workflowQuery.mockReset().mockReturnValue({ data: undefined, loading: false, error: null, refresh: vi.fn() });
   });
 
+  it("explains checkpoint validation instead of showing a running retry as complete", async () => {
+    mocks.viewer = { is_superuser: true, roles: [] };
+    mocks.workflowQuery.mockImplementation((reference: string) => ({
+      loading: false, error: null, refresh: vi.fn(),
+      data: reference.endsWith("::docs_migration_status") ? {
+        run: { id: "retry-run", status: "running", mode: "bulk", phase: "complete" },
+        runs: [], counts: { succeeded: 10, pending: 1 }, failures: [], findings: [],
+      } : undefined,
+    }));
+    renderApp("/migration");
+    expect(await screen.findByText("Checking saved progress", { exact: true })).toBeVisible();
+    expect(screen.queryByText("complete", { exact: true })).not.toBeInTheDocument();
+  });
+
   it("lets administrators select a migration by scope and date without entering a run ID", async () => {
     mocks.viewer = { is_superuser: true, roles: [] };
     const refresh = vi.fn();
