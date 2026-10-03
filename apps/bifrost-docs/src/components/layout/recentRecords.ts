@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { tables } from "bifrost";
 import { catalogEntry, isCatalogKind, type CatalogKind } from "@/lib/catalog";
-import { useDocsOrganizations } from "./useDocsOrganizations";
+import { type DocsOrganization, useDocsOrganizations } from "./useDocsOrganizations";
 
 export type RecentRecord = { id: string; kind: string; name: string; organizationId: string; visitedAt: number };
 
@@ -9,12 +9,18 @@ const LEGACY_STORAGE_KEY = "bifrost-docs-recent";
 const STORAGE_PREFIX = "bifrost-docs-recent:";
 const STORAGE_EVENT = "bifrost-docs-recent-updated";
 const MAX_ITEMS = 10;
+const EMPTY_ORGANIZATIONS: DocsOrganization[] = [];
 type ResolvableRecentRecord = RecentRecord & { kind: CatalogKind };
+type OrganizationRecentRecord = RecentRecord & { kind: "organizations" };
 
 function storageKey(viewerId: string) { return `${STORAGE_PREFIX}${viewerId}`; }
 
 function belongsToScope(item: RecentRecord, organizationId: string): item is ResolvableRecentRecord {
   return isCatalogKind(item.kind) && (!organizationId || item.organizationId === organizationId);
+}
+
+function isOrganizationRecent(item: RecentRecord, organizationId: string): item is OrganizationRecentRecord {
+  return item.kind === "organizations" && item.id === item.organizationId && (!organizationId || item.id === organizationId);
 }
 
 function readStored(viewerId: string | null | undefined): RecentRecord[] {
@@ -59,7 +65,9 @@ export function trackRecentRecord(viewerId: string | null | undefined, record: O
 
 /** Resolve cached IDs against the active account and current organization before displaying them. */
 export function useRecentRecords() {
-  const { viewerId, viewerSettled, organizationId, loading: organizationsLoading } = useDocsOrganizations();
+  const organizationState = useDocsOrganizations();
+  const { viewerId, viewerSettled, organizationId, loading: organizationsLoading } = organizationState;
+  const organizations = organizationState.organizations ?? EMPTY_ORGANIZATIONS;
   const [records, setRecords] = useState<RecentRecord[]>([]);
   const [resolvedScope, setResolvedScope] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
@@ -67,7 +75,8 @@ export function useRecentRecords() {
   // Keep the active identity available before effects run. A resolved request can
   // otherwise publish between React rendering a new account and its old effect's
   // cleanup.
-  const scopeKey = `${viewerSettled ? "settled" : "pending"}:${viewerId ?? ""}:${organizationId}:${organizationsLoading ? "loading" : "ready"}`;
+  const directoryKey = organizations.map((organization) => `${organization.id}:${organization.name}`).join("|");
+  const scopeKey = `${viewerSettled ? "settled" : "pending"}:${viewerId ?? ""}:${organizationId}:${organizationsLoading ? "loading" : "ready"}:${directoryKey}`;
   const scopeRef = useRef(scopeKey);
   scopeRef.current = scopeKey;
 
@@ -89,13 +98,18 @@ export function useRecentRecords() {
       return;
     }
     const candidates = readStored(viewerId)
-      .filter((item): item is ResolvableRecentRecord => belongsToScope(item, organizationId))
+      .filter((item) => belongsToScope(item, organizationId) || isOrganizationRecent(item, organizationId))
       .slice(0, MAX_ITEMS);
     if (!candidates.length) { setRecords([]); setResolvedScope(scopeKey); return; }
     setRecords([]);
     setResolvedScope(null);
-    Promise.all(candidates.map(async (item) => {
+    Promise.all(candidates.map(async (item): Promise<RecentRecord | null> => {
+      if (isOrganizationRecent(item, organizationId)) {
+        const organization = organizations.find((candidate) => candidate.id === item.id);
+        return organization ? { ...item, name: organization.name } : null;
+      }
       try {
+        if (!belongsToScope(item, organizationId)) return null;
         const document = await tables.get(catalogEntry(item.kind).table, item.id, item.organizationId);
         if (!document || !current() || document.data?.organization_id !== item.organizationId) return null;
         const name = typeof document.data?.name === "string" && document.data.name.trim() ? document.data.name : null;
@@ -105,12 +119,12 @@ export function useRecentRecords() {
       }
     })).then((resolved) => {
       if (current()) {
-        setRecords(resolved.filter((item): item is ResolvableRecentRecord => item !== null));
+        setRecords(resolved.filter((item): item is RecentRecord => item !== null));
         setResolvedScope(scopeKey);
       }
     });
     return () => { requestRef.current += 1; };
-  }, [viewerId, viewerSettled, organizationId, organizationsLoading, revision, scopeKey]);
+  }, [viewerId, viewerSettled, organizationId, organizations, organizationsLoading, revision, scopeKey]);
 
   // Never paint results from a previous account or organization while React is
   // waiting for the next effect to clear or revalidate them.

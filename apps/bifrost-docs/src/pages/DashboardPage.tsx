@@ -1,165 +1,52 @@
 import { Link } from "react-router-dom";
-import { useEffect, useState } from "react";
-import { FileText, History, KeyRound, Layers, MapPin, Server } from "lucide-react";
-import { tables } from "bifrost";
-import { Badge } from "@/components/ui/badge";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Skeleton } from "@/components/ui/skeleton";
+import { Building2, FileText, KeyRound, Layers, MapPin, Server, type LucideIcon } from "lucide-react";
+import { Card, CardContent } from "@/components/ui/card";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
-import { useRecentRecords } from "@/components/layout/recentRecords";
-import { BfAlert } from "@/components/bifrost/BfAlert";
-import { BfButton } from "@/components/bifrost/BfButton";
-import { loadTableCountsSnapshot, type TableQuery } from "@/lib/table-query";
-import { useTableInvalidations } from "@/lib/table-realtime";
+import { useRecentRecords, type RecentRecord } from "@/components/layout/recentRecords";
 
-const QUICK_LINKS = [
-  { kind: "documents", label: "Documents", icon: FileText, table: "docs-documents" },
-  { kind: "passwords", label: "Passwords", icon: KeyRound, table: "docs-passwords" },
-  { kind: "configurations", label: "Configurations", icon: Server, table: "docs-configurations" },
-  { kind: "locations", label: "Locations", icon: MapPin, table: "docs-locations" },
-  { kind: "flexible-assets", label: "Assets", icon: Layers, table: "docs-flexible-assets" },
-  { kind: "audit", label: "Audit trail", icon: History, table: "docs-audit-events", href: "/audit-trail" },
-];
-
-const KIND_DETAIL_ROUTES: Record<string, string> = {
-  documents: "documents",
-  passwords: "passwords",
-  configurations: "configurations",
-  locations: "locations",
-  "flexible-assets": "flexible-assets",
+const RECORD_TYPES: Record<string, { icon: LucideIcon; label: string; route: string }> = {
+  documents: { icon: FileText, label: "Document", route: "documents" },
+  passwords: { icon: KeyRound, label: "Password", route: "passwords" },
+  configurations: { icon: Server, label: "Configuration", route: "configurations" },
+  locations: { icon: MapPin, label: "Location", route: "locations" },
+  "flexible-assets": { icon: Layers, label: "Asset", route: "assets" },
 };
 
-function useTotals(organizationId: string) {
-  const [totals, setTotals] = useState<Record<string, number>>({});
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [refresh, setRefresh] = useState(0);
-  const [tableIds, setTableIds] = useState<string[]>([]);
-  useEffect(() => {
-    let active = true;
-    setTotals({}); setLoading(true); setError("");
-    loadTableCountsSnapshot(
-      tables.query as TableQuery,
-      QUICK_LINKS.map(({ kind, table }) => ({ key: kind, table })),
-      organizationId ? { organization_id: organizationId } : undefined,
-    ).then((next) => {
-      if (active) { setTotals(next.counts); setTableIds(next.tableIds); setLoading(false); }
-    }).catch((failure: unknown) => {
-      if (active) { setTotals({}); setTableIds([]); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
-    });
-    return () => {
-      active = false;
-    };
-  }, [organizationId, refresh]);
-  useTableInvalidations(tableIds, organizationId || null, () => setRefresh((value) => value + 1), () => {
-    setTotals({});
-    setTableIds([]);
-    setLoading(false);
-    setError("");
-  });
-  return { totals, loading, error, retry: () => setRefresh((value) => value + 1) };
+function RecentCard({ record, organizationName }: { record: RecentRecord; organizationName?: string }) {
+  const config = record.kind === "organizations"
+    ? { icon: Building2, label: "Organization", route: "" }
+    : RECORD_TYPES[record.kind];
+  if (!config) return null;
+  const Icon = config.icon;
+  const to = record.kind === "organizations"
+    ? `/org/${encodeURIComponent(record.id)}`
+    : `/org/${encodeURIComponent(record.organizationId)}/${config.route}/${encodeURIComponent(record.id)}`;
+
+  return (
+    <Link to={to} className="min-w-[180px] no-underline outline-none focus-visible:ring-2 focus-visible:ring-[var(--bf-primary)]">
+      <Card className="h-full min-w-[180px] transition-colors hover:border-[var(--bf-primary)]">
+        <CardContent className="flex items-center gap-3 pt-[var(--card-spacing)]">
+          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[var(--bf-radius-control)] bg-[color-mix(in_srgb,var(--bf-primary)_10%,transparent)] text-[var(--bf-primary)]"><Icon className="h-4 w-4" aria-hidden="true" /></span>
+          <span className="min-w-0"><span className="block truncate text-sm font-medium text-[var(--bf-ink)]">{record.name}</span><span className="block truncate text-xs text-[var(--bf-muted)]">{record.kind === "organizations" ? config.label : organizationName ?? config.label}</span></span>
+        </CardContent>
+      </Card>
+    </Link>
+  );
 }
 
 export function DashboardPage() {
-  const { organizations, selected, organizationId } = useDocsOrganizations();
-  const { totals, loading, error, retry } = useTotals(organizationId);
-  const recent = useRecentRecords()
-    .filter((item) => KIND_DETAIL_ROUTES[item.kind] && (!organizationId || item.organizationId === organizationId))
-    .slice(0, 8);
+  const { organizations } = useDocsOrganizations();
+  const recent = useRecentRecords();
+  const organizationNames = new Map(organizations.map((organization) => [organization.id, organization.name]));
+  const recentOrganizations = recent.filter((record) => record.kind === "organizations").slice(0, 6);
+  const recentItems = recent.filter((record) => record.kind !== "organizations" && RECORD_TYPES[record.kind]).slice(0, 6);
 
   return (
     <div className="docs-page">
-      <section className="page-heading">
-        <div>
-          <p className="section-kicker">{selected ? selected.name : "Global View"}</p>
-          <h1>Dashboard</h1>
-          <p>Documentation across your Bifrost scope, imported from IT Glue and authored natively.</p>
-        </div>
-      </section>
-
-      {error && <BfAlert tone="danger" title="Dashboard counts could not load">{error}<div className="mt-2"><BfButton variant="secondary" onClick={retry}>Retry</BfButton></div></BfAlert>}
-
-      <section aria-label="Quick links">
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-          {QUICK_LINKS.map((item) => {
-            const Icon = item.icon;
-            const href = organizationId ? `/org/${organizationId}/${item.kind === "audit" ? "audit-trail" : item.kind === "flexible-assets" ? "assets" : item.kind}` : item.href ?? `/browse?type=${item.kind}`;
-            return (
-              <Link
-                key={item.kind}
-                to={href}
-                className="rounded-[var(--bf-radius-surface)] no-underline outline-none focus-visible:ring-2 focus-visible:ring-[var(--bf-primary)]"
-              >
-                <Card className="transition-colors hover:border-[var(--bf-primary)]">
-                  <CardHeader className="flex flex-row items-center gap-3 space-y-0 pb-2">
-                    <Icon className="h-5 w-5 text-[var(--bf-primary)]" aria-hidden="true" />
-                    <CardTitle className="text-base">{item.label}</CardTitle>
-                  </CardHeader>
-                  <CardContent>
-                    {loading ? (
-                      <Skeleton className="h-7 w-20" />
-                    ) : error ? (
-                      <p className="text-sm font-medium text-muted-foreground">Unavailable</p>
-                    ) : (
-                      <p className="text-2xl font-semibold tabular-nums">{totals[item.kind].toLocaleString()}</p>
-                    )}
-                    <p className="text-xs text-muted-foreground">records in scope</p>
-                  </CardContent>
-                </Card>
-              </Link>
-            );
-          })}
-        </div>
-      </section>
-
-      <section aria-label="Organizations">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between gap-3">
-            <CardTitle>Organizations</CardTitle>
-            {organizations.length > 8 && <Link to="/organizations" className="text-sm font-medium text-[var(--bf-primary)]">View all</Link>}
-          </CardHeader>
-          <CardContent>
-            {organizations.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Your Bifrost scope covers everything visible to your account.</p>
-            ) : (
-              <ul className="grid gap-2 sm:grid-cols-2">
-                {organizations.slice(0, 8).map((org) => (
-                  <li key={org.id} className="flex items-center justify-between gap-2 rounded-md border border-[var(--bf-line)] px-3 py-2 text-sm">
-                    <Link to={`/org/${org.id}`} className="truncate">{org.name}</Link>
-                    {selected?.id === org.id && <Badge variant="secondary">Current</Badge>}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </CardContent>
-        </Card>
-      </section>
-
-      <section aria-label="Recently viewed">
-        <Card>
-          <CardHeader>
-            <CardTitle>Recently viewed</CardTitle>
-          </CardHeader>
-          <CardContent>
-            {recent.length === 0 ? (
-              <p className="text-sm text-muted-foreground">Records you open will appear here.</p>
-            ) : (
-              <ul className="grid gap-2 sm:grid-cols-2">
-                {recent.map((item) => (
-                  <li key={`${item.kind}:${item.id}`}>
-                    <Link
-                      to={`/org/${encodeURIComponent(item.organizationId)}/${KIND_DETAIL_ROUTES[item.kind]}/${item.id}`}
-                      className="block truncate rounded-md border border-[var(--bf-line)] px-3 py-2 text-sm transition-colors hover:border-[var(--bf-primary)]"
-                    >
-                      {item.name}
-                    </Link>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </CardContent>
-        </Card>
-      </section>
+      <section className="page-heading"><div><h1>Dashboard</h1><p>Welcome to Bifrost Docs.</p></div></section>
+      {recentOrganizations.length > 0 && <section aria-label="Recent organizations"><h2 className="mb-4 text-lg font-semibold">Recent Organizations</h2><div className="flex gap-4 overflow-x-auto pb-2">{recentOrganizations.map((record) => <RecentCard key={`${record.kind}:${record.id}`} record={record} />)}</div></section>}
+      {recentItems.length > 0 && <section aria-label="Recent items"><h2 className="mb-4 text-lg font-semibold">Recent Items</h2><div className="flex gap-4 overflow-x-auto pb-2">{recentItems.map((record) => <RecentCard key={`${record.kind}:${record.id}`} record={record} organizationName={organizationNames.get(record.organizationId)} />)}</div></section>}
+      <section className="text-[var(--bf-muted)]"><p>Select an organization from the header to get started, or <Link to="/organizations" className="font-medium text-[var(--bf-primary)] underline underline-offset-3">Browse organizations</Link>.</p></section>
     </div>
   );
 }

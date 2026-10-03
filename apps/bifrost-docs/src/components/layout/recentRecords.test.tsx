@@ -3,11 +3,11 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ get: vi.fn() }));
+const mocks = vi.hoisted(() => ({ get: vi.fn(), mutate: vi.fn(), scope: "org-a" as string | null }));
 vi.mock("bifrost", () => ({
   tables: { get: mocks.get },
-  useBifrostContext: () => ({ orgScope: "org-a" }),
-  useWorkflowMutation: () => ({ mutate: vi.fn() }),
+  useBifrostContext: () => ({ orgScope: mocks.scope }),
+  useWorkflowMutation: () => ({ mutate: mocks.mutate }),
 }));
 import { DocsOrganizationsProvider } from "./useDocsOrganizations";
 import { readRecentRecords, trackRecentRecord, useRecentRecords } from "./recentRecords";
@@ -21,7 +21,7 @@ function view(viewerId: string) {
 }
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>((next) => { resolve = next; }); return { promise, resolve }; }
 
-afterEach(() => { cleanup(); mocks.get.mockReset(); window.localStorage.clear(); });
+afterEach(() => { cleanup(); mocks.get.mockReset(); mocks.mutate.mockReset(); mocks.scope = "org-a"; window.localStorage.clear(); });
 
 describe("recent record isolation", () => {
   it("keeps local recent caches separate for different authenticated users", () => {
@@ -60,5 +60,19 @@ describe("recent record isolation", () => {
     delayedA.resolve({ id: "a", data: { organization_id: "org-a", name: "Leaked A record" } });
     await new Promise((resolve) => setTimeout(resolve, 10));
     expect(screen.queryByText("Leaked A record")).toBeNull();
+  });
+
+  it("resolves organization visits only from the verified provider directory without table reads", async () => {
+    mocks.scope = null;
+    mocks.mutate.mockResolvedValue({ caller_mode: "picker", own_organization_id: "provider-org", organizations: [{ id: "org-a", name: "Contoso" }] });
+    trackRecentRecord("user-a", { id: "org-a", kind: "organizations", name: "Cached organization", organizationId: "org-a" });
+    trackRecentRecord("user-a", { id: "org-b", kind: "organizations", name: "Unauthorized organization", organizationId: "org-b" });
+
+    view("user-a");
+
+    expect(await screen.findByText("Contoso")).toBeInTheDocument();
+    expect(screen.queryByText("Cached organization")).toBeNull();
+    expect(screen.queryByText("Unauthorized organization")).toBeNull();
+    expect(mocks.get).not.toHaveBeenCalled();
   });
 });
