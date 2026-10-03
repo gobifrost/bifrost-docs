@@ -54,6 +54,8 @@ describe("Bifrost Docs write access and confirmations", () => {
   afterEach(cleanup);
 
   beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
     mocks.viewer = { is_superuser: false, roles: [] };
     mocks.mutate.mockReset().mockResolvedValue({});
     mocks.query.mockReset().mockResolvedValue({ documents: [], total: 0 });
@@ -95,6 +97,15 @@ describe("Bifrost Docs write access and confirmations", () => {
     await screen.findByRole("heading", { name: "Dashboard" });
     expect(document.querySelector("header[data-logo]")).toHaveAttribute("data-logo", "none");
     expect(document.querySelectorAll("header[data-logo]")).toHaveLength(1);
+  });
+
+  it("opens organization documentation from a named card without displaying its internal identifier", async () => {
+    renderApp("/organizations");
+    const card = await screen.findByRole("button", { name: /^Contoso/ });
+    expect(card).not.toHaveTextContent("org-1");
+    expect(card).toHaveTextContent("Open documentation");
+    fireEvent.click(card);
+    await screen.findByRole("heading", { name: "Contoso" });
   });
 
   it("keeps the catalog focused on records without platform-access boilerplate or duplicate descriptions", async () => {

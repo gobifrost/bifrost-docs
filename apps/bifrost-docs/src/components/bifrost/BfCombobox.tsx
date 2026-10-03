@@ -262,6 +262,7 @@ export function BfCombobox({
         aria-controls={listboxId}
         aria-expanded={open}
         aria-haspopup="listbox"
+        aria-busy={loading || undefined}
         aria-invalid={Boolean(error)}
         aria-describedby={hint || error ? messageId : undefined}
         disabled={disabled || loading}
@@ -423,6 +424,7 @@ export function BfMultiSelect({
         aria-controls={listboxId}
         aria-expanded={open}
         aria-haspopup="listbox"
+        aria-busy={loading || undefined}
         aria-invalid={Boolean(error)}
         aria-disabled={disabled || loading}
         aria-describedby={hint || error ? messageId : undefined}

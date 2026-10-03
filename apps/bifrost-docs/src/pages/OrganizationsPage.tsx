@@ -24,7 +24,7 @@ export function OrganizationsPage() {
         <div>
           <p className="section-kicker">Directory</p>
           <h1>Organizations</h1>
-          <p>Every organization in your Bifrost scope. Membership is managed in Bifrost.</p>
+          <p>Browse documentation for your organizations.</p>
         </div>
       </section>
       <Input
@@ -64,7 +64,7 @@ export function OrganizationsPage() {
                   <CardTitle className="truncate text-base">{org.name}</CardTitle>
                 </CardHeader>
                 <CardContent>
-                  <p className="truncate font-mono text-xs text-muted-foreground">{org.id}</p>
+                  <p className="text-sm text-muted-foreground">Open documentation</p>
                 </CardContent>
               </Card>
             </button>
