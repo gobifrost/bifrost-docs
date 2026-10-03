@@ -1,0 +1,34 @@
+.document-sidebar {
+  display: flex;
+  min-block-size: 0;
+  max-block-size: calc(100dvh - 10rem);
+  flex-direction: column;
+}
+
+.document-sidebar__header,
+.document-sidebar__footer {
+  flex: 0 0 auto;
+}
+
+.document-sidebar__tree {
+  min-block-size: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 0.25rem 0.125rem 0.25rem 0;
+  scrollbar-color: var(--bf-line) transparent;
+}
+
+.document-sidebar__footer {
+  padding-top: 0.75rem;
+}
+
+@media (max-width: 767px) {
+  .document-sidebar {
+    max-block-size: min(68dvh, 38rem);
+  }
+
+  .document-sidebar__tree {
+    max-block-size: min(44dvh, 28rem);
+  }
+}

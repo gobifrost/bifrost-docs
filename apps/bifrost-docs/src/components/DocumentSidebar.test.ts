@@ -165,6 +165,45 @@ describe("DocumentSidebar document navigation", () => {
     ));
   });
 
+  it("keeps imported-item provenance quiet until the item is moved", async () => {
+    mocks.query.mockImplementation((table: string) => Promise.resolve({
+      documents: table === "docs-document-folders" ? folders : documents.map((document) => document.id === "document-network"
+        ? { ...document, data: { ...document.data, source_system: "itglue" } }
+        : document),
+    }));
+    renderSidebar();
+
+    await screen.findByRole("button", { name: "Network runbook" });
+    expect(screen.queryByText("This imported item may be updated by its source.")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Network runbook" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Move to Operations" }));
+
+    expect(await screen.findByText("This imported item may be updated by its source.")).toBeInTheDocument();
+  });
+
+  it("puts folder rename and move actions in an accessible compact menu", async () => {
+    mockDocumentTree();
+    renderSidebar();
+
+    await screen.findByRole("button", { name: "Runbooks" });
+    expect(screen.queryByRole("button", { name: "Rename Runbooks" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Move Runbooks" })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Runbooks" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename folder" }));
+
+    expect(screen.getByLabelText("Rename Runbooks")).toBeInTheDocument();
+  });
+
+  it("keeps the document tree in its own scroll region", async () => {
+    mockDocumentTree();
+    renderSidebar();
+
+    await screen.findByRole("button", { name: "Network runbook" });
+    expect(screen.getByLabelText("Document tree")).toContainElement(screen.getByRole("button", { name: "Network runbook" }));
+  });
+
   it("moves a dragged folder through the existing scoped folder workflow", async () => {
     mockDocumentTree();
     renderSidebar();
