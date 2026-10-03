@@ -244,9 +244,11 @@ dd { margin: 7px 0 0; overflow-wrap: anywhere; }
 .attachments ul, .related-items ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .attachment-upload, .attachment-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
 .attachment-upload input { max-width: 240px; color: var(--bf-muted); font-size: .84rem; }
-.attachments li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 9px; align-items: center; padding: 10px 0; border-top: 1px solid var(--bf-line); }
+.attachments li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 9px; align-items: start; padding: 10px 0; border-top: 1px solid var(--bf-line); }
+.attachments .attachment-actions { grid-column: 2; justify-self: start; }
 .attachments li > span { display: grid; min-width: 0; gap: 3px; }
 .attachments li strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.attachments small { overflow-wrap: anywhere; }
 .attachments small, .muted { color: var(--bf-muted); }
 .related-items li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 9px; align-items: center; padding: 10px 0; border-top: 1px solid var(--bf-line); }
 .related-items li > div { display: grid; min-width: 0; gap: 3px; }
