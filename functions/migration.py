@@ -905,16 +905,32 @@ async def _reconcile_worker_status(run_id: str, run: dict[str, Any]) -> dict[str
 )
 async def docs_migration_status(run_id: str | None = None) -> dict[str, Any]:
     _require_migration_operator()
+    recent = await tables.query(RUNS_TABLE, order_by="created_at", order_dir="desc", limit=100)
     if run_id:
         row, run = await _get_run(run_id)
     else:
-        runs = await tables.query(RUNS_TABLE, order_by="created_at", order_dir="desc", limit=1)
-        if not runs.documents:
-            return {"run": None, "counts": {}, "failures": [], "findings": []}
-        row = runs.documents[0]
+        if not recent.documents:
+            return {"run": None, "runs": [], "counts": {}, "failures": [], "findings": []}
+        row = next((item for item in recent.documents
+                    if _data(item).get("status") in ACTIVE_STATUSES
+                    or (_data(item).get("recovery") or {}).get("status")
+                    in {"queued", "waiting", "running", "cancelling"}), recent.documents[0])
         run_id = str(row.id)
         run = _data(row)
     run = await _reconcile_worker_status(str(run_id), run)
+    picker_rows = list(recent.documents)
+    if not any(str(item.id) == str(run_id) for item in picker_rows):
+        picker_rows.append(row)
+    summaries = []
+    for item in picker_rows:
+        data = run if str(item.id) == str(run_id) else _data(item)
+        summaries.append({
+            "id": str(item.id), "status": data.get("status"), "mode": data.get("mode"),
+            "started_at": data.get("started_at"),
+            "organization_count": len(data.get("bifrost_organization_ids") or []),
+            "resource_count": len(data.get("resource_types") or []),
+            "recovery_status": (data.get("recovery") or {}).get("status"),
+        })
     counts = {}
     for status in ("pending", "running", "succeeded", "failed", "skipped"):
         counts[status] = await tables.count(ITEMS_TABLE, where={"run_id": run_id, "status": status})
@@ -935,6 +951,7 @@ async def docs_migration_status(run_id: str | None = None) -> dict[str, Any]:
     return {
         "code_revision": RUNTIME_REVISION,
         "run": {"id": str(_value(row, "id")), **run},
+        "runs": summaries,
         "counts": counts,
         "failures": [{"id": str(item.id), **_data(item)} for item in failures.documents],
         "findings": [{"id": str(item.id), **_data(item)} for item in findings.documents],

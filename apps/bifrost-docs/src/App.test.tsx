@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   subscribe: vi.fn(),
   unsubscribe: vi.fn(),
   download: vi.fn(),
+  workflowQuery: vi.fn(),
 }));
 
 vi.mock("bifrost", () => ({
@@ -28,7 +29,7 @@ vi.mock("bifrost", () => ({
   useWorkflowMutation: (reference: string) => ({ loading: false, mutate: reference === "functions/catalog.py::docs_list_organizations"
     ? async () => ({ caller_mode: "picker", own_organization_id: null, organizations: [{ id: "org-1", name: "Contoso" }] })
     : (values: unknown) => mocks.mutate(reference, values) }),
-  useWorkflowQuery: () => ({ data: undefined, loading: false, error: null, refresh: vi.fn() }),
+  useWorkflowQuery: (reference: string, params: unknown) => mocks.workflowQuery(reference, params),
 }));
 
 vi.mock("./components/bifrost/BfDialog", () => ({
@@ -63,6 +64,30 @@ describe("Bifrost Docs write access and confirmations", () => {
     mocks.subscribe.mockReset().mockReturnValue(mocks.unsubscribe);
     mocks.unsubscribe.mockReset();
     mocks.download.mockReset();
+    mocks.workflowQuery.mockReset().mockReturnValue({ data: undefined, loading: false, error: null, refresh: vi.fn() });
+  });
+
+  it("lets administrators select a migration by scope and date without entering a run ID", async () => {
+    mocks.viewer = { is_superuser: true, roles: [] };
+    const refresh = vi.fn();
+    mocks.workflowQuery.mockImplementation((reference: string) => ({
+      loading: false, error: null, refresh,
+      data: reference.endsWith("::docs_migration_status") ? {
+        run: { id: "bulk-run", status: "completed_with_errors", mode: "bulk", phase: "complete" },
+        runs: [
+          { id: "verification-run", status: "completed", mode: "bulk", organization_count: 1, resource_count: 1, started_at: "2026-10-02T21:25:00Z", recovery_status: null },
+          { id: "bulk-run", status: "completed_with_errors", mode: "bulk", organization_count: 87, resource_count: 10, started_at: "2026-10-02T12:00:00Z", recovery_status: "running" },
+        ], counts: {}, failures: [], findings: [],
+      } : undefined,
+    }));
+    renderApp("/migration");
+    const picker = await screen.findByRole("combobox", { name: "Migration run" });
+    expect(picker).toHaveTextContent("87 organizations");
+    expect(screen.queryByLabelText("Run ID")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Load run" })).not.toBeInTheDocument();
+    fireEvent.click(picker);
+    fireEvent.click(await screen.findByRole("option", { name: /1 organization ·/ }));
+    expect(refresh).toHaveBeenCalledWith({ run_id: "verification-run" });
   });
 
   it("opts out of the optional deployed app-logo request when no Docs logo is configured", async () => {
