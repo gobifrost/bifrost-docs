@@ -94,6 +94,56 @@ describe("Bifrost Docs write access and confirmations", () => {
     renderApp("/");
     await screen.findByRole("heading", { name: "Dashboard" });
     expect(document.querySelector("header[data-logo]")).toHaveAttribute("data-logo", "none");
+    expect(document.querySelectorAll("header[data-logo]")).toHaveLength(1);
+  });
+
+  it("keeps the catalog focused on records without platform-access boilerplate or duplicate descriptions", async () => {
+    renderApp("/org/org-1/documents");
+    await screen.findByRole("heading", { name: "Documents" });
+    expect(screen.queryByText("Tenant access is enforced by Bifrost.")).not.toBeInTheDocument();
+    expect(screen.queryByText("Source documentation imported from IT Glue.")).not.toBeInTheDocument();
+    expect(screen.getAllByText("Runbooks, guides, and organization documentation.")).toHaveLength(1);
+  });
+
+  it("shows grouped bulk actions only after selecting records", async () => {
+    mocks.viewer = { is_superuser: true, roles: [] };
+    mocks.query.mockImplementation(async (table: string) => table === "docs-documents"
+      ? { documents: [{ id: "native-document", data: { name: "Native runbook", source_system: "bifrost", archived: false } }], total: 1 }
+      : { documents: [], total: 0 });
+    renderApp("/org/org-1/documents");
+    await screen.findByRole("checkbox", { name: "Select row native-document" });
+    expect(screen.queryByRole("button", { name: "Archive selected" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Move selected" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select row native-document" }));
+    const actions = screen.getByRole("group", { name: "Selected record actions" });
+    expect(within(actions).getByRole("button", { name: "Archive selected" })).toBeEnabled();
+    expect(within(actions).getByRole("button", { name: "Move selected" })).toBeEnabled();
+  });
+
+  it("warns about imported-field replacement when editing rather than while reading", async () => {
+    mocks.viewer = { is_superuser: true, roles: [] };
+    mocks.get.mockResolvedValue({ id: "config-1", data: { name: "Edge firewall", source_system: "itglue", organization_id: "org-1" } });
+    renderApp("/org/org-1/configurations/config-1");
+    await screen.findByRole("heading", { name: "Edge firewall" });
+    expect(screen.queryByText(/Your edits remain available until/)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(within(screen.getByRole("dialog", { name: "Edit Configuration" })).getByText(/Your edits remain available until/)).toBeInTheDocument();
+  });
+
+  it.each(["/org/org-1/documents/document-1", "/org/org-1/documents/new"])("preserves document navigation while working at %s", async (path) => {
+    mocks.viewer = { is_superuser: true, roles: [] };
+    renderApp(path);
+    await screen.findByRole("heading", { name: path.endsWith("new") ? "New draft" : "Draft runbook" });
+    expect(screen.getByRole("complementary", { name: "Document folders" })).toBeInTheDocument();
+    expect(screen.getByRole("separator", { name: "Resize document navigation" })).toBeInTheDocument();
+  });
+
+  it("offers a compact record-type picker that changes the queried catalog", async () => {
+    renderApp("/browse");
+    const picker = await screen.findByRole("combobox", { name: "Record type" });
+    fireEvent.change(picker, { target: { value: "configurations" } });
+    await screen.findByRole("table", { name: "Configurations" });
+    expect(mocks.query).toHaveBeenCalledWith("docs-configurations", expect.any(Object));
   });
 
   it("keeps browsing available to readers while hiding write controls", async () => {
@@ -242,20 +292,20 @@ describe("Bifrost Docs write access and confirmations", () => {
 
     renderApp("/org/org-1/documents/new");
     await screen.findByRole("combobox", { name: "Document folder" });
-    await waitFor(() => expect(events).toHaveLength(1));
+    await waitFor(() => expect(events).toHaveLength(2));
     events[0]({ type: "subscribed" });
 
-    await waitFor(() => expect(mocks.query.mock.calls.filter(([table]) => table === "docs-document-folders")).toHaveLength(2));
-    expect(mocks.subscribe).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mocks.query.mock.calls.filter(([table]) => table === "docs-document-folders")).toHaveLength(3));
+    expect(mocks.subscribe).toHaveBeenCalledTimes(2);
     expect(mocks.unsubscribe).not.toHaveBeenCalled();
   });
 
   it("clears a prior organization table ID before the replacement scope snapshot resolves", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
-    let resolveSecondScope!: (result: unknown) => void;
+    const resolveSecondScope: Array<(result: unknown) => void> = [];
     mocks.query.mockImplementation((table: string, options?: { where?: { organization_id?: string } }) => {
       if (table !== "docs-document-folders") return Promise.resolve({ documents: [], total: 0 });
-      if (options?.where?.organization_id === "org-b") return new Promise((resolve) => { resolveSecondScope = resolve; });
+      if (options?.where?.organization_id === "org-b") return new Promise((resolve) => { resolveSecondScope.push(resolve); });
       return Promise.resolve({ table_id: "folders-canonical-uuid", documents: [{ id: "folder-a", data: { name: "A runbooks", organization_id: "org-a" } }], total: 1 });
     });
     const view = render(<MemoryRouter initialEntries={["/org/org-a/documents/new"]}><RouteChange to={null} /><App /></MemoryRouter>);
@@ -263,21 +313,20 @@ describe("Bifrost Docs write access and confirmations", () => {
     await waitFor(() => expect(mocks.subscribe).toHaveBeenCalledWith("folders-canonical-uuid", { eq: [{ row: "organization_id" }, "org-a"] }, expect.any(Function), expect.any(Function)));
 
     view.rerender(<MemoryRouter initialEntries={["/org/org-a/documents/new"]}><RouteChange to="/org/org-b/documents/new" /><App /></MemoryRouter>);
-    await waitFor(() => expect(mocks.unsubscribe).toHaveBeenCalledTimes(1));
-    expect(mocks.subscribe).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mocks.unsubscribe).toHaveBeenCalledTimes(2));
+    expect(mocks.subscribe).toHaveBeenCalledTimes(2);
 
-    resolveSecondScope({ table_id: "folders-canonical-uuid", documents: [{ id: "folder-b", data: { name: "B runbooks", organization_id: "org-b" } }], total: 1 });
+    resolveSecondScope.forEach(resolve => resolve({ table_id: "folders-canonical-uuid", documents: [{ id: "folder-b", data: { name: "B runbooks", organization_id: "org-b" } }], total: 1 }));
     await waitFor(() => expect(mocks.subscribe).toHaveBeenCalledWith("folders-canonical-uuid", { eq: [{ row: "organization_id" }, "org-b"] }, expect.any(Function), expect.any(Function)));
   });
 
-  it("renders the dashboard with quick links and counts", async () => {    mocks.query.mockImplementation(async () => ({ documents: [], total: 7 }));
+  it("renders the original dashboard guidance before any recent visits", async () => {
     renderApp("/");
-
     await screen.findByRole("heading", { name: "Dashboard" });
     const main = screen.getByRole("main");
-    const { getByRole, getAllByText } = within(main);
-    expect(getByRole("link", { name: /Documents/ })).toHaveAttribute("href", "/browse?type=documents");
-    expect(getAllByText("7")[0]).toBeInTheDocument();
+    expect(within(main).getByText("Welcome to Bifrost Docs.")).toBeInTheDocument();
+    expect(within(main).getByRole("link", { name: "Browse organizations" })).toBeInTheDocument();
+    expect(within(main).queryByText("Total documents")).not.toBeInTheDocument();
   });
 
   it("filters documents by folder from the folder tree", async () => {    mocks.query.mockImplementation(async (table: string) => {

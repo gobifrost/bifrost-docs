@@ -1,10 +1,11 @@
+// Declare Tailwind's layer order before components import their canonical CSS.
+import "./index.css";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router-dom";
 import { BifrostProvider } from "bifrost";
 
 import App from "./App";
-import "./index.css";
 
 export interface BifrostAppBootstrap {
   basename: string;
@@ -63,4 +64,3 @@ if (import.meta.env.DEV) {
     theme: document.documentElement.classList.contains("dark") ? "dark" : "light",
   });
 }
-

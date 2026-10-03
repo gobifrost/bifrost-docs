@@ -21,14 +21,14 @@ export type CatalogEntry = {
 };
 
 export const catalogEntries: CatalogEntry[] = [
-  { kind: "documents", label: "Documents", singular: "Document", table: "docs-documents", description: "Source documentation imported from IT Glue.", searchField: "name", searchLabel: "document name", sourceUrl: true },
-  { kind: "passwords", label: "Password metadata", singular: "Password metadata", table: "docs-passwords", description: "Metadata only. Protected values stay in IT Glue.", searchField: "name", searchLabel: "record name", sourceUrl: true },
+  { kind: "documents", label: "Documents", singular: "Document", table: "docs-documents", description: "Runbooks, guides, and organization documentation.", searchField: "name", searchLabel: "document name", sourceUrl: true },
+  { kind: "passwords", label: "Password metadata", singular: "Password metadata", table: "docs-passwords", description: "Usernames, categories, and source links. Secret values stay in the source vault.", searchField: "name", searchLabel: "record name", sourceUrl: true },
   { kind: "configurations", label: "Configurations", singular: "Configuration", table: "docs-configurations", description: "Systems and asset configuration records.", searchField: "name", searchLabel: "configuration name" },
   { kind: "locations", label: "Locations", singular: "Location", table: "docs-locations", description: "Physical and virtual location records.", searchField: "name", searchLabel: "location name" },
-  { kind: "flexible-asset-types", label: "Flexible asset types", singular: "Flexible asset type", table: "docs-flexible-asset-types", description: "Source-defined flexible asset type and field definitions.", searchField: "name", searchLabel: "asset type name" },
-  { kind: "flexible-assets", label: "Flexible assets", singular: "Flexible asset", table: "docs-flexible-assets", description: "Source-defined asset records and safe traits.", searchField: "name", searchLabel: "asset name" },
-  { kind: "document-folders", label: "Document folders", singular: "Document folder", table: "docs-document-folders", description: "The imported document folder hierarchy.", searchField: "name", searchLabel: "folder name", folder: true },
-  { kind: "password-folders", label: "Password folders", singular: "Password folder", table: "docs-password-folders", description: "The imported password folder hierarchy.", searchField: "name", searchLabel: "folder name", folder: true },
+  { kind: "flexible-asset-types", label: "Flexible asset types", singular: "Flexible asset type", table: "docs-flexible-asset-types", description: "Custom asset types and field definitions.", searchField: "name", searchLabel: "asset type name" },
+  { kind: "flexible-assets", label: "Flexible assets", singular: "Flexible asset", table: "docs-flexible-assets", description: "Structured documentation organized by asset type.", searchField: "name", searchLabel: "asset name" },
+  { kind: "document-folders", label: "Document folders", singular: "Document folder", table: "docs-document-folders", description: "Folders for organizing documents.", searchField: "name", searchLabel: "folder name", folder: true },
+  { kind: "password-folders", label: "Password folders", singular: "Password folder", table: "docs-password-folders", description: "Folders for organizing password metadata.", searchField: "name", searchLabel: "folder name", folder: true },
 ];
 
 export function catalogEntry(kind: CatalogKind): CatalogEntry {
