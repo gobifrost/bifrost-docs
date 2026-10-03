@@ -58,6 +58,7 @@ function useCoreCounts(organizationId: string) {
       tables.query as TableQuery,
       CORE_TABLES.map(({ kind, table }) => ({ key: kind, table })),
       organizationId ? { organization_id: organizationId } : undefined,
+      { isCurrent: () => active },
     )
       .then((next) => { if (active) { setCounts(next.counts); setTableIds(next.tableIds); setTableScope(scope); setSnapshotScope(scope); setLoading(false); } })
       .catch((failure: unknown) => { if (active) { setCounts({}); setTableIds([]); setTableScope(""); setSnapshotScope(""); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); } });

@@ -54,6 +54,7 @@ function useGlobalCounts(organizationId: string) {
       tables.query as TableQuery,
       PRIMARY_GLOBAL_KINDS.map((kind) => ({ key: kind, table: catalogEntry(kind).table })),
       organizationId ? { organization_id: organizationId } : undefined,
+      { isCurrent: () => active },
     ).then((next) => {
       if (active) { setTotals(next.counts); setTableIds(next.tableIds); setLoading(false); }
     }).catch((failure: unknown) => {
@@ -108,6 +109,7 @@ function useGlobalTypedCards(organizationId: string) {
           ...configurationNames.map((name) => ({ key: `configuration:${name}`, table: "docs-configurations", where: { configuration_type_name: name } })),
         ],
         organizationId ? { organization_id: organizationId } : undefined,
+        { isCurrent: () => active },
       );
       if (!active) return;
       setState({

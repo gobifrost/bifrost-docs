@@ -60,6 +60,8 @@ export function AssetTypeGrid({ onSelect }: { onSelect: (typeId: string) => void
             table: "docs-flexible-assets",
             where: { flexible_asset_type_id: row.id, ...(organizationId ? { organization_id: organizationId } : {}) },
           })),
+          undefined,
+          { isCurrent: () => active },
         );
         if (!active) return;
         setTableIds([typeTableId, ...counts.tableIds].filter((id): id is string => Boolean(id)));
