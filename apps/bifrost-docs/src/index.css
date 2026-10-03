@@ -255,10 +255,6 @@ dd { margin: 7px 0 0; overflow-wrap: anywhere; }
 .related-items li strong, .related-items li small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .related-items li small { color: var(--bf-muted); }
 .related-items li a { color: var(--bf-primary); font-size: .84rem; font-weight: 650; text-decoration: none; white-space: nowrap; }
-.provenance { display: flex; gap: 10px; padding: 14px 0; color: var(--bf-muted); font-size: .85rem; }
-.provenance svg { color: var(--bf-primary); }
-.provenance strong, .provenance span { display: block; }
-.provenance span { margin-top: 3px; overflow-wrap: anywhere; }
 
 .migration-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
 .operation-panel { display: grid; gap: 18px; }

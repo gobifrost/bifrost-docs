@@ -130,6 +130,29 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(within(screen.getByRole("dialog", { name: "Edit Configuration" })).getByText(/Your edits remain available until/)).toBeInTheDocument();
   });
 
+  it("keeps imported record details focused on the record and its source link", async () => {
+    mocks.viewer = { is_superuser: true, roles: [] };
+    mocks.get.mockResolvedValue({ id: "config-1", data: { name: "Edge firewall", source_system: "itglue", source_id: "source-42", source_url: "https://example.invalid/configuration", organization_id: "org-1" } });
+    renderApp("/org/org-1/configurations/config-1");
+    await screen.findByRole("heading", { name: "Edge firewall" });
+    expect(screen.queryByText("IT Glue source")).not.toBeInTheDocument();
+    expect(screen.queryByText("Source provenance")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Bifrost record config-1/)).not.toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open source" })).toHaveAttribute("href", "https://example.invalid/configuration");
+    expect(screen.getByText("No related items yet.")).toBeInTheDocument();
+  });
+
+  it("describes a native record deletion without an unrelated source-sync warning", async () => {
+    mocks.viewer = { is_superuser: true, roles: [] };
+    mocks.get.mockResolvedValue({ id: "config-1", data: { name: "Native firewall", source_system: "bifrost", organization_id: "org-1" } });
+    renderApp("/org/org-1/configurations/config-1");
+    await screen.findByRole("heading", { name: "Native firewall" });
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    const dialog = screen.getByRole("dialog", { name: "Delete Configuration?" });
+    expect(within(dialog).getByText("This removes the record from Bifrost Docs.")).toBeInTheDocument();
+    expect(within(dialog).queryByText(/IT Glue/)).not.toBeInTheDocument();
+  });
+
   it.each(["/org/org-1/documents/document-1", "/org/org-1/documents/new"])("preserves document navigation while working at %s", async (path) => {
     mocks.viewer = { is_superuser: true, roles: [] };
     renderApp(path);
