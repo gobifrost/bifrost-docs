@@ -224,8 +224,6 @@ main { min-width: 0; min-height: 0; }
 .record-heading { display: flex; align-items: start; justify-content: space-between; gap: 24px; }
 .detail-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .record-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; color: var(--bf-muted); font-size: .9rem; }
-.source-link { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--bf-line); border-radius: var(--bf-radius-control); color: var(--bf-ink); padding: 9px 12px; font-weight: 650; text-decoration: none; white-space: nowrap; }
-.source-link:hover { border-color: var(--bf-primary); color: var(--bf-primary); }
 .source-unavailable { color: var(--bf-muted); font-size: .85rem; }
 .record-content, .operation-panel { padding: 20px; border: 1px solid var(--bf-line); border-radius: var(--bf-radius-surface); background: var(--bf-paper); }
 .record-content h2, .operation-panel h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 16px; font-size: 1.1rem; }
