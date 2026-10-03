@@ -6,6 +6,27 @@ import { BfDataTable } from "./BfDataTable";
 afterEach(cleanup);
 
 describe("BfDataTable row navigation", () => {
+  it("reserves a minimum width for every data column when dynamic field hints exceed the table width", () => {
+    render(<BfDataTable
+      rows={[{ id: "asset-1", name: "Core switch", type: "Network", rack: "A-01", serial: "ABC-123", owner: "Infrastructure", updated: "Today" }]}
+      columns={[
+        { id: "name", header: "Name", accessor: "name" },
+        { id: "type", header: "Type", accessor: "type", width: "20%" },
+        { id: "rack", header: "Rack", accessor: "rack", width: "18%" },
+        { id: "serial", header: "Serial", accessor: "serial", width: "18%" },
+        { id: "owner", header: "Owner", accessor: "owner", width: "18%" },
+        { id: "updated", header: "Updated", accessor: "updated", width: "18%" },
+      ]}
+      getRowId={(row) => row.id}
+      selection="multiple"
+      ariaLabel="Flexible assets"
+    />);
+
+    const table = screen.getByRole("table", { name: "Flexible assets" });
+    expect(table.classList.contains("bds-data-table__table")).toBe(true);
+    expect(table.closest(".bds-data-table")?.getAttribute("style")).toContain("--bds-data-table-min-width: max(100%, 906px)");
+  });
+
   it("exposes an accessible first-cell action without changing table row semantics", () => {
     const open = vi.fn();
     render(<BfDataTable

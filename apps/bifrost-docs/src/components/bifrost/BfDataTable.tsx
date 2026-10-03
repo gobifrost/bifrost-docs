@@ -1,4 +1,5 @@
 import "./components.css";
+import "./BfDataTable.css";
 import { useMemo, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronsUpDown, RotateCcw } from "lucide-react";
 import { BfButton } from "./BfButton";
@@ -66,6 +67,9 @@ export interface BfDataTableProps<Row> {
   minWidth?: string;
   className?: string;
 }
+
+const DATA_COLUMN_MIN_WIDTH = 144;
+const SELECTION_COLUMN_WIDTH = 42;
 
 function readCell<Row>(column: BfDataColumn<Row>, row: Row): ReactNode {
   if (column.cell) return column.cell(row);
@@ -164,12 +168,14 @@ export function BfDataTable<Row>({
   const rangeStart = pagination && pagination.total ? (pagination.page - 1) * pagination.pageSize + 1 : 0;
   const rangeEnd = pagination ? Math.min(pagination.page * pagination.pageSize, pagination.total) : rows.length;
   const columnCount = columns.length + (selection !== "none" ? 1 : 0);
+  const minimumTableWidth = columns.length * DATA_COLUMN_MIN_WIDTH + (selection === "none" ? 0 : SELECTION_COLUMN_WIDTH);
+  const resolvedMinWidth = `max(${minWidth}, ${minimumTableWidth}px)`;
 
   return (
-    <section className={`bds-data-table ${className}`.trim()} style={{ "--bds-data-table-min-width": minWidth } as CSSProperties}>
+    <section className={`bds-data-table ${className}`.trim()} style={{ "--bds-data-table-min-width": resolvedMinWidth } as CSSProperties}>
       {toolbar && <div className="bds-data-table__toolbar">{toolbar}</div>}
       <div className="bds-data-table__scroller" style={{ maxHeight }}>
-        <table aria-label={ariaLabel} aria-busy={loading || undefined}>
+        <table className="bds-data-table__table" aria-label={ariaLabel} aria-busy={loading || undefined}>
           {caption && <caption>{caption}</caption>}
           <thead className={stickyHeader ? "is-sticky" : ""}>
             <tr>
