@@ -755,7 +755,7 @@ async def docs_migration_resume(
         )
     await _update_run(
         run_id,
-        {"status": "queued", "cancel_requested": False, "completed_at": None, "last_error": None},
+        {"status": "queued", "execution_id": None, "cancel_requested": False, "completed_at": None, "last_error": None},
     )
     execution_id = await workflows.execute(RUN_REF, input_data={"run_id": run_id})
     await _update_run(run_id, {"execution_id": execution_id})
@@ -811,6 +811,9 @@ async def docs_migration_retry_failures(run_id: str) -> dict[str, Any]:
         run_id,
         {
             "status": "queued",
+            # A status refresh must not treat the previous stopped worker as
+            # the owner while the replacement dispatch is still in flight.
+            "execution_id": None,
             "cancel_requested": False,
             "cursors": _retry_cursors_after_failures(run.get("cursors") or {}, retry_items),
             "reconciliation_counts": _retry_cursors_after_failures(

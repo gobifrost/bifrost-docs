@@ -48,3 +48,36 @@ async def test_status_of_old_failed_worker_cannot_overwrite_concurrent_resume(mo
     assert result['run']['execution_id'] == 'worker-new'
     assert result['run']['status'] == 'queued'
     write.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize('action_name', ['docs_migration_resume', 'docs_migration_retry_failures'])
+async def test_queue_transition_does_not_reconcile_the_previous_worker_as_the_new_dispatch(monkeypatch, action_name):
+    run = {'status': 'interrupted', 'execution_id': 'stopped-worker', 'cursors': {'saved': 12}}
+    monkeypatch.setattr(migration, '_require_migration_operator', lambda: None)
+    monkeypatch.setattr(migration, '_get_run', AsyncMock(side_effect=lambda _: (SimpleNamespace(id='run'), dict(run))))
+    monkeypatch.setattr(migration.tables, 'query', AsyncMock(return_value=SimpleNamespace(documents=[])))
+    old_worker = AsyncMock(return_value=SimpleNamespace(status='Failed'))
+    monkeypatch.setattr(migration.workflows, 'get', old_worker)
+
+    async def update(_run_id, changes):
+        run.update(changes)
+        return dict(run)
+
+    monkeypatch.setattr(migration, '_update_run', update)
+
+    async def dispatch(*_args, **_kwargs):
+        # The status page can refresh while the queue request is in flight.
+        observed = await migration._reconcile_worker_status('run', dict(run))
+        assert observed['status'] == 'queued'
+        assert observed.get('execution_id') is None
+        old_worker.assert_not_called()
+        return 'new-worker'
+
+    monkeypatch.setattr(migration.workflows, 'execute', dispatch)
+    result = await getattr(migration, action_name)('run')
+    assert result['execution_id'] == 'new-worker'
+    assert run['execution_id'] == 'new-worker'
+    assert run['status'] == 'queued'
+    if action_name == 'docs_migration_resume':
+        assert run['cursors'] == {'saved': 12}
