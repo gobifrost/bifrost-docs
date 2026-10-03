@@ -38,6 +38,12 @@ describe("flexible asset field helpers", () => {
     });
   });
 
+  it("displays source tag references by record name without object coercion", () => {
+    expect(displayAssetValue({ type: "tag" }, { type: "Configurations", values: [{ id: 12, name: "Domain controller", "resource-url": "https://example.invalid/12" }, { id: 13, name: "Backup server" }] })).toBe("Domain controller, Backup server");
+    expect(displayAssetValue({ type: "tag" }, ["network", { id: 12, name: "Domain controller" }, null])).toBe("network, Domain controller");
+    expect(displayAssetValue({ type: "tag" }, { type: "Configurations", values: [{ id: 12 }] })).toBe("—");
+  });
+
   it("does not write protected traits and formats list values", () => {
     const normalized = safeAssetFields(fields);
     const existing = assetFieldDefaults(fields, {
