@@ -451,6 +451,22 @@ describe("Bifrost Docs write access and confirmations", () => {
     });
   });
 
+  it("shows matching records when searching from the flexible asset type grid", async () => {
+    mocks.query.mockImplementation(async (table: string) => {
+      if (table === "docs-flexible-asset-types") return { documents: [{ id: "type-1", data: { name: "Endpoints", fields: [] } }], total: 1 };
+      if (table === "docs-flexible-assets") return { documents: [{ id: "router-1", data: { name: "Matching Router", organization_id: "org-1", flexible_asset_type_id: "type-1" } }], total: 1 };
+      return { documents: [], total: 0 };
+    });
+    renderApp("/browse?type=flexible-assets");
+    await screen.findByRole("button", { name: /Endpoints/ });
+    fireEvent.change(screen.getByLabelText("Search flexible assets"), { target: { value: "Router" } });
+    const results = await screen.findByRole("table", { name: "Flexible assets" });
+    expect(within(results).getByText("Matching Router")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    await screen.findByRole("button", { name: /Endpoints/ });
+    expect(screen.queryByRole("table", { name: "Flexible assets" })).not.toBeInTheDocument();
+  });
+
   it("confirms a selected document archive before invoking the native-only bulk workflow", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Administrator"] };
     mocks.query.mockImplementation(async (table: string) => table === "docs-documents"
