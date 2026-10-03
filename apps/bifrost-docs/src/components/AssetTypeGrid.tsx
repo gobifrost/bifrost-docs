@@ -7,13 +7,14 @@ import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
 import { Skeleton } from "@/components/ui/skeleton";
-import { loadTableCountsSnapshot, queryAllPages, type TableQuery } from "@/lib/table-query";
+import { loadTableCountsSnapshot, type TableQuery } from "@/lib/table-query";
+import { loadGlobalAssetTypeGroups } from "@/lib/global-asset-types";
 import { useTableInvalidations, useTableInvalidation } from "@/lib/table-realtime";
 
 export type AssetTypeSummary = { id: string; name: string; fields: number; assets: number };
 
-function fieldCount(data: Record<string, unknown>): number {
-  return Array.isArray(data.fields) ? data.fields.length : 0;
+function fieldCount(fields: unknown): number {
+  return Array.isArray(fields) ? fields.length : 0;
 }
 
 /** Card grid of flexible asset types, mirroring the original assets index. */
@@ -40,25 +41,25 @@ export function AssetTypeGrid({ onSelect }: { onSelect: (typeId: string) => void
       if (typeof result.table_id === "string") typeTableId = result.table_id;
       return result;
     };
-    queryAllPages(
+    loadGlobalAssetTypeGroups(
       queryTypes,
-      "docs-flexible-asset-types",
-      { order_by: "name", order_dir: "asc", where: organizationId ? { organization_id: organizationId } : undefined },
+      organizationId,
       { isCurrent: () => active },
     )
       .then(async (documents) => {
         if (!active || documents === null) return;
-        const rows = documents.map((doc) => ({
-          id: doc.id,
-          name: typeof doc.data?.name === "string" && doc.data.name ? doc.data.name : doc.id,
-          fields: fieldCount(doc.data ?? {}),
-        })).sort((left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id));
+        const rows = documents.map((group) => ({
+          id: group.id,
+          name: group.name,
+          fields: fieldCount(group.fields),
+          typeIds: group.typeIds,
+        }));
         const counts = await loadTableCountsSnapshot(
           tables.query as TableQuery,
           rows.map((row) => ({
             key: row.id,
             table: "docs-flexible-assets",
-            where: { flexible_asset_type_id: row.id, ...(organizationId ? { organization_id: organizationId } : {}) },
+            where: { flexible_asset_type_id: organizationId ? row.id : { in: row.typeIds }, ...(organizationId ? { organization_id: organizationId } : {}) },
           })),
           undefined,
           { isCurrent: () => active },

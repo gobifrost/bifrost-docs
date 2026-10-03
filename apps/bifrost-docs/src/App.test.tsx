@@ -427,21 +427,26 @@ describe("Bifrost Docs write access and confirmations", () => {
     ));
   });
 
-  it("shows flexible asset type cards before choosing a type", async () => {
+  it("opens every visible imported copy when choosing a global flexible asset type", async () => {
     mocks.query.mockImplementation(async (table: string) => {
       if (table === "docs-flexible-asset-types") {
-        return { documents: [{ id: "type-1", data: { name: "Active Directory", fields: [] } }], total: 1 };
+        return { documents: [
+          { id: "type-1", data: { name: "Active Directory", fields: [], source_system: "itglue", source_id: "shared-1", organization_id: "org-1" } },
+          { id: "type-2", data: { name: "Active Directory", fields: [], source_system: "itglue", source_id: "shared-1", organization_id: "org-2" } },
+        ], total: 2 };
       }
       return { documents: [], total: 0 };
     });
     renderApp("/browse?type=flexible-assets");
 
     await screen.findByText("Active Directory");
+    expect(screen.getAllByRole("button", { name: /Active Directory/ })).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: /Active Directory/ }));
+    await screen.findByRole("table", { name: "Global Flexible assets" });
     await waitFor(() => {
       expect(mocks.query).toHaveBeenCalledWith(
         "docs-flexible-assets",
-        expect.objectContaining({ where: expect.objectContaining({ flexible_asset_type_id: "type-1" }) }),
+        expect.objectContaining({ where: expect.objectContaining({ flexible_asset_type_id: { in: ["type-1", "type-2"] } }) }),
       );
     });
   });

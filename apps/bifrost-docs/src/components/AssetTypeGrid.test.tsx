@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -14,9 +14,24 @@ function queryResult(table: string, options: Record<string, unknown>) {
   throw new Error(`unexpected ${table} ${JSON.stringify(options)}`);
 }
 
-afterEach(() => { mocks.query.mockReset(); mocks.get.mockReset(); mocks.subscribe.mockReset(); mocks.organizationId = "org-a"; });
+afterEach(() => { cleanup(); mocks.query.mockReset(); mocks.get.mockReset(); mocks.subscribe.mockReset(); mocks.organizationId = "org-a"; });
 
 describe("asset type realtime data", () => {
+  it("counts each shared imported type once across a provider's organization copies", async () => {
+    mocks.organizationId = "";
+    const copies = Array.from({ length: 88 }, (_, index) => ({ id: `copy-${index}`, data: { name: "Endpoints", source_system: "itglue", source_id: "source-7", organization_id: `org-${index}`, fields: ["hostname"] } }));
+    mocks.query.mockImplementation(async (table: string, options: Record<string, unknown>) => {
+      if (table === "docs-flexible-asset-types") return { table_id: "types-uuid", documents: copies, total: copies.length };
+      return { table_id: "assets-uuid", documents: [], total: 1537 };
+    });
+    mocks.subscribe.mockReturnValue(vi.fn());
+    render(<AssetTypeGrid onSelect={vi.fn()} />);
+    expect(await screen.findAllByRole("button", { name: /Endpoints/ })).toHaveLength(1);
+    expect(screen.getByText("1,537")).toBeInTheDocument();
+    expect(mocks.query.mock.calls.filter(([table]) => table === "docs-flexible-assets")).toHaveLength(1);
+    expect(mocks.query).toHaveBeenCalledWith("docs-flexible-assets", expect.objectContaining({ where: { flexible_asset_type_id: { in: copies.map(row => row.id) } } }));
+  });
+
   it("subscribes using canonical scoped type and asset UUIDs", async () => {
     mocks.query.mockImplementation(queryResult);
     mocks.subscribe.mockReturnValue(vi.fn());
