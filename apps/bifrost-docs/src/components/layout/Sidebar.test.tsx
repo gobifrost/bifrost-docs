@@ -37,7 +37,7 @@ describe("Sidebar realtime data", () => {
     });
     const originalMatchMedia = window.matchMedia;
     Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
-    render(<MemoryRouter><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} isAdmin={false} /></MemoryRouter>);
+    render(<MemoryRouter><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} isAdmin={false} onSearchClick={vi.fn()} /></MemoryRouter>);
 
     await waitFor(() => expect(mocks.subscribe).toHaveBeenCalledWith("asset-types-uuid", { eq: [{ row: "organization_id" }, "org-a"] }, expect.any(Function), expect.any(Function)));
     const initialCalls = mocks.query.mock.calls.length;
@@ -56,7 +56,7 @@ describe("Sidebar realtime data", () => {
     mocks.subscribe.mockReturnValue(vi.fn());
     const originalMatchMedia = window.matchMedia;
     Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
-    render(<MemoryRouter><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} isAdmin={false} /></MemoryRouter>);
+    render(<MemoryRouter><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} isAdmin={false} onSearchClick={vi.fn()} /></MemoryRouter>);
 
     await waitFor(() => expect(screen.getAllByRole("link", { name: "Endpoints" })).toHaveLength(1));
     expect(screen.getByRole("link", { name: "Endpoints" })).toHaveAttribute("href", "/global/assets/type-a");
@@ -71,11 +71,11 @@ describe("Sidebar realtime data", () => {
       configurable: true,
       value: () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
     });
-    render(<MemoryRouter><Sidebar isMobileMenuOpen setIsMobileMenuOpen={vi.fn()} isAdmin={false} /></MemoryRouter>);
+    render(<MemoryRouter><Sidebar isMobileMenuOpen setIsMobileMenuOpen={vi.fn()} isAdmin={false} onSearchClick={vi.fn()} /></MemoryRouter>);
 
     await waitFor(() => expect(document.querySelector("aside")).not.toBeNull());
     const sidebar = document.querySelector("aside") as HTMLElement;
-    expect(sidebar).toHaveClass("relative", "w-full", "min-w-0");
+    expect(sidebar).toHaveClass("docs-shell__sidebar", "docs-shell__sidebar--dialog");
     expect(sidebar).not.toHaveClass("fixed", "w-64");
     Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia });
   });
@@ -96,7 +96,7 @@ describe("Sidebar realtime data", () => {
     });
     const originalMatchMedia = window.matchMedia;
     Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
-    render(<MemoryRouter><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} isAdmin={false} /></MemoryRouter>);
+    render(<MemoryRouter><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} isAdmin={false} onSearchClick={vi.fn()} /></MemoryRouter>);
 
     await screen.findByRole("link", { name: "Endpoints" });
     deferTypeRefresh = true;

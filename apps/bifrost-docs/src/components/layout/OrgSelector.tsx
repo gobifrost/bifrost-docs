@@ -19,12 +19,12 @@ export function OrgSelector() {
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button variant="outline" role="combobox" aria-expanded={open} className="w-36 sm:w-52 justify-between" disabled={loading}>
+        <Button variant="outline" role="combobox" aria-expanded={open} className="docs-shell__org-trigger" disabled={loading}>
           <span className="truncate">{selected ? selected.name : organizationId ? "Organization" : "Global View"}</span>
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-64 p-2" align="start">
+      <PopoverContent className="docs-shell__org-popover p-2" align="end">
         <input
           type="search"
           value={search}

@@ -9,6 +9,7 @@ import {
   MapPin,
   PanelLeft,
   PanelLeftClose,
+  Search,
   Server,
   X,
 } from "lucide-react";
@@ -27,6 +28,8 @@ import { loadGlobalAssetTypeGroups } from "@/lib/global-asset-types";
 import { useTableInvalidations } from "@/lib/table-realtime";
 import { useDocsOrganizations } from "./useDocsOrganizations";
 import { useSidebarCollapse } from "./useSidebarCollapse";
+import { BifrostSignature } from "./BifrostSignature";
+import { RecentDropdown } from "./RecentDropdown";
 import { ChevronDown } from "lucide-react";
 
 type SidebarCounts = Record<string, number>;
@@ -119,6 +122,8 @@ function NavItem({
   const linkContent = (
     <NavLink
       to={href}
+      data-sidebar-nav-item
+      data-active={active || undefined}
       aria-current={active ? "page" : undefined}
       aria-label={name}
       onClick={onClick}
@@ -175,7 +180,7 @@ function NavSection({
   if (isCollapsed) return <div className="space-y-0.5">{children}</div>;
   return (
     <Collapsible open={isOpen} onOpenChange={setIsOpen}>
-      <CollapsibleTrigger className="flex items-center justify-between w-full px-3 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider hover:text-sidebar-foreground transition-colors">
+      <CollapsibleTrigger data-sidebar-section className="flex items-center justify-between w-full text-xs font-semibold uppercase hover:text-sidebar-foreground transition-colors">
         <span>{title}</span>
         <ChevronDown className={cn("h-3.5 w-3.5 transition-transform duration-200", isOpen ? "rotate-0" : "-rotate-90")} />
       </CollapsibleTrigger>
@@ -203,10 +208,12 @@ export function Sidebar({
   isMobileMenuOpen,
   setIsMobileMenuOpen,
   isAdmin,
+  onSearchClick,
 }: {
   isMobileMenuOpen: boolean;
   setIsMobileMenuOpen: (open: boolean) => void;
   isAdmin: boolean;
+  onSearchClick: () => void;
 }) {
   const { isCollapsed: desktopCollapsed, toggle } = useSidebarCollapse();
   const [isMobile, setIsMobile] = useState(() => typeof window.matchMedia === "function" ? !window.matchMedia("(min-width: 1024px)").matches : false);
@@ -228,35 +235,39 @@ export function Sidebar({
   const navigation = (
       <aside
         className={cn(
-          "z-50 min-w-0 bg-sidebar border-r border-sidebar-border flex flex-col",
+          "docs-shell__sidebar",
           isMobile
-            ? "relative h-full w-full translate-x-0"
-            : [
-              "fixed lg:static inset-y-0 left-0 transition-all duration-300 lg:translate-x-0",
-              isMobileMenuOpen ? "translate-x-0 w-64" : "-translate-x-full w-64",
-              isCollapsed ? "lg:w-16" : "lg:w-64",
-            ],
+            ? "docs-shell__sidebar--dialog"
+            : undefined,
         )}
+        data-collapsed={isCollapsed || undefined}
       >
-        <div className={cn("h-16 flex items-center border-b border-sidebar-border", isCollapsed ? "justify-center px-2" : "justify-between px-4")}>
-          {!isCollapsed && (
-            <NavLink to="/" className="flex min-h-10 items-center gap-2 text-sm font-semibold text-sidebar-foreground">
-              Bifrost Docs
-            </NavLink>
-          )}
-          <Button variant="ghost" size="icon" className="lg:hidden" onClick={closeMobileMenu} aria-label="Close navigation">
+        <div className="docs-shell__rail-top">
+          <NavLink to="/" className="docs-shell__rail-brand" aria-label="Bifrost Docs home" onClick={closeMobileMenu}>
+            <BifrostSignature product="Docs" />
+          </NavLink>
+          <div className="docs-shell__rail-controls" aria-label="Catalog tools">
+            <Button variant="ghost" className="docs-shell__rail-control" onClick={() => { closeMobileMenu(); onSearchClick(); }} aria-label="Search catalog">
+              <Search aria-hidden="true" />
+              {!isCollapsed && <span>Search catalog</span>}
+            </Button>
+            <RecentDropdown collapsed={isCollapsed} onNavigate={closeMobileMenu} />
+          </div>
+        </div>
+        <div className="docs-shell__rail-actions">
+          <Button variant="ghost" size="icon" className="docs-shell__rail-close lg:hidden" onClick={closeMobileMenu} aria-label="Close navigation">
             <X className="h-5 w-5" />
           </Button>
           <Tooltip delayDuration={0}>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon" className="hidden lg:flex h-8 w-8" onClick={toggle} aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!isCollapsed}>
+              <Button variant="ghost" size="icon-sm" className="docs-shell__rail-toggle hidden lg:flex" onClick={toggle} aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!isCollapsed}>
                 {isCollapsed ? <PanelLeft className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
               </Button>
             </TooltipTrigger>
             <TooltipContent side="right" sideOffset={8}>{isCollapsed ? "Expand sidebar" : "Collapse sidebar"}</TooltipContent>
           </Tooltip>
         </div>
-        <nav className={cn("flex-1 overflow-y-auto", isCollapsed ? "p-2" : "p-4")}>
+        <nav className="docs-shell__sidebar-nav" aria-label="Documentation navigation">
           {loading ? (
             <SidebarSkeleton />
           ) : (

@@ -1,75 +1,34 @@
-import { useEffect, useState } from "react";
-import { NavLink } from "react-router-dom";
-import { Menu, Search } from "lucide-react";
-import { cn } from "@/lib/ds-utils";
+import { BifrostHeader } from "bifrost";
+import { Menu } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SearchDialog } from "./SearchDialog";
 import { OrgSelector } from "./OrgSelector";
-import { RecentDropdown } from "./RecentDropdown";
 
 export function Header({
   onMobileMenuToggle,
-  showMobileToggle,
+  searchOpen,
+  onSearchOpenChange,
 }: {
   onMobileMenuToggle: () => void;
-  showMobileToggle: boolean;
+  searchOpen: boolean;
+  onSearchOpenChange: (open: boolean) => void;
 }) {
-  const [searchOpen, setSearchOpen] = useState(false);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        setSearchOpen(true);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, []);
-
   return (
-    <header className="h-16 border-b border-border bg-background flex items-center justify-between px-4 lg:px-6 shrink-0">
-      <div className="flex items-center gap-2 sm:gap-4 min-w-0">
-        {showMobileToggle && (
-          <Button variant="ghost" size="icon" className="lg:hidden" onClick={onMobileMenuToggle} aria-label="Open navigation">
-            <Menu className="h-5 w-5" />
-          </Button>
+    <>
+      <BifrostHeader
+        className="docs-shell__header"
+        title="Docs"
+        logo={null}
+        action={(
+          <div className="docs-shell__header-action">
+            <Button variant="ghost" size="icon" className="docs-shell__menu-button" onClick={onMobileMenuToggle} aria-label="Open navigation">
+              <Menu className="h-5 w-5" />
+            </Button>
+            <OrgSelector />
+          </div>
         )}
-        <OrgSelector />
-        <nav className="hidden md:flex items-center gap-1 ml-4" aria-label="Primary">
-          <NavLink
-            to="/"
-            end
-            className={({ isActive }) =>
-              cn(
-                "px-3 py-2 text-sm font-medium rounded-md transition-colors",
-                isActive ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground hover:bg-muted",
-              )
-            }
-          >
-            Dashboard
-          </NavLink>
-        </nav>
-      </div>
-      <div className="flex items-center gap-2">
-        <Button
-          variant="outline"
-          size="sm"
-          className="hidden sm:flex items-center gap-2 text-muted-foreground hover:text-foreground"
-          onClick={() => setSearchOpen(true)}
-        >
-          <Search className="h-4 w-4" />
-          <span>Search...</span>
-          <kbd className="pointer-events-none ml-2 inline-flex h-5 select-none items-center gap-1 rounded border bg-muted px-1.5 font-mono text-[10px] font-medium text-muted-foreground">
-            <span className="text-xs">⌘</span>K
-          </kbd>
-        </Button>
-        <Button variant="ghost" size="icon" className="sm:hidden" onClick={() => setSearchOpen(true)} aria-label="Search">
-          <Search className="h-5 w-5" />
-        </Button>
-        <RecentDropdown />
-      </div>
-      <SearchDialog open={searchOpen} onOpenChange={setSearchOpen} />
-    </header>
+      />
+      <SearchDialog open={searchOpen} onOpenChange={onSearchOpenChange} />
+    </>
   );
 }
