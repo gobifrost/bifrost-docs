@@ -1829,6 +1829,9 @@ async def test_legacy_html_transfer_failure_quarantines_prior_attachment_but_cur
         ("locations", "locations"),
         ("document", "documents"),
         ("documents", "documents"),
+        ("document/folder", "document_folders"),
+        ("document-folder", "document_folders"),
+        ("document_folders", "document_folders"),
         ("flexible_asset", "flexible_assets"),
         ("flexible-assets", "flexible_assets"),
         ("password", "passwords"),
@@ -1921,6 +1924,67 @@ def _related_source_map(target_org_id: str, source_org_id: str) -> SimpleNamespa
             "destination_id": destination_id,
         },
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mapping_is_current", [True, False])
+async def test_related_document_folder_uses_verified_mapping_and_preserves_raw_type(
+    monkeypatch, mapping_is_current
+) -> None:
+    written: list[dict] = []
+    folder_id = stable_id("org-target", "document_folders", "folder-9")
+    folder_map = SimpleNamespace(
+        id=source_map_id("org-target", "document_folders", "folder-9"),
+        data={
+            "organization_id": "org-target",
+            "source_organization_id": "itglue-target",
+            "resource_type": "document_folders",
+            "source_id": "folder-9",
+            "destination_id": folder_id,
+        },
+    )
+
+    async def get(table, row_id):
+        if table == migration.MAP_TABLE:
+            assert row_id == source_map_id("org-parent", "document_folders", "folder-9")
+            return None
+        assert mapping_is_current
+        assert (table, row_id) == ("docs-document-folders", folder_id)
+        return SimpleNamespace(data={
+            "organization_id": "org-target", "source_system": "itglue", "source_id": "folder-9",
+        })
+
+    async def query(table, *, where, limit):
+        assert (table, where, limit) == (
+            migration.MAP_TABLE, {"resource_type": "document_folders", "source_id": "folder-9"}, 2,
+        )
+        return SimpleNamespace(documents=[folder_map])
+
+    async def list_mappings(*_args, **_kwargs):
+        return [SimpleNamespace(
+            organization_id="org-target",
+            entity_id="itglue-target" if mapping_is_current else "itglue-repointed",
+        )]
+
+    async def upsert(_table, _row_id, data):
+        written.append(data)
+
+    monkeypatch.setattr(migration.tables, "get", get)
+    monkeypatch.setattr(migration.tables, "query", query)
+    monkeypatch.setattr(migration.tables, "upsert", upsert)
+    monkeypatch.setattr(migration.integrations, "list_mappings", list_mappings)
+    source_item = {
+        "id": "related-folder",
+        "attributes": {"asset-type": "document/folder", "resource-id": "folder-9"},
+    }
+    await migration._store_related_items(
+        "org-parent", "documents", "parent-1", [source_item], "itglue-parent"
+    )
+
+    assert written[0]["organization_id"] == "org-parent"
+    assert written[0]["target_type"] == "document_folders"
+    assert written[0]["target_destination_id"] == (folder_id if mapping_is_current else None)
+    assert written[0]["raw"] == source_item
 
 
 @pytest.mark.asyncio
