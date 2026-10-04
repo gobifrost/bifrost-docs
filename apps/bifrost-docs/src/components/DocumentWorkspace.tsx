@@ -5,6 +5,7 @@ import { Button } from "./ui/button";
 import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog";
 import { DocumentSidebar } from "./DocumentSidebar";
 import { useDocsOrganizations } from "./layout/useDocsOrganizations";
+import { useDocumentNavigationState } from "./useDocumentNavigationState";
 import "./DocumentWorkspace.css";
 
 const WIDTH_KEY = "bifrost-docs-document-pane-width";
@@ -17,7 +18,8 @@ export function DocumentWorkspace({ children, canWrite, enabled = true, selected
   selectedFolderId?: string | null;
   onSelect?: (folderId: string | null) => void;
 }) {
-  const { organizationId } = useDocsOrganizations();
+  const { organizationId, viewerId } = useDocsOrganizations();
+  const navigationState = useDocumentNavigationState(organizationId, viewerId);
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
   const [compact, setCompact] = useState(() => typeof window !== "undefined" && window.innerWidth < 1024);
@@ -35,7 +37,7 @@ export function DocumentWorkspace({ children, canWrite, enabled = true, selected
     sync(); media.addEventListener("change", sync);
     return () => media.removeEventListener("change", sync);
   }, []);
-  useEffect(() => { setDrawerOpen(false); }, [organizationId, pathname, search, enabled]);
+  useEffect(() => { setDrawerOpen(false); }, [organizationId, viewerId, pathname, search, enabled]);
   useEffect(() => { try { localStorage.setItem(WIDTH_KEY, String(width)); } catch { /* optional layout preference */ } }, [width]);
 
   const hasNavigation = enabled && Boolean(organizationId);
@@ -44,7 +46,7 @@ export function DocumentWorkspace({ children, canWrite, enabled = true, selected
     else navigate(`/org/${encodeURIComponent(organizationId)}/documents${folderId ? `?folder=${encodeURIComponent(folderId)}` : ""}`);
     setDrawerOpen(false);
   }
-  const folders = <DocumentSidebar canWrite={canWrite} selectedFolderId={selectedFolderId} onSelect={chooseFolder} onNavigate={() => setDrawerOpen(false)} />;
+  const folders = <DocumentSidebar canWrite={canWrite} selectedFolderId={selectedFolderId} onSelect={chooseFolder} onNavigate={() => setDrawerOpen(false)} state={navigationState} />;
   return <div className={`document-workspace${hasNavigation && !compact ? " has-navigation" : ""}`} style={{ "--docs-document-pane-width": `${width}px` } as React.CSSProperties}>
     {hasNavigation && (compact ? <Dialog open={drawerOpen} onOpenChange={setDrawerOpen}>
       <DialogTrigger asChild><Button variant="ghost" className="document-workspace__browse"><FolderTree size={16} aria-hidden="true" />Browse folders</Button></DialogTrigger>

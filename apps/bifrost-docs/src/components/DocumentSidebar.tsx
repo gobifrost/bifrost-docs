@@ -10,6 +10,7 @@ import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
 import { documentMutationRefs } from "@/lib/editing";
 import { cn } from "@/lib/ds-utils";
 import { useTableInvalidations } from "@/lib/table-realtime";
+import { documentNavigationScope, useDocumentNavigationState, type DocumentNavigationState } from "./useDocumentNavigationState";
 import "./DocumentSidebar.css";
 
 export type FolderRow = { id: string; name: string; parentId: string; sourceSystem?: string };
@@ -94,20 +95,21 @@ function FolderItem({ node, rows, documents, depth, selectedId, filter, collapse
 
 function folderMatches(node: FolderNode, documents: DocumentRow[], filter: string): boolean { return node.name.toLowerCase().includes(filter) || docsFor(documents, node.id).some((document) => document.name.toLowerCase().includes(filter)) || node.children.some((child) => folderMatches(child, documents, filter)); }
 
-export function DocumentSidebar({ selectedFolderId, onSelect, canWrite = false, onNavigate }: { selectedFolderId: string | null; onSelect: (folderId: string | null) => void; canWrite?: boolean; onNavigate?: () => void }) {
+export function DocumentSidebar({ selectedFolderId, onSelect, canWrite = false, onNavigate, state }: { selectedFolderId: string | null; onSelect: (folderId: string | null) => void; canWrite?: boolean; onNavigate?: () => void; state?: DocumentNavigationState }) {
   const documentOpen = /\/documents\/[^/]+$/.test(useLocation().pathname);
   const scopedDocument = useMatch("/org/:orgId/documents/:id");
   const globalDocument = useMatch("/documents/:id");
   const activeDocumentId = scopedDocument?.params.id ?? globalDocument?.params.id ?? null;
-  const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set());
-  const navigate = useNavigate(); const folderMove = useWorkflowMutation("functions/folders.py::docs_move_document_folder"); const updateDocument = useWorkflowMutation(documentMutationRefs.update); const updateDraft = useWorkflowMutation("functions/authoring.py::docs_update_draft"); const { organizationId, selected } = useDocsOrganizations();
-  const [rows, setRows] = useState<FolderRow[]>([]); const [documents, setDocuments] = useState<DocumentRow[]>([]); const [loading, setLoading] = useState(true); const [error, setError] = useState(""); const [notice, setNotice] = useState(""); const [filter, setFilter] = useState(""); const [adding, setAdding] = useState(false); const [newName, setNewName] = useState(""); const [saving, setSaving] = useState(false); const [tableIds, setTableIds] = useState<string[]>([]); const [tableScope, setTableScope] = useState(""); const [realtimeRefresh, setRealtimeRefresh] = useState(0);
+  const navigate = useNavigate(); const folderMove = useWorkflowMutation("functions/folders.py::docs_move_document_folder"); const updateDocument = useWorkflowMutation(documentMutationRefs.update); const updateDraft = useWorkflowMutation("functions/authoring.py::docs_update_draft"); const { organizationId, selected, viewerId } = useDocsOrganizations();
+  const localState = useDocumentNavigationState(organizationId, viewerId);
+  const { filter, setFilter, collapsed, setCollapsed, revealSelection } = state ?? localState;
+  const [rows, setRows] = useState<FolderRow[]>([]); const [documents, setDocuments] = useState<DocumentRow[]>([]); const [loading, setLoading] = useState(true); const [error, setError] = useState(""); const [notice, setNotice] = useState(""); const [adding, setAdding] = useState(false); const [newName, setNewName] = useState(""); const [saving, setSaving] = useState(false); const [tableIds, setTableIds] = useState<string[]>([]); const [tableScope, setTableScope] = useState(""); const [realtimeRefresh, setRealtimeRefresh] = useState(0);
   const requestGeneration = useRef(0);
   const treeRef = useRef<HTMLDivElement>(null);
-  const scope = organizationId;
+  const scope = documentNavigationScope(organizationId, viewerId);
   useEffect(() => {
     requestGeneration.current += 1;
-    setRows([]); setDocuments([]); setTableIds([]); setTableScope(""); setCollapsed(new Set()); setFilter(""); setError(""); setNotice(""); setAdding(false); setNewName(""); setSaving(false); setLoading(Boolean(organizationId));
+    setRows([]); setDocuments([]); setTableIds([]); setTableScope(""); setError(""); setNotice(""); setAdding(false); setNewName(""); setSaving(false); setLoading(Boolean(organizationId));
   }, [scope, organizationId]);
   const load = useCallback(async () => {
     const generation = ++requestGeneration.current;
@@ -140,12 +142,9 @@ export function DocumentSidebar({ selectedFolderId, onSelect, canWrite = false, 
     return JSON.stringify(path);
   }, [rows, activeFolderId]);
   useEffect(() => {
-    const path = new Set<string>(JSON.parse(revealPath));
-    setCollapsed((previous) => {
-      if (![...previous].some((id) => path.has(id))) return previous;
-      return new Set([...previous].filter((id) => !path.has(id)));
-    });
-  }, [revealPath, activeDocumentId, selectedFolderId, scope]);
+    if (tableScope !== scope) return;
+    revealSelection(JSON.stringify([activeDocumentId, selectedFolderId, revealPath]), new Set<string>(JSON.parse(revealPath)));
+  }, [revealPath, activeDocumentId, selectedFolderId, scope, tableScope, revealSelection]);
   function toggleFolder(id: string) {
     setCollapsed((previous) => { const next = new Set(previous); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   }
