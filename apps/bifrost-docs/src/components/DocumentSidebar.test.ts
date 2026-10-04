@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { createElement, Fragment } from "react";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildFolderTree, canMoveFolder, DocumentSidebar } from "./DocumentSidebar";
@@ -8,6 +8,8 @@ import { buildFolderTree, canMoveFolder, DocumentSidebar } from "./DocumentSideb
 const mocks = vi.hoisted(() => ({
   query: vi.fn(),
   mutate: vi.fn(),
+  invalidate: () => {},
+  accessLost: () => {},
   organization: { organizationId: "org-acme", selected: { id: "org-acme", name: "Acme" } as { id: string; name: string } | null },
 }));
 
@@ -20,6 +22,13 @@ vi.mock("bifrost", () => ({
 
 vi.mock("@/components/layout/useDocsOrganizations", () => ({
   useDocsOrganizations: () => mocks.organization,
+}));
+
+vi.mock("@/lib/table-realtime", () => ({
+  useTableInvalidations: (_ids: string[], _scope: string | null, invalidate: () => void, accessLost: () => void) => {
+    mocks.invalidate = invalidate;
+    mocks.accessLost = accessLost;
+  },
 }));
 
 const folders = [
@@ -288,6 +297,44 @@ describe("DocumentSidebar document navigation", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: "Rename folder" }));
 
     expect(screen.getByLabelText("Rename Runbooks")).toBeInTheDocument();
+  });
+
+  it("preserves an unsaved folder rename through pending and completed background refresh", async () => {
+    mockDocumentTree();
+    renderSidebar();
+    await screen.findByRole("button", { name: "Runbooks" });
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Runbooks" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename folder" }));
+    const editor = screen.getByRole("textbox", { name: "Rename Runbooks" });
+    fireEvent.change(editor, { target: { value: "Unsaved folder name" } });
+    const pending: Array<() => void> = [];
+    mocks.query.mockImplementation((table: string) => new Promise(resolve => pending.push(() => resolve({ documents: table === "docs-document-folders" ? folders : documents }))));
+
+    act(() => mocks.invalidate());
+    await waitFor(() => expect(pending).toHaveLength(2));
+    expect(screen.getByLabelText("Document tree")).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("textbox", { name: "Rename Runbooks" })).toBe(editor);
+    expect(editor).toHaveValue("Unsaved folder name");
+    expect(screen.getByRole("button", { name: "Wi-Fi setup" })).toBeInTheDocument();
+    await act(async () => { pending.forEach(resolve => resolve()); });
+    expect(screen.getByLabelText("Document tree")).toHaveAttribute("aria-busy", "false");
+    expect(screen.getByRole("textbox", { name: "Rename Runbooks" })).toBe(editor);
+    expect(editor).toHaveValue("Unsaved folder name");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("textbox", { name: "Rename Runbooks" })).not.toBeInTheDocument();
+    expect(mocks.mutate).not.toHaveBeenCalled();
+  });
+
+  it("clears loaded folder names and open editors when subscription access is revoked", async () => {
+    mockDocumentTree();
+    renderSidebar();
+    await screen.findByRole("button", { name: "Runbooks" });
+    fireEvent.click(screen.getByRole("button", { name: "Actions for Runbooks" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Rename folder" }));
+    act(() => mocks.accessLost());
+    expect(screen.queryByRole("textbox", { name: "Rename Runbooks" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Runbooks" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Wi-Fi setup" })).not.toBeInTheDocument();
   });
 
   it("keeps folder creation in the compact top toolbar", async () => {
