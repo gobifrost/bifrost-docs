@@ -10,7 +10,7 @@ import { BfCombobox, BfMultiSelect, type BfComboboxOption } from "./components/b
 import { BfRadioGroup } from "./components/bifrost/BfSelection";
 import { BfChip } from "./components/bifrost/BfChip";
 import { BfSelect, BfTextField, BfTextarea } from "./components/bifrost/BfField";
-import { catalogEntries, catalogEntry, catalogSearchWhere, isCatalogKind, relatedRecordPath, type CatalogEntry, type CatalogKind } from "./lib/catalog";
+import { catalogEntries, catalogEntry, catalogSearchWhere, isCatalogKind, relatedRecordEntry, relatedRecordPath, type CatalogEntry, type CatalogKind } from "./lib/catalog";
 import { AppShell } from "./components/layout/AppShell";
 import { trackRecentRecord } from "./components/layout/recentRecords";
 import { AuditTrailPage } from "./pages/AuditTrailPage";
@@ -381,7 +381,7 @@ function useTaxonomyFilterOptions(organizationId: string, table: string) {
 }
 function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId }: { canWrite: boolean; isAdmin: boolean; forcedKind?: CatalogKind; forcedAssetTypeId?: string }) {
   const [params, setParams] = useSearchParams();
-  const { organizationId } = useDocsOrganizations();
+  const { organizationId, viewerId } = useDocsOrganizations();
   const { orgId: routeOrganizationId, typeId: routeAssetTypeId } = useParams<{ orgId: string; typeId: string }>();
   const scopedOrganizationId = routeOrganizationId ?? organizationId;
   const isScopedRoute = Boolean(routeOrganizationId);
@@ -488,10 +488,10 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId }: { c
         shared.push({ id: `trait-${field.key}`, header: field.name, accessor: (row) => displayAssetValue(field, typeof row.traits === "object" && row.traits !== null ? (row.traits as Record<string, unknown>)[field.key] : undefined), width: "18%" });
       }
     }
-    if (entry.folder) shared.push({ id: "parent", header: "Parent folder ID", accessor: (row) => asText(row.parent_id), width: "28%" });
+    if (entry.folder) shared.push({ id: "parent", header: "Parent folder", accessor: (row) => <FolderReference key={`${viewerId}:${entry.kind}:${row.parent_id}:${row.organization_id}`} kind={entry.kind === "password-folders" ? "password-folders" : "document-folders"} folderId={row.parent_id} organizationId={row.organization_id} emptyLabel="Top-level folder" />, width: "28%" });
     shared.push({ id: "updated", header: "Updated", accessor: (row) => timeLabel(row.source_updated_at ?? row.updated_at), sortable: true, sortValue: (row) => asText(row.source_updated_at ?? row.updated_at, ""), width: "18%" });
     return shared;
-  }, [entry.folder, entry.singular, kind, assetTypeNames, assetFields, documentFolderNames, documentFolders.loading]);
+  }, [entry.folder, entry.singular, kind, assetTypeNames, assetFields, documentFolderNames, documentFolders.loading, viewerId]);
   const canBulkArchive = isAdmin && kind === "documents";
   const canBulkMove = canWrite && kind === "documents" && Boolean(scopedOrganizationId);
   const canBulkToggle = canWrite && ["configurations", "locations", "flexible-assets"].includes(kind);
@@ -682,6 +682,26 @@ function RichContent({ html, headings, organizationId }: { html: string; heading
   if (!state.clean) return <p className="muted">Document content could not be prepared.</p>;
   return <div ref={ref} className="document-body rich-content" dangerouslySetInnerHTML={{ __html: state.clean }} />;
 }
+function useNamedRecordReference(entry: CatalogEntry | null, id: string | undefined, organizationId?: string) {
+  const record = useRecord(entry?.table ?? "docs-documents", entry ? id : undefined, 0, true, organizationId);
+  const matches = Boolean(entry && id && record.row?.id === id && (!organizationId || record.row.organization_id === organizationId));
+  return {
+    name: matches && !record.error ? asText(record.row!.name, `Untitled ${entry!.singular.toLowerCase()}`) : null,
+    loading: Boolean(entry && id && record.loading && !matches),
+    denied: Boolean(record.error && isDenied(record.error)),
+  };
+}
+
+function FolderReference({ kind, folderId, organizationId, emptyLabel = "No folder" }: { kind: "document-folders" | "password-folders"; folderId: unknown; organizationId: unknown; emptyLabel?: string }) {
+  const id = typeof folderId === "string" ? folderId.trim() : "";
+  const scope = typeof organizationId === "string" ? organizationId.trim() : "";
+  const target = useNamedRecordReference(catalogEntry(kind), scope && id ? id : undefined, scope);
+  if (!id) return <span>{emptyLabel}</span>;
+  if (target.loading) return <span className="muted">Loading folder…</span>;
+  return target.name ? <Link className="record-reference-link" to={`/${kind}/${encodeURIComponent(id)}`} title={target.name}>{target.name}</Link>
+    : <span className="muted">{target.denied ? "Restricted folder" : "Folder unavailable"}</span>;
+}
+
 function MetadataCard({ icon: Icon, title, fields }: { icon: React.ComponentType<{ size?: number | string; className?: string; ["aria-hidden"]?: boolean | "true" | "false" }>; title: string; fields: Array<[string, unknown]> }) {
   return <section className="record-content"><h2><Icon size={18} aria-hidden="true" />{title}</h2><div className="metadata-grid">{fields.map(([label, value]) => <dl key={label}><dt>{label}</dt><dd>{isValidElement(value) ? value : asText(value)}</dd></dl>)}</div></section>;
 }
@@ -699,11 +719,12 @@ function TraitValue({ value }: { value: unknown }) {
   return <>{JSON.stringify(value)}</>;
 }
 function Metadata({ entry, row, heading }: { entry: CatalogEntry; row: Row; heading?: React.ReactNode }) {
+  const { viewerId } = useDocsOrganizations();
   if (entry.kind === "documents") {
     const content = asText(row.rendered_content, asText(row.content, ""));
     return <article className="document-content" aria-label="Document content">{heading}{!content ? <p className="muted">No document content was returned by the source.</p> : looksLikeHtml(content) ? <RichContent html={content} headings={extractHeadings(content)} organizationId={asText(row.organization_id, "")} /> : <DocumentBody content={content} />}</article>;
   }
-  if (entry.kind === "passwords") return <><MetadataCard icon={KeyRound} title="Credentials" fields={[["Username", row.username], ["Category", row.category_name], ["Folder ID", row.folder_id]]} /><MetadataCard icon={Link2} title="Website" fields={[["URL", row.url]]} /><MetadataCard icon={ShieldCheck} title="Protected value" fields={[["Value", "Open this record in IT Glue to view protected values. They are not stored or revealed in Bifrost Docs."]]} /><RecordNotes row={row} /></>;
+  if (entry.kind === "passwords") return <><MetadataCard icon={KeyRound} title="Credentials" fields={[["Username", row.username], ["Category", row.category_name], ["Folder", <FolderReference key={`${viewerId}:${row.folder_id}:${row.organization_id}`} kind="password-folders" folderId={row.folder_id} organizationId={row.organization_id} />]]} /><MetadataCard icon={Link2} title="Website" fields={[["URL", row.url]]} /><MetadataCard icon={ShieldCheck} title="Protected value" fields={[["Value", "Open this record in IT Glue to view protected values. They are not stored or revealed in Bifrost Docs."]]} /><RecordNotes row={row} /></>;
   if (entry.kind === "configurations") return <><MetadataCard icon={Server} title="Hardware" fields={[["Hostname", row.hostname], ["Serial number", row.serial_number], ["Asset tag", row.asset_tag], ["Manufacturer", row.manufacturer_name ?? row.manufacturer], ["Model", row.model_name ?? row.model], ["Type", row.configuration_type_name], ["Status", row.configuration_status_name]]} /><MetadataCard icon={Network} title="Network" fields={[["IP address", row.ip_address ?? row.primary_ip], ["MAC address", row.mac_address], ["Interfaces", Array.isArray(row.interfaces) ? `${row.interfaces.length} imported interface${row.interfaces.length === 1 ? "" : "s"}` : "No interface data"]]} /><RecordNotes row={row} /></>;
   if (entry.kind === "locations") return <><MetadataCard icon={MapPin} title="Address" fields={[["Street", [asText(row.address_1, ""), asText(row.address_2, "")].filter(Boolean).join(", ")], ["City", row.city], ["Region", row.region], ["Postal code", row.postal_code], ["Country", row.country]]} /><MetadataCard icon={FileText} title="Contact" fields={[["Phone", row.phone]]} /><RecordNotes row={row} /></>;
   if (entry.kind === "flexible-assets") {
@@ -743,8 +764,8 @@ function Metadata({ entry, row, heading }: { entry: CatalogEntry; row: Row; head
       )) : <p className="muted">No field definitions returned.</p>}
     </>;
   }
-  const fields: Array<[string, unknown]> = [["Parent folder ID", row.parent_id], ["Hierarchy", Array.isArray(row.ancestor_ids) ? `${row.ancestor_ids.length} ancestor${row.ancestor_ids.length === 1 ? "" : "s"}` : "Top-level folder"], ["Restricted", row.restricted ? "Yes" : "No"]];
-  return <section className="metadata-grid" aria-label={`${entry.singular} metadata`}>{fields.map(([label, value]) => <dl key={label}><dt>{label}</dt><dd>{asText(value)}</dd></dl>)}</section>;
+  const fields: Array<[string, unknown]> = [["Parent folder", <FolderReference key={`${viewerId}:${entry.kind}:${row.parent_id}:${row.organization_id}`} kind={entry.kind === "password-folders" ? "password-folders" : "document-folders"} folderId={row.parent_id} organizationId={row.organization_id} emptyLabel="Top-level folder" />], ["Hierarchy", Array.isArray(row.ancestor_ids) ? `${row.ancestor_ids.length} ancestor${row.ancestor_ids.length === 1 ? "" : "s"}` : "Top-level folder"], ["Restricted", row.restricted ? "Yes" : "No"]];
+  return <section className="metadata-grid" aria-label={`${entry.singular} metadata`}>{fields.map(([label, value]) => <dl key={label}><dt>{label}</dt><dd>{isValidElement(value) ? value : asText(value)}</dd></dl>)}</section>;
 }
 
 function Attachments({ record: parentRecord, parentType, canAttach, canManage, isAdmin, presentation }: { record?: Row; parentType: NativeAttachmentParentType; canAttach: boolean; canManage: boolean; isAdmin: boolean; presentation?: "card" | "panel" }) {
@@ -831,11 +852,22 @@ function RelationshipEditor({ item, parentId, parentOrganizationId, sourceType, 
   return <SearchDialog open onOpenChange={(open) => { if (!open) onClose(); }} title={item ? "Edit related item" : "Add related item"} description="Search for an item to link to this record." organizationScope={parentOrganizationId} excludedRecord={{ id: parentId, kind: sourceType.replaceAll("_", "-") }} onSelect={save} />;
 }
 
+function RelatedItem({ item, canManage, removing, onEdit, onRemove }: { item: Row; canManage: boolean; removing: boolean; onEdit: () => void; onRemove: () => void }) {
+  const entry = relatedRecordEntry(item.target_type);
+  const id = typeof item.target_destination_id === "string" ? item.target_destination_id.trim() : "";
+  const target = useNamedRecordReference(entry, id || undefined);
+  const path = target.name ? relatedRecordPath(item.target_type, id) : null;
+  const kind = entry?.singular ?? "Related record";
+  const label = target.name ?? (target.loading ? `Loading ${kind.toLowerCase()}…` : target.denied ? `Restricted ${kind.toLowerCase()}` : `${kind} unavailable`);
+  return <li aria-busy={target.loading}><Network size={16} aria-hidden="true" /><div><strong>{path ? <Link className="related-item__name" to={path} title={label}>{label}</Link> : label}</strong><small>{[kind, asText(item.relationship_type, "related")].join(" · ")}</small></div>{canManage ? <><BfButton variant="ghost" aria-label="Edit" title="Edit relationship" icon={<Pencil size={15} />} onClick={onEdit} /><BfButton variant="ghost" className="is-destructive" aria-label="Remove" title="Remove relationship" disabled={removing} icon={<Trash2 size={15} />} onClick={onRemove} /></> : null}</li>;
+}
+
 function RelatedItems({ parentId, parentOrganizationId, sourceType, canManage, presentation }: { parentId: string; parentOrganizationId: string; sourceType: string; canManage: boolean; presentation?: "card" | "panel" }) {
+  const { viewerId } = useDocsOrganizations();
   const [refreshKey, setRefreshKey] = useState(0); const [editor, setEditor] = useState<Row | "new" | null>(null); const [error, setError] = useState(""); const [removing, setRemoving] = useState(""); const [removalCandidate, setRemovalCandidate] = useState<Row | null>(null);
   const related = useRelatedRows("docs-relationships", { source_destination_id: parentId }, refreshKey, parentOrganizationId);
   async function remove(item: Row) { setRemoving(item.id); setError(""); try { await tables.delete("docs-relationships", item.id); setRefreshKey((value) => value + 1); return true; } catch (removeError) { setError(isDenied(removeError) ? "Your Bifrost role cannot remove related items." : errorText(removeError)); return false; } finally { setRemoving(""); } }
-  return <UtilityCard presentation={presentation} className="related-items" title="Related items" icon={<Link2 size={16} aria-hidden="true" />} actions={canManage ? <BfButton variant="ghost" aria-label="Add related item" title="Add related item" icon={<Plus size={15} />} onClick={() => setEditor("new")} /> : undefined}>{related.loading ? <p className="muted">Loading related items…</p> : related.error ? <BfAlert tone={isDenied(related.error) ? "warning" : "danger"} title={isDenied(related.error) ? "Related items are restricted" : "Related items could not load"}>{isDenied(related.error) ? "Your Bifrost role cannot view related-item mappings." : errorText(related.error)}</BfAlert> : related.rows.length ? <ul>{related.rows.map((item) => { const path = relatedRecordPath(item.target_type, item.target_destination_id); const label = `${asText(item.target_type, "Related record")} · ${asText(item.target_source_id)}`; return <li key={item.id}><Network size={16} aria-hidden="true" /><div><strong>{label}</strong><small>{asText(item.relationship_type, "related")}</small></div>{path ? <Link to={path} className={presentation === "panel" ? "bds-button bds-button--ghost related-item__open" : undefined} aria-label="Open record" title="Open record">{presentation === "panel" ? <ExternalLink size={15} aria-hidden="true" /> : "Open record"}</Link> : <span className="muted related-item__unavailable">Target not available in this app</span>}{canManage ? <><BfButton variant="ghost" aria-label="Edit" title="Edit relationship" icon={<Pencil size={15} />} onClick={() => setEditor(item)} /><BfButton variant="ghost" className="is-destructive" aria-label="Remove" title="Remove relationship" disabled={removing === item.id} icon={<Trash2 size={15} />} onClick={() => setRemovalCandidate(item)} /></> : null}</li>; })}</ul> : <p className="muted">No related items yet.</p>}{error && <BfAlert tone="danger" title="Relationship action failed">{error}</BfAlert>}{editor && canManage && <RelationshipEditor item={editor === "new" ? undefined : editor} parentId={parentId} parentOrganizationId={parentOrganizationId} sourceType={sourceType} onClose={() => setEditor(null)} onSaved={() => setRefreshKey((value) => value + 1)} />}{removalCandidate && <BfDialog open onOpenChange={(open) => { if (!open && removing !== removalCandidate.id) setRemovalCandidate(null); }} title="Remove related item?" description="This removes the relationship from Bifrost. Neither related record will be deleted." footer={<><BfButton variant="secondary" disabled={removing === removalCandidate.id} onClick={() => setRemovalCandidate(null)}>Cancel</BfButton><BfButton variant="danger" disabled={removing === removalCandidate.id} onClick={async () => { if (await remove(removalCandidate)) setRemovalCandidate(null); }}>{removing === removalCandidate.id ? "Removing" : "Remove relationship"}</BfButton></>}><p className="empty-copy">Remove the relationship to {asText(removalCandidate.target_type, "this related item")}?</p></BfDialog>}</UtilityCard>;
+  return <UtilityCard presentation={presentation} className="related-items" title="Related items" icon={<Link2 size={16} aria-hidden="true" />} actions={canManage ? <BfButton variant="ghost" aria-label="Add related item" title="Add related item" icon={<Plus size={15} />} onClick={() => setEditor("new")} /> : undefined}>{related.loading ? <p className="muted">Loading related items…</p> : related.error ? <BfAlert tone={isDenied(related.error) ? "warning" : "danger"} title={isDenied(related.error) ? "Related items are restricted" : "Related items could not load"}>{isDenied(related.error) ? "Your Bifrost role cannot view related-item mappings." : errorText(related.error)}</BfAlert> : related.rows.length ? <ul>{related.rows.map((item) => <RelatedItem key={`${viewerId}:${item.id}:${item.target_type}:${item.target_destination_id}`} item={item} canManage={canManage} removing={removing === item.id} onEdit={() => setEditor(item)} onRemove={() => setRemovalCandidate(item)} />)}</ul> : <p className="muted">No related items yet.</p>}{error && <BfAlert tone="danger" title="Relationship action failed">{error}</BfAlert>}{editor && canManage && <RelationshipEditor item={editor === "new" ? undefined : editor} parentId={parentId} parentOrganizationId={parentOrganizationId} sourceType={sourceType} onClose={() => setEditor(null)} onSaved={() => setRefreshKey((value) => value + 1)} />}{removalCandidate && <BfDialog open onOpenChange={(open) => { if (!open && removing !== removalCandidate.id) setRemovalCandidate(null); }} title="Remove related item?" description="This removes the relationship from Bifrost. Neither related record will be deleted." footer={<><BfButton variant="secondary" disabled={removing === removalCandidate.id} onClick={() => setRemovalCandidate(null)}>Cancel</BfButton><BfButton variant="danger" disabled={removing === removalCandidate.id} onClick={async () => { if (await remove(removalCandidate)) setRemovalCandidate(null); }}>{removing === removalCandidate.id ? "Removing" : "Remove relationship"}</BfButton></>}><p className="empty-copy">Remove the link to this {(relatedRecordEntry(removalCandidate.target_type)?.singular ?? "related item").toLowerCase()}?</p></BfDialog>}</UtilityCard>;
 }
 
 function ResourceDetail({ kind, isAdmin, canWrite }: { kind: CatalogKind; isAdmin: boolean; canWrite: boolean }) {

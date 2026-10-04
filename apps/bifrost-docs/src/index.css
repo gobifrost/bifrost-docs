@@ -268,7 +268,7 @@ main { min-width: 0; min-height: 0; }
 .document-tools__panel .utility-card { border: 0; padding: 0; background: transparent; }
 .document-tools__panel .bds-button { min-width: 32px; gap: 0; }
 .document-tools__panel .utility-card__heading { cursor: default; }
-.document-tools__panel .related-items li { grid-template-columns: auto minmax(0, 1fr) auto auto auto; gap: 4px; }
+.document-tools__panel .related-items li { grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 4px; }
 .document-tools__panel .related-items li .bds-button { width: 32px; padding-inline: 0; font-size: 12px; }
 .document-tools__panel .related-items li > a, .document-tools__panel .related-items li > .muted { grid-column: auto; justify-self: auto; }
 .document-tools__panel .related-item__unavailable { max-width: 80px; font-size: 11px; }
@@ -298,10 +298,13 @@ dd { margin: 7px 0 0; overflow-wrap: anywhere; }
 .attachments li strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .attachments small { overflow-wrap: anywhere; }
 .attachments small, .muted { color: var(--bf-muted); }
-.related-items li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 9px; align-items: center; padding: 10px 0; border-top: 1px solid var(--bf-line); }
+.related-items li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 9px; align-items: center; padding: 10px 0; border-top: 1px solid var(--bf-line); }
 .related-items li > div { display: grid; min-width: 0; gap: 3px; }
 .related-items li strong, .related-items li small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .related-items li small { color: var(--bf-muted); }
+.related-item__name { display: block; overflow: hidden; text-overflow: ellipsis; }
+.record-reference-link { display: inline-flex; align-items: center; min-width: 24px; min-height: 32px; color: var(--bf-primary); font-weight: 600; text-decoration: none; }
+.record-reference-link:hover, .record-reference-link:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
 .related-items li a { color: var(--bf-primary); font-size: .84rem; font-weight: 650; text-decoration: none; white-space: nowrap; }
 
 .migration-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }

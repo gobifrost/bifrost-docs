@@ -64,9 +64,14 @@ const relationshipRoutes: Record<string, CatalogKind> = {
   password_folders: "password-folders",
 };
 
-export function relatedRecordPath(type: unknown, id: unknown): string | null {
+export function relatedRecordEntry(type: unknown): CatalogEntry | null {
   const normalizedType = typeof type === "string" ? type.trim().toLowerCase() : "";
-  const normalizedId = typeof id === "string" ? id.trim() : "";
   const kind = relationshipRoutes[normalizedType];
-  return kind && normalizedId ? `/${kind}/${encodeURIComponent(normalizedId)}` : null;
+  return kind ? catalogEntry(kind) : null;
+}
+
+export function relatedRecordPath(type: unknown, id: unknown): string | null {
+  const entry = relatedRecordEntry(type);
+  const normalizedId = typeof id === "string" ? id.trim() : "";
+  return entry && normalizedId ? `/${entry.kind}/${encodeURIComponent(normalizedId)}` : null;
 }

@@ -204,7 +204,7 @@ describe("Bifrost Docs write access and confirmations", () => {
 
     await screen.findByRole("heading", { name: "Draft runbook" });
     fireEvent.click(screen.getByRole("button", { name: "Related items" }));
-    await screen.findByText("documents · related-1");
+    await screen.findByText("Document unavailable");
 
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
@@ -838,6 +838,75 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(searchCalls.every(([, options]) => options.where.organization_id === "org-1")).toBe(true);
   });
 
+  it("shows a related record's authorized name and links it without exposing source IDs", async () => {
+    mocks.query.mockImplementation(async (table: string) => table === "docs-relationships"
+      ? { documents: [{ id: "relationship-1", data: { target_type: "documents", target_source_id: "private-source-123", target_destination_id: "target-1", relationship_type: "related" } }], total: 1 }
+      : { documents: [], total: 0 });
+    mocks.get.mockImplementation(async (_table: string, id: string) => id === "target-1"
+      ? { id, data: { organization_id: "org-other", name: "Disaster recovery runbook" } }
+      : draft);
+    renderApp("/org/org-1/documents/document-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Related items" }));
+    const link = await screen.findByRole("link", { name: "Disaster recovery runbook" });
+    expect(link).toHaveAttribute("href", "/documents/target-1");
+    expect(mocks.get).toHaveBeenCalledWith("docs-documents", "target-1", undefined);
+    expect(screen.queryByText(/private-source-123/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("link", { name: "Open record" })).not.toBeInTheDocument();
+  });
+
+  it.each(["missing", "denied", "wrong-record"])("keeps a %s related target unavailable without using raw source names", async (state) => {
+    mocks.query.mockImplementation(async (table: string) => table === "docs-relationships"
+      ? { documents: [{ id: "relationship-1", data: { target_type: "documents", target_source_id: "private-source-123", target_destination_id: "target-1", raw: { attributes: { name: "Private source name" } } } }], total: 1 }
+      : { documents: [], total: 0 });
+    mocks.get.mockImplementation(async (_table: string, id: string) => {
+      if (id !== "target-1") return draft;
+      if (state === "denied") throw new Error("403 access denied");
+      return state === "missing" ? null : { id: "other-record", data: { organization_id: "org-other", name: "Wrong record name" } };
+    });
+    renderApp("/org/org-1/documents/document-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Related items" }));
+    const panel = await screen.findByRole("dialog", { name: "Related items" });
+    expect(await within(panel).findByText(state === "denied" ? "Restricted document" : "Document unavailable")).toBeVisible();
+    expect(within(panel).queryByRole("link")).not.toBeInTheDocument();
+    expect(within(panel).queryByText(/private-source-123|Private source name|Wrong record name/)).not.toBeInTheDocument();
+  });
+
+  it("shows parent folder names in the folder catalog without a raw-ID column", async () => {
+    mocks.query.mockImplementation(async (table: string) => table === "docs-document-folders"
+      ? { documents: [{ id: "folder-1", data: { organization_id: "org-1", name: "Runbooks", parent_id: "parent-folder-123" } }], total: 1 }
+      : { documents: [], total: 0 });
+    mocks.get.mockResolvedValue({ id: "parent-folder-123", data: { organization_id: "org-1", name: "Operations" } });
+    renderApp("/org/org-1/document-folders");
+    const table = await screen.findByRole("table", { name: "Document folders" });
+    expect(await within(table).findByRole("link", { name: "Operations" })).toHaveAttribute("href", "/document-folders/parent-folder-123");
+    expect(within(table).queryByText("parent-folder-123")).not.toBeInTheDocument();
+    expect(within(table).getByRole("columnheader", { name: "Parent folder" })).toBeVisible();
+  });
+
+  it("shows the named parent folder from a read scoped to the folder's organization", async () => {
+    mocks.get.mockImplementation(async (_table: string, id: string) => id === "folder-1"
+      ? { id, data: { organization_id: "org-1", name: "Runbooks", parent_id: "parent-folder-123" } }
+      : { id, data: { organization_id: "org-1", name: "Operations" } });
+    renderApp("/org/org-1/document-folders/folder-1");
+    const link = await screen.findByRole("link", { name: "Operations" });
+    expect(link).toHaveAttribute("href", "/document-folders/parent-folder-123");
+    expect(mocks.get).toHaveBeenCalledWith("docs-document-folders", "parent-folder-123", "org-1");
+    expect(screen.queryByText("parent-folder-123")).not.toBeInTheDocument();
+    expect(screen.queryByText("Parent folder ID")).not.toBeInTheDocument();
+  });
+
+  it.each(["missing", "denied", "wrong-organization"])("keeps a %s parent folder unavailable", async (state) => {
+    mocks.get.mockImplementation(async (_table: string, id: string) => {
+      if (id === "folder-1") return { id, data: { organization_id: "org-1", name: "Runbooks", parent_id: "private-parent-123" } };
+      if (state === "denied") throw new Error("403 access denied");
+      return state === "missing" ? null : { id, data: { organization_id: "org-other", name: "Foreign private folder" } };
+    });
+    renderApp("/org/org-1/document-folders/folder-1");
+    expect(await screen.findByText(state === "denied" ? "Restricted folder" : "Folder unavailable")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Foreign private folder" })).not.toBeInTheDocument();
+    expect(screen.queryByText("private-parent-123")).not.toBeInTheDocument();
+  });
+
   it("confirms relationship removal before deleting the mapping", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
     mocks.query.mockImplementation(async (table: string) => table === "docs-relationships"
@@ -846,7 +915,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     renderApp("/documents/document-1");
     fireEvent.click(await screen.findByRole("button", { name: "Related items" }));
 
-    const relationship = (await screen.findByText("documents · related-1")).closest("li");
+    const relationship = (await screen.findByText("Document unavailable")).closest("li");
     expect(relationship).not.toBeNull();
     fireEvent.click(within(relationship!).getByRole("button", { name: "Remove" }));
 
