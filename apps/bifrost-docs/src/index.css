@@ -171,6 +171,8 @@ main { min-width: 0; min-height: 0; }
 .detail-rail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-content: start; min-width: 0; }
 .settings-layout { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 20px; align-items: start; }
 .settings-nav { display: grid; gap: 2px; align-content: start; position: sticky; top: 0; }
+.settings-nav__links { display: grid; gap: 2px; }
+.settings-nav__compact { display: none; }
 .rich-editor { display: grid; gap: 0; border: 1px solid var(--bf-line); border-radius: var(--bf-radius-control); background: var(--bf-paper); overflow: hidden; }
 .rich-editor-label { padding: 10px 12px 0; color: var(--bf-ink); font-size: 12px; font-weight: 700; }
 .rich-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 6px 8px; border-bottom: 1px solid var(--bf-line); background: var(--bf-cool); }
@@ -330,6 +332,8 @@ dd { margin: 7px 0 0; overflow-wrap: anywhere; }
   .detail-actions { justify-content: flex-start; }
   .browse-toolbar, .catalog-controls, .migration-layout, .documents-layout, .detail-layout, .settings-layout { grid-template-columns: minmax(0, 1fr); }
   .settings-nav { position: static; }
+  .settings-nav__links { display: none; }
+  .settings-nav__compact { display: block; }
   .scope-note { max-width: none; }
 }
 @media (max-width: 560px) {

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { NavLink, Navigate, Route, Routes } from "react-router-dom";
+import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Layers, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { tables, useWorkflowMutation } from "bifrost";
 import { AssetTypeEditor, assetTypeDefaults, normalizeAssetTypeFields, safeAssetTypeFields, type AssetTypeValues } from "@/components/AssetTypeEditor";
@@ -59,5 +59,31 @@ function BackupSection() {
 }
 function UnknownSettingsSection() { return <BfAlert tone="warning" title="Unknown settings section">Choose one of the settings sections in the navigation.</BfAlert>; }
 
-function SettingsLayout() { return <div className="docs-page"><section className="page-heading"><div><p className="section-kicker">Administration</p><h1>Settings</h1><p>Taxonomy, knowledge, and recovery for Bifrost Docs.</p></div></section><div className="settings-layout"><nav aria-label="Settings sections" className="settings-nav">{SECTIONS.map((section) => <NavLink key={section.path} to={section.path} className={({ isActive }) => cn("block rounded-md px-3 py-2 text-sm font-medium transition-colors", isActive ? "bg-sidebar-accent text-sidebar-accent-foreground" : "text-muted-foreground hover:text-foreground hover:bg-muted")}>{section.label}</NavLink>)}</nav><div className="min-w-0"><Routes><Route index element={<Navigate to="configuration-types" replace />} /><Route path="configuration-types" element={<TaxonomySection kind="type" />} /><Route path="configuration-statuses" element={<TaxonomySection kind="status" />} /><Route path="custom-asset-types" element={<CustomAssetTypesSection />} /><Route path="knowledge" element={<KnowledgeSection />} /><Route path="backup" element={<BackupSection />} /><Route path="ai" element={<Navigate to="../knowledge" replace />} /><Route path="exports" element={<Navigate to="../backup" replace />} /><Route path="*" element={<UnknownSettingsSection />} /></Routes></div></div></div>; }
+function SettingsLayout() {
+  const { pathname } = useLocation();
+  const navigate = useNavigate();
+  const selectedSection = SECTIONS.find((section) => section.path === normalizeSettingsPath(pathname))?.path ?? "";
+  return <div className="docs-page">
+    <section className="page-heading"><div><p className="section-kicker">Administration</p><h1>Settings</h1><p>Taxonomy, knowledge, and recovery for Bifrost Docs.</p></div></section>
+    <div className="settings-layout">
+      <nav aria-label="Settings sections" className="settings-nav">
+        <div className="settings-nav__compact">
+          <BfSelect label="Settings section" value={selectedSection} onChange={(event) => { if (event.target.value) navigate(event.target.value); }} options={[...(!selectedSection ? [{ value: "", label: "Choose a section" }] : []), ...SECTIONS.map((section) => ({ value: section.path, label: section.label }))]} />
+        </div>
+        <div className="settings-nav__links">{SECTIONS.map((section) => <NavLink key={section.path} to={section.path} className={({ isActive }) => cn("block rounded-md px-3 py-2 text-sm font-medium transition-colors", isActive ? "bg-sidebar-accent text-sidebar-accent-foreground" : "text-muted-foreground hover:text-foreground hover:bg-muted")}>{section.label}</NavLink>)}</div>
+      </nav>
+      <div className="min-w-0"><Routes>
+        <Route index element={<Navigate to="configuration-types" replace />} />
+        <Route path="configuration-types" element={<TaxonomySection kind="type" />} />
+        <Route path="configuration-statuses" element={<TaxonomySection kind="status" />} />
+        <Route path="custom-asset-types" element={<CustomAssetTypesSection />} />
+        <Route path="knowledge" element={<KnowledgeSection />} />
+        <Route path="backup" element={<BackupSection />} />
+        <Route path="ai" element={<Navigate to="../knowledge" replace />} />
+        <Route path="exports" element={<Navigate to="../backup" replace />} />
+        <Route path="*" element={<UnknownSettingsSection />} />
+      </Routes></div>
+    </div>
+  </div>;
+}
 export function SettingsRoutes({ isAdmin }: { isAdmin: boolean }) { return isAdmin ? <SettingsLayout /> : <div className="route-state"><BfAlert tone="warning" title="Settings require administration access">A Bifrost Docs Administrator can manage taxonomy, knowledge, and recovery.</BfAlert></div>; }
