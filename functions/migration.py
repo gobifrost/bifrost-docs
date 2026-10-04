@@ -648,6 +648,25 @@ async def docs_migration_resolve_restrictions(finding_ids: list[str]) -> dict[st
     }
 
 
+@workflow(
+    name="docs_migration_diagnose_references",
+    description="Classify selected migrated document folders and related targets using read-only IT Glue source verification.",
+)
+async def docs_migration_diagnose_references(
+    document_ids: list[str] | None = None,
+    relationship_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """Verify up to 100 explicit references in the worker without returning source bodies."""
+    _require_migration_operator()
+    from modules.reference_diagnostics import diagnose_references
+
+    return await diagnose_references(
+        document_ids=document_ids or [], relationship_ids=relationship_ids or [],
+        tables=tables, integrations=integrations,
+        verify_mapping=_current_itglue_mapping, client_factory=ITGlueClient,
+    )
+
+
 @tool(
     name="docs_migration_preflight",
     description="List Bifrost organizations connected to IT Glue for a scoped documentation migration.",

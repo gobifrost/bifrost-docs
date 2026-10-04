@@ -324,3 +324,15 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
     timeout_seconds: 1800
+
+  b6cc5a80-fecd-4fd6-9aa6-ceeb92dbf020:
+    id: b6cc5a80-fecd-4fd6-9aa6-ceeb92dbf020
+    name: docs_migration_diagnose_references
+    path: functions/migration.py
+    function_name: docs_migration_diagnose_references
+    type: workflow
+    description: "Classify selected migrated document folders and related targets using read-only IT Glue source verification."
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
