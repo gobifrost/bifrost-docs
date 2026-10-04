@@ -311,7 +311,7 @@ dd { margin: 7px 0 0; overflow-wrap: anywhere; }
 .related-items li > div { display: grid; min-width: 0; gap: 3px; }
 .related-items li strong, .related-items li small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .related-items li small { color: var(--bf-muted); }
-.related-item__name { display: flex; align-items: center; min-height: 32px; overflow: hidden; text-overflow: ellipsis; }
+.related-item__name { display: block; min-height: 32px; line-height: 32px; overflow: hidden; text-overflow: ellipsis; }
 .record-reference-link { display: inline-flex; align-items: center; min-width: 24px; min-height: 32px; color: var(--bf-primary); font-weight: 600; text-decoration: none; }
 .record-reference-link:hover, .record-reference-link:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
 .audit-event summary { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; min-height: 32px; list-style: none; cursor: pointer; }
