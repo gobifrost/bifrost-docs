@@ -45,20 +45,20 @@
 .docs-shell__sidebar[data-collapsed="true"] .docs-shell__rail-toggle { position: static; }
 .docs-shell__main { grid-column: 2; grid-row: 2; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; padding: 32px 40px 56px; }
 @media (max-width: 1023px) { .docs-shell { grid-template-columns: minmax(0, 1fr); } .docs-shell__header { grid-column: 1; padding-inline: 12px !important; } .docs-shell__menu-button { display: inline-flex; } .docs-shell__sidebar { display: none; } .docs-shell__sidebar.docs-shell__sidebar--dialog { display: flex; position: relative; width: 100%; height: 100%; padding: 22px 16px 16px; border: 0; } .docs-shell__sidebar.docs-shell__sidebar--dialog .docs-shell__rail-close { position: absolute; top: 14px; right: 10px; } .docs-shell__main { grid-column: 1; padding: 28px 24px 48px; } }
-@media (max-width: 480px) { .docs-shell { grid-template-rows: 106px minmax(0, 1fr); } .docs-shell__header { height: 106px; align-items: flex-start !important; padding: 8px 12px !important; } .docs-shell__header > div:last-child { flex: 1 1 auto; flex-wrap: wrap !important; justify-content: flex-end !important; gap: 4px !important; } .docs-shell__header-action { order: 3; flex: 0 0 100%; justify-content: flex-end; } .docs-shell__header .bfh-trigger { padding: .35rem !important; } .docs-shell__header [aria-label="Account menu"] > span:nth-child(2), .docs-shell__header [aria-label="Account menu"] > svg { display: none; } .docs-shell__org-trigger { width: min(194px, calc(100vw - 80px)); min-height: 32px; font-size: 13px; } .docs-shell__main { padding: 20px 16px 40px; } }
-
+/* The SDK owns phone chrome and its menu. Keep app controls inside the
+   supplied action slot without rewriting the SDK's internal row or panel. */
 .docs-shell__header a { display: inline-flex; align-items: center; min-height: 32px; }
-@media (max-width: 480px) {
-  .docs-shell { grid-template-rows: 96px minmax(0, 1fr); }
-  .docs-shell__header { display: grid !important; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: 32px 40px; gap: 8px; height: 96px; align-items: center !important; }
-  .docs-shell__header > div:first-child { grid-column: 1; grid-row: 1; }
-  .docs-shell__header > div:last-child { display: contents !important; }
-  .docs-shell__header > div:last-child > button { grid-column: 2; grid-row: 1; }
-  .docs-shell__header > div:last-child > div:not(.docs-shell__header-action) { grid-column: 3; grid-row: 1; }
-  .docs-shell__header-action { grid-column: 1 / -1; grid-row: 2; width: 100%; }
-  .docs-shell__org-trigger { flex: 1; width: auto; min-width: 0; min-height: 40px; }
-  .docs-shell__menu-button { flex: none; width: 40px; height: 40px; }
+@media (max-width: 639.98px) {
+  .docs-shell__header { justify-content: center; }
+  .docs-shell__header .bfh-trigger,
+  .docs-shell__header .bfh-item { min-height: 44px; }
+  .docs-shell__header .bfh-trigger { min-width: 44px !important; }
+  .docs-shell__header [role="dialog"][aria-label="Menu"] { background: var(--bf-paper) !important; border-color: var(--bf-line) !important; }
+  .docs-shell__header-action { width: 100%; }
+  .docs-shell__org-trigger { flex: 1; width: auto; min-width: 0; min-height: 44px; font-size: 14px; }
+  .docs-shell__menu-button { flex: none; width: 44px; height: 44px; }
 }
+@media (max-width: 480px) { .docs-shell__main { padding: 20px 16px 40px; } }
 
 .docs-shell__main:has(.document-workspace.has-navigation) { padding: 20px 24px 40px; }
 @media (max-width: 480px) { .docs-shell__main:has(.document-workspace.has-navigation) { padding: 16px; } }
