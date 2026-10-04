@@ -1,7 +1,7 @@
 import "@testing-library/jest-dom/vitest";
 import { createElement, Fragment } from "react";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, useLocation } from "react-router-dom";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildFolderTree, canMoveFolder, DocumentSidebar } from "./DocumentSidebar";
 
@@ -46,7 +46,11 @@ function renderSidebar() {
 
 function LocationProbe() {
   const location = useLocation();
-  return createElement("output", { "data-testid": "location" }, location.pathname);
+  const navigate = useNavigate();
+  return createElement(Fragment, null,
+    createElement("output", { "data-testid": "location" }, location.pathname),
+    createElement("button", { onClick: () => navigate("/org/org-acme/documents/document-wifi") }, "Open nested document directly"),
+  );
 }
 
 afterEach(() => {
@@ -140,6 +144,78 @@ describe("DocumentSidebar document navigation", () => {
     renderSidebar();
 
     expect(await screen.findByRole("button", { name: "Wi-Fi setup" })).toBeInTheDocument();
+  });
+
+  it("reveals matching documents through collapsed ancestors and restores the previous collapse after filtering", async () => {
+    mockDocumentTree();
+    renderSidebar();
+    fireEvent.click(await screen.findByRole("button", { name: "Collapse Runbooks" }));
+
+    fireEvent.change(screen.getByLabelText("Filter documents"), { target: { value: "wi-fi" } });
+    expect(screen.getByRole("button", { name: "Wi-Fi setup" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Network runbook" })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Filter documents"), { target: { value: "" } });
+    expect(screen.getByRole("button", { name: "Expand Runbooks" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Wi-Fi setup" })).not.toBeInTheDocument();
+  });
+
+  it("filters unrelated nested branches while keeping a matching folder's entire subtree available", async () => {
+    mocks.query.mockImplementation((table: string) => Promise.resolve({
+      documents: table === "docs-document-folders"
+        ? [...folders, { id: "folder-archive", data: { name: "Archive", parent_id: "folder-runbooks" } }]
+        : documents,
+    }));
+    renderSidebar();
+    await screen.findByRole("button", { name: "Archive" });
+
+    fireEvent.change(screen.getByLabelText("Filter documents"), { target: { value: "wi-fi" } });
+    expect(screen.getByRole("button", { name: "Network" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Archive" })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Filter documents"), { target: { value: "runbooks" } });
+    expect(screen.getByRole("button", { name: "Network runbook" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Wi-Fi setup" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Archive" })).toBeInTheDocument();
+  });
+
+  it("preserves a child's collapsed state when its parent closes and reopens", async () => {
+    mockDocumentTree();
+    renderSidebar();
+    fireEvent.click(await screen.findByRole("button", { name: "Collapse Network" }));
+    fireEvent.click(screen.getByRole("button", { name: "Collapse Runbooks" }));
+    fireEvent.click(screen.getByRole("button", { name: "Expand Runbooks" }));
+
+    expect(screen.getByRole("button", { name: "Expand Network" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Wi-Fi setup" })).not.toBeInTheDocument();
+  });
+
+  it("reveals the active document's ancestors after navigation outside the tree", async () => {
+    mockDocumentTree();
+    renderSidebar();
+    fireEvent.click(await screen.findByRole("button", { name: "Collapse Network" }));
+    fireEvent.click(screen.getByRole("button", { name: "Collapse Runbooks" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open nested document directly" }));
+
+    expect(await screen.findByRole("button", { name: "Wi-Fi setup" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("button", { name: "Collapse Runbooks" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "Collapse Network" })).toHaveAttribute("aria-expanded", "true");
+    // Manual collapse still works while that document remains active.
+    fireEvent.click(screen.getByRole("button", { name: "Collapse Runbooks" }));
+    expect(screen.queryByRole("button", { name: "Wi-Fi setup" })).not.toBeInTheDocument();
+  });
+
+  it("shows an explicit empty result when no folder or document matches the filter", async () => {
+    mockDocumentTree();
+    renderSidebar();
+    await screen.findByRole("button", { name: "Runbooks" });
+    fireEvent.change(screen.getByLabelText("Filter documents"), { target: { value: "no matching title" } });
+
+    const tree = within(screen.getByLabelText("Document tree"));
+    expect(tree.getByRole("status")).toHaveTextContent("No folders or documents match.");
+    fireEvent.change(screen.getByLabelText("Filter documents"), { target: { value: "" } });
+    expect(tree.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Wi-Fi setup" })).toBeInTheDocument();
   });
 
   it("opens an organization-scoped document route from the sidebar", async () => {
