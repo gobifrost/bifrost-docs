@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useNavigate } from "react-router-dom";
 import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -211,6 +211,62 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(screen.queryByRole("button", { name: "Add related item" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Attachments" })).toBeInTheDocument();
+  });
+
+  it("keeps the reader and open inspector mounted during background record refresh", async () => {
+    let finishRefresh: ((result: unknown) => void) | undefined;
+    mocks.get.mockResolvedValueOnce({ ...draft, table_id: "documents-canonical-uuid" })
+      .mockImplementation(() => new Promise(resolve => { finishRefresh = resolve; }));
+    renderApp("/org/org-1/documents/document-1");
+    await screen.findByRole("heading", { name: "Draft runbook" });
+    await waitFor(() => expect(mocks.subscribe).toHaveBeenCalledWith("documents-canonical-uuid", expect.anything(), expect.any(Function), expect.any(Function)));
+    fireEvent.click(screen.getByRole("button", { name: "Attachments" }));
+    const inspector = await screen.findByRole("dialog", { name: "Attachments" });
+    const onEvent = mocks.subscribe.mock.calls.find(([table]) => table === "documents-canonical-uuid")![2];
+    act(() => onEvent({ type: "subscribed" }));
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2));
+
+    expect(screen.getByRole("heading", { name: "Draft runbook" })).toBeVisible();
+    expect(screen.getByRole("dialog", { name: "Attachments" })).toBe(inspector);
+    await act(async () => finishRefresh!({ ...draft, table_id: "documents-canonical-uuid", data: { ...draft.data, name: "Updated runbook" } }));
+    expect(await screen.findByRole("heading", { name: "Updated runbook" })).toBeVisible();
+    expect(screen.getByRole("dialog", { name: "Attachments" })).toBe(inspector);
+  });
+
+  it("clears the reader and inspector when record subscription access is revoked", async () => {
+    let rejectRefresh: ((error: Error) => void) | undefined;
+    mocks.get.mockResolvedValueOnce({ ...draft, table_id: "documents-canonical-uuid" })
+      .mockImplementation(() => new Promise((_resolve, reject) => { rejectRefresh = reject; }));
+    renderApp("/org/org-1/documents/document-1");
+    await screen.findByRole("heading", { name: "Draft runbook" });
+    await waitFor(() => expect(mocks.subscribe).toHaveBeenCalledWith("documents-canonical-uuid", expect.anything(), expect.any(Function), expect.any(Function)));
+    fireEvent.click(screen.getByRole("button", { name: "Attachments" }));
+    await screen.findByRole("dialog", { name: "Attachments" });
+    const onEvent = mocks.subscribe.mock.calls.find(([table]) => table === "documents-canonical-uuid")![2];
+    act(() => onEvent({ type: "subscription_revoked" }));
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2));
+
+    expect(screen.queryByRole("heading", { name: "Draft runbook" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Attachments" })).not.toBeInTheDocument();
+    await act(async () => rejectRefresh!(new Error("403 access denied")));
+    expect(await screen.findByText("Record access denied")).toBeVisible();
+  });
+
+  it("clears the previous reader before the next record snapshot resolves", async () => {
+    let finishNext: ((result: unknown) => void) | undefined;
+    mocks.get.mockResolvedValueOnce(draft)
+      .mockImplementation(() => new Promise(resolve => { finishNext = resolve; }));
+    const view = render(<MemoryRouter initialEntries={["/org/org-1/documents/document-1"]}><RouteChange to={null} /><App /></MemoryRouter>);
+    await screen.findByRole("heading", { name: "Draft runbook" });
+    fireEvent.click(screen.getByRole("button", { name: "Attachments" }));
+    await screen.findByRole("dialog", { name: "Attachments" });
+    view.rerender(<MemoryRouter initialEntries={["/org/org-1/documents/document-1"]}><RouteChange to="/org/org-1/documents/document-2" /><App /></MemoryRouter>);
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledWith("docs-documents", "document-2", "org-1"));
+
+    expect(screen.queryByRole("heading", { name: "Draft runbook" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Attachments" })).not.toBeInTheDocument();
+    await act(async () => finishNext!({ id: "document-2", data: { ...draft.data, name: "Second runbook" } }));
+    expect(await screen.findByRole("heading", { name: "Second runbook" })).toBeVisible();
   });
 
   it("refreshes the authoritative record after cancelling a dirty editor without writing the draft", async () => {
