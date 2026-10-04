@@ -602,6 +602,27 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(mocks.mutate).toHaveBeenCalledWith("functions/attachments.py::docs_delete_attachment", { attachment_id: "attachment-1" });
   });
 
+  it("creates assets by choosing a named type from the selected organization", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
+    mocks.query.mockImplementation(async (table: string) => table === "docs-flexible-asset-types"
+      ? { documents: [{ id: "type-1", data: { name: "Network devices", organization_id: "org-1" } }], total: 1 }
+      : { documents: [], total: 0 });
+    mocks.get.mockResolvedValue({ id: "type-1", data: { organization_id: "org-1", fields: [{ key: "hostname", name: "Hostname", type: "text" }] } });
+    renderApp("/org/org-1/assets");
+    fireEvent.click(await screen.findByRole("button", { name: "New flexible asset" }));
+    const dialog = await screen.findByRole("dialog", { name: "Create Flexible asset" });
+    const picker = within(dialog).getByRole("combobox", { name: "Asset type" });
+    expect(within(dialog).queryByLabelText("Flexible asset type ID")).not.toBeInTheDocument();
+    await waitFor(() => expect(picker).toBeEnabled());
+    fireEvent.click(picker);
+    fireEvent.click(await screen.findByRole("option", { name: "Network devices" }));
+    fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Edge router" } });
+    fireEvent.change(await within(dialog).findByLabelText("Hostname"), { target: { value: "edge-01" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create record" }));
+    await waitFor(() => expect(mocks.insert).toHaveBeenCalledWith("docs-flexible-assets", expect.objectContaining({ organization_id: "org-1", flexible_asset_type_id: "type-1", traits: { hostname: "edge-01" } })));
+    expect(mocks.query).toHaveBeenCalledWith("docs-flexible-asset-types", expect.objectContaining({ where: { organization_id: "org-1" } }));
+  });
+
   it("renders imported asset references as readable names rather than source JSON", async () => {
     mocks.get.mockImplementation(async (table: string) => table === "docs-flexible-assets"
       ? { id: "asset-1", data: { name: "Directory", organization_id: "org-1", flexible_asset_type_id: "type-1", traits: { servers: { type: "Configurations", values: [{ id: 12, name: "Domain controller" }, { id: 13, name: "Backup server" }] } } } }

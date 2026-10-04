@@ -106,12 +106,12 @@ function useCatalogPage(entry: CatalogEntry, search: string, page: number, organ
   return state;
 }
 
-function useDocumentFolderOptions(organizationId: string) {
+function useNamedRecordOptions(table: string, organizationId: string) {
   const [state, setState] = useState<{ options: BfComboboxOption[]; loading: boolean; error: string }>({ options: [], loading: Boolean(organizationId), error: "" });
   const [tableId, setTableId] = useState<string | null>(null);
   const [tableScope, setTableScope] = useState("");
   const [refresh, setRefresh] = useState(0);
-  const scope = `folders:${organizationId}`;
+  const scope = `${table}:${organizationId}`;
   useEffect(() => {
     setTableId(null); setTableScope("");
     setState({ options: [], loading: Boolean(organizationId), error: "" });
@@ -120,7 +120,7 @@ function useDocumentFolderOptions(organizationId: string) {
     if (!organizationId) return;
     let active = true;
     setState((current) => ({ ...current, loading: true, error: "" }));
-    queryAllPages(tables.query, "docs-document-folders", { where: { organization_id: organizationId }, order_by: "name", order_dir: "asc" }, { isCurrent: () => active, onTableResolved: (id) => { if (active) { setTableId(id); setTableScope(scope); } } }).then((documents) => {
+    queryAllPages(tables.query, table, { where: { organization_id: organizationId }, order_by: "name", order_dir: "asc" }, { isCurrent: () => active, onTableResolved: (id) => { if (active) { setTableId(id); setTableScope(scope); } } }).then((documents) => {
       if (!active) return;
       const options = (documents ?? []).flatMap((document: TableDocument): BfComboboxOption[] => {
         const name = typeof document.data?.name === "string" ? document.data.name.trim() : "";
@@ -129,9 +129,13 @@ function useDocumentFolderOptions(organizationId: string) {
       setState({ options, loading: false, error: "" });
     }).catch((error: unknown) => { if (active) { setTableId(null); setTableScope(""); setState({ options: [], loading: false, error: errorText(error) }); } });
     return () => { active = false; };
-  }, [organizationId, refresh, scope]);
+  }, [table, organizationId, refresh, scope]);
   useTableInvalidation(tableScope === scope ? tableId : null, organizationId || null, () => setRefresh((value) => value + 1), () => { setTableId(null); setTableScope(""); setState({ options: [], loading: false, error: "" }); });
   return state;
+}
+
+function useDocumentFolderOptions(organizationId: string) {
+  return useNamedRecordOptions("docs-document-folders", organizationId);
 }
 
 function DocumentFolderField({ organizationId, value, onValueChange, label = "Document folder" }: { organizationId: string; value: string; onValueChange: (value: string) => void; label?: string }) {
@@ -192,32 +196,39 @@ function editablePayload(entry: CatalogEntry, values: EditValues) {
   if (entry.kind === "flexible-assets") return { name: values.name.trim(), flexible_asset_type_id: values.type.trim(), traits: values.traits.trim() ? JSON.parse(values.traits) : {} };
   return { name: values.name.trim(), parent_id: values.parentId.trim() || null };
 }
-function FlexibleAssetEditor({ values, onChange, onValidationChange }: { values: EditValues; onChange: (changes: Partial<EditValues>) => void; onValidationChange?: (errors: Record<string, string>) => void }) {
+function FlexibleAssetEditor({ values, organizationId, onChange, onValidationChange }: { values: EditValues; organizationId: string; onChange: (changes: Partial<EditValues>) => void; onValidationChange?: (errors: Record<string, string>) => void }) {
+  const types = useNamedRecordOptions("docs-flexible-asset-types", organizationId);
+  const validType = types.options.some((option) => option.value === values.type);
   const [definitions, setDefinitions] = useState<unknown>([]);
   const [loading, setLoading] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   useEffect(() => {
-    if (!values.type.trim()) { setDefinitions([]); return; }
+    if (!values.type.trim() || types.loading || !validType) { setDefinitions([]); setLoading(false); return; }
     let active = true;
     setLoading(true);
     tables.get("docs-flexible-asset-types", values.type.trim()).then((document) => {
       if (active) setDefinitions(document?.data?.fields ?? []);
     }).catch(() => { if (active) setDefinitions([]); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [values.type]);
+  }, [values.type, types.loading, validType]);
   const fields = useMemo(() => safeAssetFields(definitions), [definitions]);
   const traits = useMemo(() => {
     try { return values.traits.trim() ? JSON.parse(values.traits) as Record<string, unknown> : {}; } catch { return {}; }
   }, [values.traits]);
   const defaults = useMemo(() => assetFieldDefaults(definitions, traits), [definitions, traits]);
-  useEffect(() => { onValidationChange?.(validateAssetTraits(fields, defaults)); }, [fields, defaults, onValidationChange]);
+  useEffect(() => {
+    const errors = validateAssetTraits(fields, defaults);
+    if (types.loading || loading) errors.asset_type = "Wait for the asset type and field definitions to load.";
+    else if (types.error || (values.type && !validType)) errors.asset_type = "Choose an available asset type in this organization.";
+    onValidationChange?.(errors);
+  }, [fields, defaults, onValidationChange, types.loading, types.error, loading, values.type, validType]);
   const setTrait = (key: string, value: unknown) => {
     const next = { ...defaults, [key]: value };
     setFieldErrors(validateAssetTraits(fields, next));
     onChange({ traits: JSON.stringify(safeAssetTraits(fields, next, definitions)) });
   };
   return <>
-    <BfTextField label="Flexible asset type ID" hint="Choose a type from the asset type list before entering traits." value={values.type} onChange={(event) => onChange({ type: event.target.value, traits: "" })} />
+    <BfCombobox label="Asset type" options={types.options} value={values.type} onValueChange={(type) => onChange({ type, traits: "" })} loading={types.loading} disabled={!organizationId || Boolean(types.error)} error={types.error || (values.type && !types.loading && !validType ? "Choose an available asset type in this organization." : undefined)} placeholder="Choose an asset type" emptyText="No asset types are available in this organization." />
     {loading ? <p className="muted">Loading asset field definitions…</p> : fields.length ? <AssetFields fields={fields} values={defaults} errors={fieldErrors} onChange={setTrait} /> : values.type.trim() ? <BfAlert tone="warning" title="No editable field definitions">This asset type has no supported non-secret fields.</BfAlert> : null}
   </>;
 }
@@ -227,7 +238,7 @@ function EditorFields({ entry, values, organizationId, documentId, restricted, o
   if (entry.kind === "documents") return <>{input("Title", "name")}<DocumentFolderField organizationId={organizationId} value={values.folderId} onValueChange={(folderId) => onChange({ folderId })} /><RichEditor label="Content" organizationId={organizationId} value={values.content} onChange={(content) => onChange({ content })} onImageUpload={documentId ? uploadImage : undefined} /></>;
   if (entry.kind === "configurations") return <div className="editor-grid">{input("Name", "name")}{input("Hostname", "hostname")}{input("Serial number", "serial")}{input("Asset tag", "assetTag")}{input("Manufacturer", "manufacturer")}{input("Model", "model")}{input("IP address", "ipAddress")}{input("MAC address", "macAddress")}<ConfigurationTaxonomySelect kind="type" organizationId={organizationId} value={values.type} onValueChange={(type) => onChange({ type })} /><ConfigurationTaxonomySelect kind="status" organizationId={organizationId} value={values.status} onValueChange={(status) => onChange({ status })} /><BfTextarea label="Notes" value={values.notes} onChange={(event) => onChange({ notes: event.target.value })} /></div>;
   if (entry.kind === "locations") return <div className="editor-grid">{input("Name", "name")}{input("Address line 1", "address1")}{input("Address line 2", "address2")}{input("City", "city")}{input("Region", "region")}{input("Postal code", "postal")}{input("Country", "country")}{input("Phone", "phone")}<BfTextarea label="Notes" value={values.notes} onChange={(event) => onChange({ notes: event.target.value })} /></div>;
-  if (entry.kind === "flexible-assets") return <>{input("Name", "name")}<FlexibleAssetEditor values={values} onChange={onChange} onValidationChange={onAssetValidationChange} /></>;
+  if (entry.kind === "flexible-assets") return <>{input("Name", "name")}<FlexibleAssetEditor values={values} organizationId={organizationId} onChange={onChange} onValidationChange={onAssetValidationChange} /></>;
   if (entry.kind === "flexible-asset-types") return <>{input("Name", "name")}{input("Icon", "icon")}<BfTextarea label="Field definitions (JSON)" value={values.fields} onChange={(event) => onChange({ fields: event.target.value })} /></>;
   return <>{input("Name", "name")}{input("Parent folder ID", "parentId", "Leave blank for a top-level folder.")}</>;
 }
