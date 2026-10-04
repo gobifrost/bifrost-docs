@@ -377,3 +377,90 @@ async def test_limit_applies_to_document_and_relationship_selection_together(
     with pytest.raises(migration.UserError, match="100"):
         await diagnose(documents=[DOC_ID] * 60, relationships=[REL_ID] * 60)
     assert paths == connections == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "mapping_state,classification",
+    [
+        ("unmapped", "unmapped"),
+        ("ambiguous", "ambiguous"),
+        ("missing_destination", "mapped_destination_missing"),
+        ("present_destination", "mapped_destination_present"),
+        ("missing_source_map", "mapped_source_map_missing"),
+    ],
+)
+async def test_foreign_target_classification_uses_current_mapping_and_canonical_destination(
+    monkeypatch, mapping_state, classification
+):
+    rows, responses, _, _, _ = install_fakes(monkeypatch)
+    responses["/passwords/29"]["data"]["attributes"]["organization-id"] = "99"
+    mappings = [SimpleNamespace(organization_id=ORG, entity_id=SOURCE_ORG)]
+    if mapping_state != "unmapped":
+        mappings.append(SimpleNamespace(organization_id="org-b", entity_id="99"))
+    if mapping_state == "ambiguous":
+        mappings.append(SimpleNamespace(organization_id="org-c", entity_id="99"))
+    if mapping_state in {"present_destination", "missing_source_map"}:
+        target_id = stable_id("org-b", "passwords", "29")
+        rows[("docs-passwords", target_id)] = {
+            "id": target_id,
+            "data": {
+                "organization_id": "org-b",
+                "source_system": "itglue",
+                "source_id": "29",
+            },
+        }
+        if mapping_state == "present_destination":
+            map_id = source_map_id("org-b", "passwords", "29")
+            rows[("docs-source-map", map_id)] = {
+                "id": map_id,
+                "data": {
+                    "organization_id": "org-b",
+                    "source_organization_id": "99",
+                    "resource_type": "passwords",
+                    "source_id": "29",
+                    "destination_id": target_id,
+                },
+            }
+
+    async def list_mappings(*args, **kwargs):
+        return mappings
+
+    monkeypatch.setattr(migration.integrations, "list_mappings", list_mappings)
+    result = await diagnose(relationships=[REL_ID])
+    assert result["results"][0]["status"] == "source_other_organization"
+    assert result["results"][0]["target_mapping_status"] == classification
+
+
+@pytest.mark.asyncio
+async def test_password_parent_provenance_uses_canonical_metadata_and_map_without_raw_secret_body(
+    monkeypatch,
+):
+    rows, _, paths, _, _ = install_fakes(monkeypatch)
+    parent_id = stable_id(ORG, "passwords", "57")
+    rows[("docs-passwords", parent_id)] = {
+        "id": parent_id,
+        "data": {
+            "organization_id": ORG,
+            "source_system": "itglue",
+            "source_id": "57",
+            "raw": None,
+        },
+    }
+    map_id = source_map_id(ORG, "passwords", "57")
+    rows[("docs-source-map", map_id)] = {
+        "id": map_id,
+        "data": {
+            "organization_id": ORG,
+            "source_organization_id": SOURCE_ORG,
+            "resource_type": "passwords",
+            "source_id": "57",
+            "destination_id": parent_id,
+        },
+    }
+    rel = rows[("docs-relationships", REL_ID)]["data"]
+    rel.update(source_type="passwords", source_destination_id=parent_id)
+    rel["raw"]["attributes"].update({"asset-id": "57", "source-type": "password"})
+    result = await diagnose(relationships=[REL_ID])
+    assert result["results"][0]["status"] == "source_exists_destination_missing"
+    assert paths == ["/passwords/29"]

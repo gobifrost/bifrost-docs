@@ -87,10 +87,14 @@ async def _parent(
         or data.get("source_system") != "itglue"
         or _id(row) != row_id
         or row_id != stable_id(org, kind, source_id)
-        or not isinstance(raw, dict)
-        or str(raw.get("id") or "") != source_id
+        or not (
+            (kind == "passwords" and raw is None)
+            or (isinstance(raw, dict) and str(raw.get("id") or "") == source_id)
+        )
     ):
         raise ProvenanceError
+    # Password projections intentionally omit raw source bodies. Their stable
+    # metadata identity plus the canonical source map provide parent provenance.
     map_id = source_map_id(org, kind, source_id)
     map_row = await tables.get("docs-source-map", map_id)
     mapped = _data(map_row)
@@ -191,13 +195,75 @@ async def _fetch(
     attrs = attributes(source)
     source_owner = attr(attrs, "organization_id")
     if source_owner not in (None, "") and str(source_owner) != source_org:
-        return None, {"status": "source_other_organization"}
+        return attrs, {"status": "source_other_organization"}
     if source_owner in (None, "") and spec.name not in {
         "document_folders",
         "password_folders",
     }:
         return None, {"status": "source_scope_unverified"}
     return attrs, None
+
+
+async def _foreign_target_state(
+    plan: Plan, attrs: dict, tables: Any, integrations: Any
+) -> str:
+    """Classify another source organization without creating tenants or links."""
+    try:
+        source_org = _source_id(attr(attrs, "organization_id"))
+    except ProvenanceError:
+        return "unverified"
+    mappings = await integrations.list_mappings("IT Glue", scope="global")
+    if mappings is None:
+        return "unverified"
+    matches = [
+        mapping
+        for mapping in mappings
+        if str(getattr(mapping, "entity_id", "")) == source_org
+    ]
+    if not matches:
+        return "unmapped"
+    if len(matches) != 1:
+        return "ambiguous"
+    org = str(getattr(matches[0], "organization_id", "") or "")
+    if (
+        not org
+        or len(
+            [
+                mapping
+                for mapping in mappings
+                if str(getattr(mapping, "organization_id", "")) == org
+            ]
+        )
+        != 1
+    ):
+        return "ambiguous"
+    target_id = stable_id(org, plan.target_spec.name, plan.target_source_id)
+    target = await tables.get(plan.target_spec.table, target_id)
+    if target is None:
+        return "mapped_destination_missing"
+    data = _data(target)
+    if (
+        _id(target) != target_id
+        or data.get("organization_id") != org
+        or data.get("source_system") != "itglue"
+        or str(data.get("source_id") or "") != plan.target_source_id
+    ):
+        return "mapped_destination_identity_mismatch"
+    map_id = source_map_id(org, plan.target_spec.name, plan.target_source_id)
+    map_row = await tables.get("docs-source-map", map_id)
+    if map_row is None:
+        return "mapped_source_map_missing"
+    mapped = _data(map_row)
+    if (
+        _id(map_row) != map_id
+        or mapped.get("organization_id") != org
+        or str(mapped.get("source_organization_id") or "") != source_org
+        or mapped.get("resource_type") != plan.target_spec.name
+        or str(mapped.get("source_id") or "") != plan.target_source_id
+        or mapped.get("destination_id") != target_id
+    ):
+        return "mapped_source_map_invalid"
+    return "mapped_destination_present"
 
 
 async def _inspect(
@@ -242,10 +308,17 @@ async def _inspect(
                 != plan.target_source_id
             ):
                 return {"status": "source_reference_changed"}
-        _, error = await _fetch(
+        target_attrs, error = await _fetch(
             client, plan.target_spec, plan.target_source_id, plan.source_organization_id
         )
         if error:
+            if error["status"] == "source_other_organization":
+                error["target_mapping_status"] = await _foreign_target_state(
+                    plan,
+                    target_attrs,
+                    tables,
+                    integrations,
+                )
             return {**error, "source_stage": "target"}
     target_id = stable_id(
         plan.organization_id, plan.target_spec.name, plan.target_source_id
