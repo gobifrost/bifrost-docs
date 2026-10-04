@@ -21,7 +21,7 @@
 .brand-signature__copy strong { font-family: var(--bf-font-display); font-size: 20px; font-weight: 600; line-height: .9; letter-spacing: -.02em; }
 .brand-signature__copy small { color: var(--bf-muted); font-size: 11px; font-weight: 600; line-height: 1; letter-spacing: .01em; }
 .docs-shell__rail-controls { display: grid; gap: 2px; }
-.docs-shell__rail-control { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 36px; padding: 0 10px; border-left: 2px solid transparent; border-radius: 0; color: var(--bf-muted); font-size: 13px; font-weight: 600; text-decoration: none; }
+.docs-shell__rail-control { display: flex; align-items: center; justify-content: flex-start; gap: 11px; width: 100%; min-height: 36px; padding: 0 10px; border-left: 2px solid transparent; border-radius: 0; color: var(--bf-muted); font-size: 13px; font-weight: 600; text-decoration: none; }
 .docs-shell__rail-control:hover { background: transparent; color: var(--bf-ink); }
 .docs-shell__rail-control:focus-visible { outline: 2px solid var(--bf-primary); outline-offset: 2px; }
 .docs-shell__rail-control svg { width: 16px; height: 16px; flex: none; }

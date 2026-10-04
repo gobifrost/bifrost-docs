@@ -241,6 +241,38 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(screen.getByRole("button", { name: "Upload attachment" })).toBeInTheDocument();
   });
 
+  it("collapses document utility cards initially on a phone", async () => {
+    const previous = window.matchMedia;
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({ matches: query === "(max-width: 820px)", addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn() }));
+    try {
+      renderApp("/org/org-1/documents/document-1");
+      await screen.findByRole("heading", { name: "Draft runbook" });
+      const card = screen.getByRole("heading", { name: "Attachments" }).closest("details");
+      expect(card).not.toBeNull();
+      expect(card).not.toHaveAttribute("open");
+    } finally { window.matchMedia = previous; }
+  });
+
+  it("uses compact document and attachment actions and stages a dropped file without uploading it", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
+    mocks.query.mockImplementation(async (table: string) => table === "docs-attachments"
+      ? { documents: [{ id: "attachment-1", data: { file_name: "evidence.pdf", content_type: "application/pdf", size_bytes: 1024 } }], total: 1 }
+      : { documents: [], total: 0 });
+    renderApp("/org/org-1/documents/document-1");
+    await screen.findByRole("heading", { name: "Draft runbook" });
+    const article = screen.getByRole("article", { name: "Document content" });
+    expect(within(article).getByRole("button", { name: "Edit" }).textContent).toBe("");
+    const attachment = (await screen.findByText("evidence.pdf")).closest("li")!;
+    expect(within(attachment).getByRole("button", { name: "Download" }).textContent).toBe("");
+    const drop = screen.getByRole("button", { name: "Drop a file or browse" });
+    fireEvent.drop(drop, { dataTransfer: { files: [new File(["hello"], "guide.pdf", { type: "application/pdf" })] } });
+    expect(screen.getByRole("button", { name: "Upload attachment" })).not.toBeDisabled();
+    expect(screen.getByText("guide.pdf")).toBeInTheDocument();
+    expect(mocks.mutate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Upload attachment" }));
+    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith("functions/attachments.py::docs_register_attachment", expect.objectContaining({ file_name: "guide.pdf", parent_document_id: "document-1", parent_type: "documents" })));
+  });
+
   it("registers a configuration attachment with its normalized parent type and canonical path", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
     mocks.get.mockResolvedValue({ id: "config-1", data: { name: "NETBIRD", source_system: "itglue", organization_id: "org-1", restricted: false } });
