@@ -42,6 +42,25 @@ describe("BfDataTable row navigation", () => {
     expect(open).toHaveBeenCalledTimes(1);
   });
 
+  it("selects through the padded checkbox label without opening the record", () => {
+    const open = vi.fn();
+    const selected = vi.fn();
+    render(<BfDataTable
+      rows={[{ id: "doc-1", name: "VPN runbook" }]}
+      columns={[{ id: "name", header: "Document", accessor: "name" }]}
+      getRowId={(row) => row.id}
+      selection="multiple"
+      onSelectionChange={selected}
+      onRowActivate={open}
+    />);
+    const checkbox = screen.getByRole("checkbox", { name: "Select row doc-1" });
+    const target = checkbox.closest("label");
+    expect(target).not.toBeNull();
+    fireEvent.click(target!);
+    expect(selected).toHaveBeenCalledWith(["doc-1"]);
+    expect(open).not.toHaveBeenCalled();
+  });
+
   it("selects only eligible rows when selecting all visible rows", () => {
     const onSelectionChange = vi.fn();
     render(<BfDataTable

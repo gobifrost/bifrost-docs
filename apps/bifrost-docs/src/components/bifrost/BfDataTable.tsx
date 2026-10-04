@@ -85,7 +85,7 @@ function comparable(value: string | number | Date | null | undefined) {
 }
 
 function isInteractiveTarget(target: EventTarget | null) {
-  return target instanceof Element && Boolean(target.closest("a, button, input, select, textarea, [role=button], [role=menuitem]"));
+  return target instanceof Element && Boolean(target.closest("a, button, input, label, select, textarea, [role=button], [role=menuitem]"));
 }
 
 export function BfDataTable<Row>({
@@ -180,7 +180,7 @@ export function BfDataTable<Row>({
           <thead className={stickyHeader ? "is-sticky" : ""}>
             <tr>
               {selection !== "none" && <th className="bds-data-table__selection">
-                {selection === "multiple" && <input type="checkbox" aria-label="Select all eligible visible rows" checked={allVisibleSelected} disabled={!selectableRows.length} onChange={toggleAll} />}
+                {selection === "multiple" && <label className="bds-data-table__check-target"><input type="checkbox" aria-label="Select all eligible visible rows" checked={allVisibleSelected} disabled={!selectableRows.length} onChange={toggleAll} /></label>}
               </th>}
               {columns.map((column) => (
                 <th
@@ -234,7 +234,7 @@ export function BfDataTable<Row>({
                     if (event.button === 1 && !isInteractiveTarget(event.target) && href) window.open(href, "_blank", "noopener,noreferrer");
                   }}
                 >
-                  {selection !== "none" && <td className="bds-data-table__selection"><input type="checkbox" aria-label={`Select row ${rowId}`} checked={selectedSet.has(rowId)} disabled={!(isRowSelectable?.(row) ?? true)} onChange={() => updateSelection(rowId)} /></td>}
+                  {selection !== "none" && <td className="bds-data-table__selection"><label className="bds-data-table__check-target"><input type="checkbox" aria-label={`Select row ${rowId}`} checked={selectedSet.has(rowId)} disabled={!(isRowSelectable?.(row) ?? true)} onChange={() => updateSelection(rowId)} /></label></td>}
                   {columns.map((column, index) => {
                     const content = readCell(column, row);
                     const actionLabel = `Open ${typeof content === "string" || typeof content === "number" ? content : rowId}`;

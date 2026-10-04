@@ -54,3 +54,6 @@
   .docs-shell__org-trigger { flex: 1; width: auto; min-width: 0; min-height: 40px; }
   .docs-shell__menu-button { flex: none; width: 40px; height: 40px; }
 }
+
+.docs-shell__main:has(.document-workspace.has-navigation) { padding: 20px 24px 40px; }
+@media (max-width: 480px) { .docs-shell__main:has(.document-workspace.has-navigation) { padding: 16px; } }

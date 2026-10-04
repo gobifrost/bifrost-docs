@@ -269,7 +269,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     mocks.get.mockResolvedValue({ id: "document-1", data: { name: "Runbook", content: "<h2>Install agent</h2><p>Steps</p>", source_system: "bifrost", status: "draft", organization_id: "org-1", restricted: false } });
     renderApp("/org/org-1/documents/document-1");
 
-    expect(await screen.findByText("Jump to section")).toBeInTheDocument();
+    expect(await screen.findByText("On this page")).toBeInTheDocument();
     const mobileNav = screen.getByRole("navigation", { name: "Document sections" });
     expect(within(mobileNav).getByRole("link", { name: "Install agent" })).toHaveAttribute("href", "#doc-heading-1-install-agent");
   });
@@ -308,7 +308,7 @@ describe("Bifrost Docs write access and confirmations", () => {
   it("hides catalog creation from readers", async () => {
     renderApp("/browse?type=documents");
 
-    await screen.findByRole("heading", { name: "Browse and manage records" });
+    await screen.findByRole("heading", { name: "Records" });
     expect(screen.queryByRole("button", { name: "New Document" })).not.toBeInTheDocument();
   });
 
@@ -621,6 +621,48 @@ describe("Bifrost Docs write access and confirmations", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Create record" }));
     await waitFor(() => expect(mocks.insert).toHaveBeenCalledWith("docs-flexible-assets", expect.objectContaining({ organization_id: "org-1", flexible_asset_type_id: "type-1", traits: { hostname: "edge-01" } })));
     expect(mocks.query).toHaveBeenCalledWith("docs-flexible-asset-types", expect.objectContaining({ where: { organization_id: "org-1" } }));
+  });
+
+  it("uses one record type selector and clears the previous search when switching kinds", async () => {
+    renderApp("/browse?type=documents&q=runbook");
+    const selector = await screen.findByRole("combobox", { name: "Record type" });
+    expect(screen.queryByRole("tablist", { name: "Record type" })).not.toBeInTheDocument();
+    fireEvent.change(selector, { target: { value: "locations" } });
+    expect(await screen.findByRole("textbox", { name: "Search locations" })).toHaveValue("");
+    await waitFor(() => expect(mocks.query).toHaveBeenCalledWith("docs-locations", expect.objectContaining({ where: expect.not.objectContaining({ name: { contains: "runbook" } }) })));
+  });
+
+  it("shows visible folder names in the all-organization document catalog", async () => {
+    mocks.query.mockImplementation(async (table: string) => table === "docs-document-folders"
+      ? { documents: [{ id: "folder-1", data: { name: "Runbooks", organization_id: "org-1" } }], total: 1 }
+      : table === "docs-documents" ? { documents: [{ ...draft, data: { ...draft.data, folder_id: "folder-1" } }], total: 1 }
+      : { documents: [], total: 0 });
+    renderApp("/browse?type=documents");
+    const table = await screen.findByRole("table", { name: "Documents" });
+    expect(await within(table).findByText("Runbooks")).toBeVisible();
+    expect(within(table).queryByText("Folder unavailable")).not.toBeInTheDocument();
+  });
+
+  it("presents document content as a named reader without a redundant Content heading", async () => {
+    renderApp("/org/org-1/documents/document-1");
+    const content = await screen.findByRole("article", { name: "Document content" });
+    expect(within(content).getByText("Draft content")).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Content" })).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Attachments" })).toBeInTheDocument();
+  });
+
+  it("marks the open document in its folder tree and lets its folder collapse", async () => {
+    mocks.query.mockImplementation(async (table: string) => table === "docs-document-folders"
+      ? { documents: [{ id: "folder-1", data: { name: "Runbooks", organization_id: "org-1" } }], total: 1 }
+      : table === "docs-documents" ? { documents: [{ ...draft, data: { ...draft.data, folder_id: "folder-1" } }], total: 1 }
+      : { documents: [], total: 0 });
+    renderApp("/org/org-1/documents/document-1");
+    const tree = await screen.findByRole("complementary", { name: "Document folders" });
+    const current = await within(tree).findByRole("button", { name: "Draft runbook" });
+    expect(current).toHaveAttribute("aria-current", "page");
+    expect(within(tree).getByRole("button", { name: "All documents" })).not.toHaveAttribute("aria-current");
+    fireEvent.click(within(tree).getByRole("button", { name: "Collapse Runbooks" }));
+    expect(within(tree).queryByRole("button", { name: "Draft runbook" })).not.toBeInTheDocument();
   });
 
   it("renders imported asset references as readable names rather than source JSON", async () => {

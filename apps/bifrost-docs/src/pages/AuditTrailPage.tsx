@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { tables } from "bifrost";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
-import { BfTextField } from "@/components/bifrost/BfField";
+import { CatalogToolbar } from "@/components/CatalogToolbar";
 import { BfButton } from "@/components/bifrost/BfButton";
 import { BfChip } from "@/components/bifrost/BfChip";
 import { BfDataTable, type BfDataColumn } from "@/components/bifrost/BfDataTable";
@@ -89,7 +89,7 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
           <BfChip>Policy-scoped</BfChip>
         </div>
       </section>
-      <div className="flex flex-wrap gap-3 items-end"><BfTextField label="Filter events" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Search event types…" /><BfButton variant="secondary" onClick={() => setRefresh((value) => value + 1)}>Refresh</BfButton></div>
+      <CatalogToolbar label="Filter events" value={search} onValueChange={value => { setSearch(value); setPage(1); }} placeholder="Search event types…" onRefresh={() => setRefresh(value => value + 1)} refreshing={state.loading} />
       {state.error ? (
         <BfAlert tone="danger" title="Audit trail could not load">{state.error.message}<BfButton variant="secondary" onClick={() => setRefresh((value) => value + 1)}>Retry</BfButton></BfAlert>
       ) : (

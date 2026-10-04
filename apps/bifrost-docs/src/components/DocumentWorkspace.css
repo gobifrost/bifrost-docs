@@ -7,8 +7,6 @@
 .document-workspace__resize:hover::before, .document-workspace__resize:focus-visible::before { background: var(--bf-primary); }
 .document-workspace__resize:focus-visible { outline: 2px solid var(--bf-primary); outline-offset: -4px; }
 .document-workspace__content { min-width: 0; }
-.document-workspace .detail-layout { grid-template-columns: minmax(0, 1fr) 260px; }
-@media (max-width: 1280px) { .document-workspace .detail-layout { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 1023px) {
   .document-workspace, .document-workspace.has-navigation { grid-template-columns: minmax(0, 1fr); gap: 16px; }
   .document-workspace__navigation { position: static; }

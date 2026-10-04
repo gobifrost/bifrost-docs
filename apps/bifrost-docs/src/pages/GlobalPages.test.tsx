@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -30,6 +30,18 @@ beforeEach(() => {
 afterEach(() => { cleanup(); mocks.query.mockReset(); mocks.get.mockReset(); mocks.subscribe.mockReset(); mocks.organizationId = ""; });
 
 describe("Global pages", () => {
+  it("keeps search, clear and compact refresh actions together without losing the query", async () => {
+    render(<MemoryRouter initialEntries={["/global/documents"]}><Routes><Route path="/global/:kind" element={<GlobalKindPage />} /></Routes></MemoryRouter>);
+    const search = await screen.findByRole("textbox", { name: "Search documents" });
+    fireEvent.change(search, { target: { value: "runbook" } });
+    await waitFor(() => expect(mocks.query).toHaveBeenCalledWith("docs-documents", expect.objectContaining({ where: expect.objectContaining({ name: { contains: "runbook" } }) })));
+    const refresh = screen.getByRole("button", { name: "Refresh records" });
+    expect(refresh).not.toHaveTextContent("Refresh");
+    fireEvent.click(refresh);
+    expect(search).toHaveValue("runbook");
+    fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(search).toHaveValue("");
+  });
   it("preserves the original descriptive card hierarchy with truthful password scope", async () => {
     render(<MemoryRouter><GlobalPage /></MemoryRouter>);
 
