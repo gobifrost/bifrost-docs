@@ -15,6 +15,7 @@ const mocks = vi.hoisted(() => ({
   subscribe: vi.fn(),
   unsubscribe: vi.fn(),
   download: vi.fn(),
+  upload: vi.fn(),
   workflowQuery: vi.fn(),
 }));
 
@@ -23,7 +24,7 @@ vi.mock("bifrost", () => ({
   FileAccessDeniedError: class FileAccessDeniedError extends Error {},
   FilePolicyError: class FilePolicyError extends Error {},
   TableAccessDeniedError: class TableAccessDeniedError extends Error {},
-  files: { download: mocks.download, upload: vi.fn(), delete: vi.fn() },
+  files: { download: mocks.download, upload: mocks.upload, delete: vi.fn() },
   tables: { query: mocks.query, get: mocks.get, insert: mocks.insert, update: mocks.update, delete: mocks.delete, subscribe: mocks.subscribe },
   useBifrostContext: () => ({ authedFetch: vi.fn().mockResolvedValue({ ok: true, json: async () => mocks.viewer }) }),
   useWorkflowMutation: (reference: string) => ({ loading: false, mutate: reference === "functions/catalog.py::docs_list_organizations"
@@ -50,8 +51,23 @@ function RouteChange({ to }: { to: string | null }) {
   return null;
 }
 
+function readerResize() {
+  const observers = new Map<Element, (entries: Array<{ contentRect: { width: number } }>) => void>();
+  vi.stubGlobal("ResizeObserver", class {
+    private nodes = new Set<Element>();
+    constructor(private callback: (entries: Array<{ contentRect: { width: number } }>) => void) {}
+    observe(node: Element) { this.nodes.add(node); observers.set(node, this.callback); }
+    disconnect() { this.nodes.forEach(node => observers.delete(node)); }
+  });
+  return (width: number) => act(() => {
+    for (const [node, callback] of observers) {
+      if (node.classList.contains("document-tools-layout")) callback([{ contentRect: { width } }]);
+    }
+  });
+}
+
 describe("Bifrost Docs write access and confirmations", () => {
-  afterEach(cleanup);
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
   beforeEach(() => {
     localStorage.clear();
@@ -66,6 +82,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     mocks.subscribe.mockReset().mockReturnValue(mocks.unsubscribe);
     mocks.unsubscribe.mockReset();
     mocks.download.mockReset();
+    mocks.upload.mockReset().mockResolvedValue({});
     mocks.workflowQuery.mockReset().mockReturnValue({ data: undefined, loading: false, error: null, refresh: vi.fn() });
   });
 
@@ -702,6 +719,89 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(mocks.mutate).not.toHaveBeenCalled();
     fireEvent.click(within(confirmation).getByRole("button", { name: "Publish draft" }));
     expect(mocks.mutate).toHaveBeenCalledWith("functions/authoring.py::docs_publish_draft", { document_id: "document-1", confirmed: true });
+  });
+
+  it("retains a selected attachment through drawer/gutter transitions and dismissal", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
+    const resize = readerResize();
+    renderApp("/org/org-1/documents/document-1");
+    await screen.findByRole("button", { name: "Attachments" });
+    resize(960);
+    const file = new File(["runbook"], "selected-runbook.txt", { type: "text/plain" });
+    fireEvent.change(screen.getByLabelText("Choose attachment"), { target: { files: [file] } });
+    resize(800);
+    fireEvent.click(screen.getByRole("button", { name: "Attachments" }));
+    const drawer = await screen.findByRole("dialog", { name: "Attachments" });
+    expect(within(drawer).getByRole("button", { name: "Drop a file or browse" })).toHaveTextContent(file.name);
+    fireEvent.click(within(drawer).getByRole("button", { name: "Close Attachments" }));
+    resize(960);
+    expect(screen.getByRole("button", { name: "Drop a file or browse" })).toHaveTextContent(file.name);
+    expect(screen.getByRole("button", { name: "Upload attachment" })).toBeEnabled();
+    expect(mocks.upload).not.toHaveBeenCalled();
+  });
+
+  it("keeps an upload busy across layout transitions and completes it once", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
+    let finishGrant!: () => void;
+    mocks.mutate.mockImplementation((reference: string) => reference.endsWith("::docs_ensure_file_grant")
+      ? new Promise<void>(resolve => { finishGrant = resolve; }) : Promise.resolve({}));
+    const resize = readerResize();
+    renderApp("/org/org-1/documents/document-1");
+    await screen.findByRole("button", { name: "Attachments" });
+    resize(960);
+    const file = new File(["runbook"], "selected-runbook.txt", { type: "text/plain" });
+    fireEvent.change(screen.getByLabelText("Choose attachment"), { target: { files: [file] } });
+    fireEvent.click(screen.getByRole("button", { name: "Upload attachment" }));
+    expect(screen.getByRole("button", { name: "Uploading attachment" })).toBeDisabled();
+    resize(800);
+    fireEvent.click(screen.getByRole("button", { name: "Attachments" }));
+    const drawer = await screen.findByRole("dialog", { name: "Attachments" });
+    expect(within(drawer).getByRole("button", { name: "Uploading attachment" })).toBeDisabled();
+    await act(async () => finishGrant());
+    await waitFor(() => expect(mocks.upload).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(within(drawer).getByRole("button", { name: "Upload attachment" })).toBeDisabled());
+    resize(960);
+    expect(screen.getByRole("button", { name: "Drop a file or browse" })).not.toHaveTextContent(file.name);
+  });
+
+  it("preserves the relationship picker and query through a docking transition", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
+    const resize = readerResize();
+    renderApp("/org/org-1/documents/document-1");
+    await screen.findByRole("button", { name: "Related items" });
+    resize(960);
+    fireEvent.click(screen.getByRole("button", { name: "Add related item" }));
+    const picker = await screen.findByRole("dialog", { name: "Add related item" });
+    fireEvent.change(within(picker).getByLabelText("Search query"), { target: { value: "Recovery" } });
+    resize(800);
+    expect(screen.getByRole("dialog", { name: "Add related item" })).toBe(picker);
+    expect(within(picker).getByLabelText("Search query")).toHaveValue("Recovery");
+    resize(960);
+    expect(screen.getByRole("dialog", { name: "Add related item" })).toBe(picker);
+    fireEvent.keyDown(picker, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add related item" })).not.toBeInTheDocument());
+    expect(screen.getByRole("region", { name: "Related items" })).toBeVisible();
+    expect(mocks.insert).not.toHaveBeenCalled();
+  });
+
+  it("clears supporting drafts when navigating to a different document", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
+    mocks.get.mockImplementation(async (_table: string, id: string) => id === "document-2"
+      ? { ...draft, id, data: { ...draft.data, name: "Other runbook" } } : draft);
+    const resize = readerResize();
+    const view = render(<MemoryRouter initialEntries={["/org/org-1/documents/document-1"]}><RouteChange to={null} /><App /></MemoryRouter>);
+    await screen.findByRole("button", { name: "Attachments" });
+    resize(960);
+    fireEvent.change(screen.getByLabelText("Choose attachment"), { target: { files: [new File(["draft"], "private-draft.txt")] } });
+    fireEvent.click(screen.getByRole("button", { name: "Add related item" }));
+    fireEvent.change(within(await screen.findByRole("dialog", { name: "Add related item" })).getByLabelText("Search query"), { target: { value: "Recovery" } });
+    view.rerender(<MemoryRouter initialEntries={["/org/org-1/documents/document-1"]}><RouteChange to="/org/org-1/documents/document-2" /><App /></MemoryRouter>);
+    await screen.findByRole("heading", { name: "Other runbook" });
+    resize(960);
+    expect(screen.queryByRole("dialog", { name: "Add related item" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Drop a file or browse" })).not.toHaveTextContent("private-draft.txt");
+    expect(screen.getByRole("button", { name: "Upload attachment" })).toBeDisabled();
+    expect(mocks.upload).not.toHaveBeenCalled();
   });
 
   it("confirms attachment deletion before invoking its cleanup workflow", async () => {

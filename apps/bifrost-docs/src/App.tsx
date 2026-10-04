@@ -1,4 +1,4 @@
-import { FormEvent, useEffect, useId, useMemo, useRef, useState, isValidElement } from "react";
+import { FormEvent, useEffect, useId, useMemo, useRef, useState, isValidElement, type ReactNode } from "react";
 import { FileAccessDeniedError, FilePolicyError, TableAccessDeniedError, files, tables, useBifrostContext, useWorkflowMutation, useWorkflowQuery } from "bifrost";
 import { ArrowLeft, CheckCircle2, Download, ExternalLink, FileText, FolderOpen, KeyRound, Layers, Layers3, Link2, List, Loader2, MapPin, Network, Paperclip, Pencil, Play, Plus, RefreshCw, RotateCcw, Server, ShieldCheck, Trash2, Upload, XCircle } from "lucide-react";
 import { Link, Navigate, NavLink, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -18,7 +18,7 @@ import { DocumentWorkspace } from "./components/DocumentWorkspace";
 import { RichEditor } from "./components/RichEditor";
 import { AssetTypeGrid, AssetTypeLink } from "./components/AssetTypeGrid";
 import { UtilityCard } from "./components/UtilityCard";
-import { DocumentTools } from "./components/DocumentTools";
+import { DocumentTools, type DocumentTool } from "./components/DocumentTools";
 import { CatalogToolbar } from "./components/CatalogToolbar";
 import { DashboardPage } from "./pages/DashboardPage";
 import { GlobalKindPage, GlobalPage } from "./pages/GlobalPages";
@@ -768,18 +768,24 @@ function Metadata({ entry, row, heading }: { entry: CatalogEntry; row: Row; head
   return <section className="metadata-grid" aria-label={`${entry.singular} metadata`}>{fields.map(([label, value]) => <dl key={label}><dt>{label}</dt><dd>{isValidElement(value) ? value : asText(value)}</dd></dl>)}</section>;
 }
 
-function Attachments({ record: parentRecord, parentType, canAttach, canManage, isAdmin, presentation }: { record?: Row; parentType: NativeAttachmentParentType; canAttach: boolean; canManage: boolean; isAdmin: boolean; presentation?: "card" | "panel" }) {
-  const parentId = parentRecord?.id ?? "";
+function useAttachmentPanelState() {
   const [refreshKey, setRefreshKey] = useState(0);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const [error, setError] = useState(""); const [downloading, setDownloading] = useState(""); const [uploading, setUploading] = useState(false); const [removing, setRemoving] = useState(""); const [removalCandidate, setRemovalCandidate] = useState<Row | null>(null);
+  return { refreshKey, setRefreshKey, selectedFile, setSelectedFile, dragging, setDragging, error, setError, downloading, setDownloading, uploading, setUploading, removing, setRemoving, removalCandidate, setRemovalCandidate };
+}
+
+function Attachments({ record: parentRecord, parentType, canAttach, canManage, isAdmin, presentation, state }: { record?: Row; parentType: NativeAttachmentParentType; canAttach: boolean; canManage: boolean; isAdmin: boolean; presentation?: "card" | "panel"; state?: ReturnType<typeof useAttachmentPanelState> }) {
+  const localState = useAttachmentPanelState();
+  const { refreshKey, setRefreshKey, selectedFile, setSelectedFile, dragging, setDragging, error, setError, downloading, setDownloading, uploading, setUploading, removing, setRemoving, removalCandidate, setRemovalCandidate } = state ?? localState;
+  const parentId = parentRecord?.id ?? "";
   const attachmentRows = useRelatedRows("docs-attachments", { parent_id: parentId, parent_type: parentType }, refreshKey, typeof parentRecord?.organization_id === "string" ? parentRecord.organization_id : undefined);
   const visibleAttachments = attachmentRows.rows.filter(file => file.file_kind !== "document_image");
   const ensureFileGrant = useWorkflowMutation(attachmentWorkflowRefs.ensureGrant);
   const registerAttachment = useWorkflowMutation(attachmentWorkflowRefs.register);
   const deleteAttachment = useWorkflowMutation(attachmentWorkflowRefs.delete);
   const inputRef = useRef<HTMLInputElement>(null);
-  const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [dragging, setDragging] = useState(false);
-  const [error, setError] = useState(""); const [downloading, setDownloading] = useState(""); const [uploading, setUploading] = useState(false); const [removing, setRemoving] = useState(""); const [removalCandidate, setRemovalCandidate] = useState<Row | null>(null);
   const isRestricted = Boolean(parentRecord?.restricted);
   const mayManage = Boolean(parentRecord && canManage && (!isRestricted || isAdmin));
   async function download(file: Row) {
@@ -862,12 +868,39 @@ function RelatedItem({ item, canManage, removing, onEdit, onRemove }: { item: Ro
   return <li aria-busy={target.loading}><Network size={16} aria-hidden="true" /><div><strong>{path ? <Link className="related-item__name" to={path} title={label}>{label}</Link> : label}</strong><small>{[kind, asText(item.relationship_type, "related")].join(" · ")}</small></div>{canManage ? <><BfButton variant="ghost" aria-label="Edit" title="Edit relationship" icon={<Pencil size={15} />} onClick={onEdit} /><BfButton variant="ghost" className="is-destructive" aria-label="Remove" title="Remove relationship" disabled={removing} icon={<Trash2 size={15} />} onClick={onRemove} /></> : null}</li>;
 }
 
-function RelatedItems({ parentId, parentOrganizationId, sourceType, canManage, presentation }: { parentId: string; parentOrganizationId: string; sourceType: string; canManage: boolean; presentation?: "card" | "panel" }) {
-  const { viewerId } = useDocsOrganizations();
+function useRelationshipPanelState() {
   const [refreshKey, setRefreshKey] = useState(0); const [editor, setEditor] = useState<Row | "new" | null>(null); const [error, setError] = useState(""); const [removing, setRemoving] = useState(""); const [removalCandidate, setRemovalCandidate] = useState<Row | null>(null);
+  return { refreshKey, setRefreshKey, editor, setEditor, error, setError, removing, setRemoving, removalCandidate, setRemovalCandidate };
+}
+
+function RelatedItems({ parentId, parentOrganizationId, sourceType, canManage, presentation, state, externalEditor = false }: { parentId: string; parentOrganizationId: string; sourceType: string; canManage: boolean; presentation?: "card" | "panel"; state?: ReturnType<typeof useRelationshipPanelState>; externalEditor?: boolean }) {
+  const { viewerId } = useDocsOrganizations();
+  const localState = useRelationshipPanelState();
+  const { refreshKey, setRefreshKey, editor, setEditor, error, setError, removing, setRemoving, removalCandidate, setRemovalCandidate } = state ?? localState;
   const related = useRelatedRows("docs-relationships", { source_destination_id: parentId }, refreshKey, parentOrganizationId);
   async function remove(item: Row) { setRemoving(item.id); setError(""); try { await tables.delete("docs-relationships", item.id); setRefreshKey((value) => value + 1); return true; } catch (removeError) { setError(isDenied(removeError) ? "Your Bifrost role cannot remove related items." : errorText(removeError)); return false; } finally { setRemoving(""); } }
-  return <UtilityCard presentation={presentation} className="related-items" title="Related items" icon={<Link2 size={16} aria-hidden="true" />} actions={canManage ? <BfButton variant="ghost" aria-label="Add related item" title="Add related item" icon={<Plus size={15} />} onClick={() => setEditor("new")} /> : undefined}>{related.loading ? <p className="muted">Loading related items…</p> : related.error ? <BfAlert tone={isDenied(related.error) ? "warning" : "danger"} title={isDenied(related.error) ? "Related items are restricted" : "Related items could not load"}>{isDenied(related.error) ? "Your Bifrost role cannot view related-item mappings." : errorText(related.error)}</BfAlert> : related.rows.length ? <ul>{related.rows.map((item) => <RelatedItem key={`${viewerId}:${item.id}:${item.target_type}:${item.target_destination_id}`} item={item} canManage={canManage} removing={removing === item.id} onEdit={() => setEditor(item)} onRemove={() => setRemovalCandidate(item)} />)}</ul> : <p className="muted">No related items yet.</p>}{error && <BfAlert tone="danger" title="Relationship action failed">{error}</BfAlert>}{editor && canManage && <RelationshipEditor item={editor === "new" ? undefined : editor} parentId={parentId} parentOrganizationId={parentOrganizationId} sourceType={sourceType} onClose={() => setEditor(null)} onSaved={() => setRefreshKey((value) => value + 1)} />}{removalCandidate && <BfDialog open onOpenChange={(open) => { if (!open && removing !== removalCandidate.id) setRemovalCandidate(null); }} title="Remove related item?" description="This removes the relationship from Bifrost. Neither related record will be deleted." footer={<><BfButton variant="secondary" disabled={removing === removalCandidate.id} onClick={() => setRemovalCandidate(null)}>Cancel</BfButton><BfButton variant="danger" disabled={removing === removalCandidate.id} onClick={async () => { if (await remove(removalCandidate)) setRemovalCandidate(null); }}>{removing === removalCandidate.id ? "Removing" : "Remove relationship"}</BfButton></>}><p className="empty-copy">Remove the link to this {(relatedRecordEntry(removalCandidate.target_type)?.singular ?? "related item").toLowerCase()}?</p></BfDialog>}</UtilityCard>;
+  return <UtilityCard presentation={presentation} className="related-items" title="Related items" icon={<Link2 size={16} aria-hidden="true" />} actions={canManage ? <BfButton variant="ghost" aria-label="Add related item" title="Add related item" icon={<Plus size={15} />} onClick={() => setEditor("new")} /> : undefined}>{related.loading ? <p className="muted">Loading related items…</p> : related.error ? <BfAlert tone={isDenied(related.error) ? "warning" : "danger"} title={isDenied(related.error) ? "Related items are restricted" : "Related items could not load"}>{isDenied(related.error) ? "Your Bifrost role cannot view related-item mappings." : errorText(related.error)}</BfAlert> : related.rows.length ? <ul>{related.rows.map((item) => <RelatedItem key={`${viewerId}:${item.id}:${item.target_type}:${item.target_destination_id}`} item={item} canManage={canManage} removing={removing === item.id} onEdit={() => setEditor(item)} onRemove={() => setRemovalCandidate(item)} />)}</ul> : <p className="muted">No related items yet.</p>}{error && <BfAlert tone="danger" title="Relationship action failed">{error}</BfAlert>}{editor && canManage && !externalEditor && <RelationshipEditor item={editor === "new" ? undefined : editor} parentId={parentId} parentOrganizationId={parentOrganizationId} sourceType={sourceType} onClose={() => setEditor(null)} onSaved={() => setRefreshKey((value) => value + 1)} />}{removalCandidate && <BfDialog open onOpenChange={(open) => { if (!open && removing !== removalCandidate.id) setRemovalCandidate(null); }} title="Remove related item?" description="This removes the relationship from Bifrost. Neither related record will be deleted." footer={<><BfButton variant="secondary" disabled={removing === removalCandidate.id} onClick={() => setRemovalCandidate(null)}>Cancel</BfButton><BfButton variant="danger" disabled={removing === removalCandidate.id} onClick={async () => { if (await remove(removalCandidate)) setRemovalCandidate(null); }}>{removing === removalCandidate.id ? "Removing" : "Remove relationship"}</BfButton></>}><p className="empty-copy">Remove the link to this {(relatedRecordEntry(removalCandidate.target_type)?.singular ?? "related item").toLowerCase()}?</p></BfDialog>}</UtilityCard>;
+}
+
+/** Own temporary supporting state for the reader, rather than its responsive panels. */
+function DocumentReaderTools({ record, canWrite, isAdmin, canManageRecord, outlineTools, leadingAction, children }: {
+  record: Row; canWrite: boolean; isAdmin: boolean; canManageRecord: boolean;
+  outlineTools: DocumentTool[]; leadingAction: ReactNode; children: ReactNode;
+}) {
+  const attachmentState = useAttachmentPanelState();
+  const relationshipState = useRelationshipPanelState();
+  const organizationId = asText(record.organization_id, "");
+  const tools: DocumentTool[] = [
+    { id: "attachments", title: "Attachments", dock: true, icon: <Paperclip size={16} />,
+      content: <Attachments presentation="panel" record={record} parentType="documents" canAttach canManage={canWrite} isAdmin={isAdmin} state={attachmentState} /> },
+    { id: "related", title: "Related items", dock: true, icon: <Link2 size={16} />,
+      content: <RelatedItems presentation="panel" parentId={record.id} parentOrganizationId={organizationId} sourceType="documents" canManage={canManageRecord} state={relationshipState} externalEditor /> },
+    ...outlineTools,
+  ];
+  return <>
+    <DocumentTools tools={tools} leadingAction={leadingAction}>{children}</DocumentTools>
+    {canManageRecord && relationshipState.editor && <RelationshipEditor item={relationshipState.editor === "new" ? undefined : relationshipState.editor} parentId={record.id} parentOrganizationId={organizationId} sourceType="documents" onClose={() => relationshipState.setEditor(null)} onSaved={() => relationshipState.setRefreshKey(value => value + 1)} />}
+  </>;
 }
 
 function ResourceDetail({ kind, isAdmin, canWrite }: { kind: CatalogKind; isAdmin: boolean; canWrite: boolean }) {
@@ -884,15 +917,7 @@ function ResourceDetail({ kind, isAdmin, canWrite }: { kind: CatalogKind; isAdmi
   const canManageRecord = canWrite && (!record.row.restricted || isAdmin);
   const documentHeadings = kind === "documents" ? extractHeadings(asText(record.row.rendered_content, asText(record.row.content, ""))) : [];
   const recordHeading = <section className="record-heading"><div>{kind !== "documents" && <p className="section-kicker">{entry.singular}</p>}<h1>{asText(record.row.name, `Untitled ${entry.singular.toLowerCase()}`)}</h1><div className="record-meta"><BfChip>{String(record.row.source_system) === "bifrost" ? "Bifrost authored" : "Imported"}</BfChip><span>Updated {timeLabel(record.row.source_updated_at ?? record.row.updated_at)}</span>{record.row.archived ? <BfChip tone="warning">Archived</BfChip> : null}{isNativeDraft ? <BfChip tone="info">Draft</BfChip> : null}</div></div><div className="detail-actions">{href ? <a className={`bds-button bds-button--${kind === "documents" ? "ghost" : "secondary"}`} aria-label={entry.kind === "passwords" ? "Open in IT Glue" : "Open source"} title="Open source" href={href} target="_blank" rel="noreferrer"><span className="bds-button__icon" aria-hidden="true"><ExternalLink size={15} /></span><span>{kind === "documents" ? null : entry.kind === "passwords" ? "Open in IT Glue" : "Open source"}</span></a> : entry.kind === "passwords" ? <span className="source-unavailable">IT Glue link unavailable</span> : null}{canManageRecord && kind !== "passwords" && <BfButton variant={kind === "documents" ? "ghost" : "secondary"} aria-label="Edit" title="Edit" icon={<Pencil size={15} />} onClick={() => setEditOpen(true)}>{kind === "documents" ? null : "Edit"}</BfButton>}{mayPublish && <BfButton variant="ghost" aria-label="Publish draft" title="Publish draft" disabled={publish.loading} icon={publish.loading ? <Loader2 className="spin" size={15} /> : <Upload size={15} />} onClick={() => setPublishOpen(true)} />}{canManageRecord && kind !== "passwords" && <BfButton variant={kind === "documents" ? "ghost" : "danger"} className={kind === "documents" ? "is-destructive" : undefined} aria-label="Delete" title="Delete" icon={<Trash2 size={15} />} onClick={() => setDeleteOpen(true)}>{kind === "documents" ? null : "Delete"}</BfButton>}</div></section>;
-  const documentTools = [
-    {
-      id: "attachments", title: "Attachments", dock: true, icon: <Paperclip size={16} />,
-      content: <Attachments presentation="panel" record={record.row} parentType="documents" canAttach canManage={canWrite} isAdmin={isAdmin} />,
-    },
-    {
-      id: "related", title: "Related items", dock: true, icon: <Link2 size={16} />,
-      content: <RelatedItems presentation="panel" parentId={record.row.id} parentOrganizationId={parentOrganizationId} sourceType="documents" canManage={canManageRecord} />,
-    },
+  const outlineTools = [
     ...(documentHeadings.length ? [{
       id: "contents", title: "On this page", icon: <List size={16} />,
       content: <UtilityCard presentation="panel" title="On this page" icon={<List size={16} />} className="toc">
@@ -905,7 +930,7 @@ function ResourceDetail({ kind, isAdmin, canWrite }: { kind: CatalogKind; isAdmi
   const backAction = <BfButton variant="ghost" className="back-button" icon={<ArrowLeft size={16} />} onClick={() => navigate(catalogPath(kind, orgId ?? parentOrganizationId))}>Back to browse</BfButton>;
   const readerBody = <>{kind !== "documents" ? recordHeading : null}{isNativeDraft && !mayPublish && <BfAlert tone="info" title="Draft publication requires Bifrost Docs Administrator access">You can continue editing this draft, but an authorized provider or platform administrator must publish it.</BfAlert>}{actionError && <BfAlert tone="danger" title="Record action failed">{actionError}</BfAlert>}<div className="detail-layout"><div className="detail-main"><Metadata entry={entry} row={record.row} heading={kind === "documents" ? recordHeading : undefined} /></div>{kind !== "documents" && <div className="detail-rail"><Attachments record={record.row} parentType={attachmentParentTypes[kind] ?? "documents"} canAttach={Boolean(attachmentParentTypes[kind])} canManage={canWrite} isAdmin={isAdmin} /><RelatedItems parentId={record.row.id} parentOrganizationId={parentOrganizationId} sourceType={kind.replace(/-/g, "_")} canManage={canManageRecord} /></div>}</div></>;
   return <div className={`docs-page detail-page${kind === "documents" ? " document-reader" : ""}`}>
-    {kind === "documents" ? <DocumentTools key={record.row.id} tools={documentTools} leadingAction={backAction}>{readerBody}</DocumentTools> : <><div className="document-reader__toolbar">{backAction}</div>{readerBody}</>}
+    {kind === "documents" ? <DocumentReaderTools key={`${viewerId}:${record.row.id}`} record={record.row} canWrite={canWrite} isAdmin={isAdmin} canManageRecord={canManageRecord} outlineTools={outlineTools} leadingAction={backAction}>{readerBody}</DocumentReaderTools> : <><div className="document-reader__toolbar">{backAction}</div>{readerBody}</>}
     {canManageRecord && editOpen && <RecordEditor entry={entry} row={record.row} onClose={() => { setEditOpen(false); setRefreshKey((value) => value + 1); }} onSaved={() => setRefreshKey((value) => value + 1)} />}{deleteOpen && <BfDialog open onOpenChange={(open) => { if (!open && !deleting) setDeleteOpen(false); }} title={`Delete ${entry.singular}?`} description={record.row.source_system === "itglue" ? "This removes the Bifrost record. The next successful source migration may recreate a mapped record if it still exists in IT Glue." : "This removes the record from Bifrost Docs."} footer={<><BfButton variant="secondary" disabled={deleting} onClick={() => setDeleteOpen(false)}>Cancel</BfButton><BfButton variant="danger" disabled={deleting} onClick={remove}>{deleting ? "Deleting" : "Delete record"}</BfButton></>}><p className="empty-copy">Delete {asText(record.row.name, entry.singular)}?</p></BfDialog>}{publishOpen && <BfDialog open onOpenChange={(open) => { if (!open && !publish.loading) setPublishOpen(false); }} title="Publish draft?" description="Publishing makes this Bifrost-authored draft available as a document in Bifrost." footer={<><BfButton variant="secondary" disabled={publish.loading} onClick={() => setPublishOpen(false)}>Cancel</BfButton><BfButton disabled={publish.loading} icon={publish.loading ? <Loader2 className="spin" size={15} /> : <Upload size={15} />} onClick={publishDraft}>{publish.loading ? "Publishing" : "Publish draft"}</BfButton></>}><p className="empty-copy">Publish {asText(record.row.name, "this draft")}?</p></BfDialog>}</div>;
 }
 
