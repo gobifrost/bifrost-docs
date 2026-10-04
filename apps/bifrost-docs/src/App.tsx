@@ -646,6 +646,19 @@ function RichContent({ html, headings, organizationId }: { html: string; heading
         image.removeAttribute("src");
         image.removeAttribute("data-src");
       });
+      // Preserve sanitized table markup and merged cells. Only outer tables
+      // receive a scroll region, so nested tables stay within their parent.
+      const outerTables = Array.from(template.content.querySelectorAll("table"))
+        .filter((table) => !table.parentElement?.closest("table"));
+      outerTables.forEach((table, index) => {
+        const scroller = document.createElement("div");
+        scroller.className = "rich-table-scroll";
+        scroller.setAttribute("role", "region");
+        scroller.setAttribute("aria-label", table.querySelector(":scope > caption")?.textContent?.trim() || `Table ${index + 1}`);
+        scroller.tabIndex = 0;
+        table.replaceWith(scroller);
+        scroller.append(table);
+      });
       setState({ clean: template.innerHTML, ready: true });
     }).catch(() => { if (active) setState({ clean: "", ready: true }); });
     return () => { active = false; };

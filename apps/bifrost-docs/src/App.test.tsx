@@ -409,6 +409,31 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(within(mobileNav).getByRole("link", { name: "Install agent" })).toHaveAttribute("href", "#doc-heading-1-install-agent");
   });
 
+  it("keeps imported document table semantics inside keyboard-accessible scrolling regions", async () => {
+    mocks.get.mockResolvedValue({ id: "document-1", data: { name: "Process", organization_id: "org-1", source_system: "itglue", content: '<table><caption>Service tasks</caption><colgroup><col span="2"></colgroup><thead><tr><th scope="col">Board</th><th scope="col">Description</th></tr></thead><tbody><tr><td rowspan="2">Implementation</td><td><a href="https://example.com/runbook">Runbook</a></td></tr><tr><td>Configure the solution</td></tr></tbody></table><p>After the first table.</p><table><tr><td colspan="2">Second table</td></tr></table>' } });
+    renderApp("/org/org-1/documents/document-1");
+    const first = await screen.findByRole("region", { name: "Service tasks" });
+    expect(first).toHaveAttribute("tabindex", "0");
+    expect(within(first).getByRole("table", { name: "Service tasks" })).toBeInTheDocument();
+    expect(within(first).getByRole("cell", { name: "Implementation" })).toHaveAttribute("rowspan", "2");
+    expect(within(first).getByRole("link", { name: "Runbook" })).toHaveAttribute("href", "https://example.com/runbook");
+    expect(first.querySelector("colgroup col")).toHaveAttribute("span", "2");
+    const second = screen.getByRole("region", { name: "Table 2" });
+    expect(within(second).getByRole("cell", { name: "Second table" })).toHaveAttribute("colspan", "2");
+    expect(screen.getByText("After the first table.").closest('[role="region"]')).toBeNull();
+    expect(mocks.update).not.toHaveBeenCalled();
+    expect(mocks.mutate).not.toHaveBeenCalled();
+  });
+
+  it("contains nested imported tables within their outer notes scroller", async () => {
+    mocks.get.mockResolvedValue({ id: "config-1", data: { name: "NETBIRD", organization_id: "org-1", notes: '<table><tr><td>Outer cell<table><tr><td>Nested cell</td></tr></table></td></tr></table><script>window.tableExecuted=true</script>' } });
+    renderApp("/configurations/config-1");
+    const region = await screen.findByRole("region", { name: "Table 1" });
+    expect(within(region).getAllByRole("table")).toHaveLength(2);
+    expect(region.querySelector('[role="region"]')).toBeNull();
+    expect(region.parentElement?.querySelector("script")).toBeNull();
+  });
+
   it("renders imported notes as sanitized rich text", async () => {
     mocks.get.mockResolvedValue({ id: "config-1", data: { name: "NETBIRD", organization_id: "org-1", notes: '<p><strong>Restart gateway</strong></p><script>window.notesExecuted=true</script><img src="x" onerror="alert(1)">' } });
     renderApp("/configurations/config-1");
