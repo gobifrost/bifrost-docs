@@ -257,11 +257,18 @@ main { min-width: 0; min-height: 0; }
 .document-content .document-body { font-size: 15px; line-height: 1.7; }
 .document-content .document-body.rich-content { white-space: normal; }
 .document-reader__toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
+.document-tools-layout { display: grid; min-width: 0; gap: 12px; }
+.document-tools-layout__body { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; align-items: start; }
+.document-tools-layout.has-gutter .document-tools-layout__body { grid-template-columns: minmax(0, 1fr) 288px; gap: 24px; }
+.document-tools-layout__article { display: grid; min-width: 0; gap: 20px; align-content: start; }
+.document-tools__gutter { position: sticky; top: 0; display: grid; gap: 16px; align-content: start; min-width: 0; max-block-size: calc(100dvh - 120px); overflow-y: auto; overscroll-behavior: contain; padding: 16px; margin: -16px; }
 .document-tools { display: flex; align-items: center; gap: 2px; }
 .document-tools__trigger, .document-tools__close { width: 32px; min-width: 32px; padding-inline: 0; gap: 0; }
 .document-tools__trigger[data-state="open"] { background: var(--bf-cool); color: var(--bf-primary); }
 .document-tools__panel { font-size: 13px; position: relative; z-index: 1100; width: min(360px, calc(100vw - 24px)); max-height: min(600px, var(--radix-popover-content-available-height)); overflow-y: auto; overscroll-behavior: contain; padding: 16px; border: 1px solid var(--bf-line); border-radius: var(--bf-radius-surface); background: var(--bf-paper); color: var(--bf-ink); box-shadow: var(--bf-shadow-float); animation: bds-component-in var(--bf-motion-disclosure) var(--bf-ease-out) both; }
 .document-tools__panel:focus { outline: none; }
+.document-tools__panel.document-tools__card { z-index: auto; width: 100%; max-height: none; overflow: visible; border: 0; animation: none; }
+.document-tools__card:focus-visible { outline: 2px solid var(--bf-primary); outline-offset: -2px; }
 .document-tools__close { position: absolute; right: 12px; top: 12px; }
 .document-tools__panel .utility-card__heading { padding-right: 36px; margin-bottom: 12px; }
 .document-tools__panel .utility-card__heading h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; font-weight: 600; }
@@ -270,6 +277,7 @@ main { min-width: 0; min-height: 0; }
 .document-tools__panel .utility-card__heading { cursor: default; }
 .document-tools__panel .related-items li { grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 4px; }
 .document-tools__panel .related-items li .bds-button { width: 32px; padding-inline: 0; font-size: 12px; }
+.document-tools__panel .related-item__name { display: inline-flex; align-items: center; min-height: 32px; }
 .document-tools__panel .related-items li > a, .document-tools__panel .related-items li > .muted { grid-column: auto; justify-self: auto; }
 .document-tools__panel .related-item__unavailable { max-width: 80px; font-size: 11px; }
 .document-tools__panel .toc ul { grid-template-columns: minmax(0, 1fr); }
@@ -277,6 +285,7 @@ main { min-width: 0; min-height: 0; }
 .document-tools__panel .toc a { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; }
 .document-tools__backdrop { position: fixed; inset: 0; z-index: 1099; background: rgba(7, 51, 65, .58); }
 .document-tools__drawer { position: fixed; inset: auto 0 0; width: 100%; max-height: 80dvh; padding-bottom: max(16px, env(safe-area-inset-bottom)); border-radius: var(--bf-radius-surface) var(--bf-radius-surface) 0 0; }
+@media (min-width: 821px) { .document-tools__drawer { inset: 0 0 0 auto; width: min(360px, calc(100vw - 24px)); height: 100dvh; max-height: 100dvh; border-radius: 0; } }
 @media (prefers-reduced-motion: reduce) { .document-tools__panel { animation: none; } }
 .document-text { white-space: pre-wrap; }
 .mermaid-diagram { display: grid; place-items: center; max-width: 100%; margin: 20px 0; padding: 18px; overflow: auto; border: 1px solid var(--bf-line); border-radius: var(--bf-radius-surface); background: var(--bf-cool); }
