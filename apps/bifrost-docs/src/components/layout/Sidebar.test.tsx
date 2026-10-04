@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -10,7 +10,6 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("bifrost", () => ({ tables: { query: mocks.query, subscribe: mocks.subscribe } }));
 vi.mock("./useDocsOrganizations", () => ({ useDocsOrganizations: () => ({ organizationId: mocks.organizationId }) }));
-vi.mock("./useSidebarCollapse", () => ({ useSidebarCollapse: () => ({ isCollapsed: false, toggle: vi.fn() }) }));
 
 import { Sidebar } from "./Sidebar";
 
@@ -25,9 +24,38 @@ afterEach(() => {
   mocks.query.mockReset();
   mocks.subscribe.mockReset();
   mocks.organizationId = "org-a";
+  localStorage.clear();
 });
 
 describe("Sidebar realtime data", () => {
+  it("collapses the application navigation for scoped document workspaces and allows expansion", async () => {
+    mocks.query.mockImplementation(async (table: string) => response(table));
+    mocks.subscribe.mockReturnValue(vi.fn());
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
+    try {
+      render(<MemoryRouter initialEntries={["/org/org-a/documents/doc-1"]}><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} isAdmin={false} onSearchClick={vi.fn()} /></MemoryRouter>);
+      await screen.findByRole("link", { name: "Documents" });
+      expect(document.querySelector("aside")).toHaveAttribute("data-collapsed", "true");
+      fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
+      expect(document.querySelector("aside")).not.toHaveAttribute("data-collapsed");
+      expect(localStorage.getItem("bifrost-docs-sidebar-collapsed")).toBeNull();
+    } finally { Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia }); }
+  });
+
+  it("keeps mobile application navigation labelled even in a document workspace", async () => {
+    mocks.query.mockImplementation(async (table: string) => response(table));
+    mocks.subscribe.mockReturnValue(vi.fn());
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
+    try {
+      render(<MemoryRouter initialEntries={["/org/org-a/documents/doc-1"]}><Sidebar isMobileMenuOpen setIsMobileMenuOpen={vi.fn()} isAdmin={false} onSearchClick={vi.fn()} /></MemoryRouter>);
+      await screen.findByRole("link", { name: "Documents" });
+      expect(document.querySelector("aside")).not.toHaveAttribute("data-collapsed");
+      expect(screen.getByRole("link", { name: "Documents" })).toHaveTextContent("Documents");
+    } finally { Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia }); }
+  });
+
   it("subscribes by canonical scoped UUIDs and refetches after an external change", async () => {
     let assetEvent!: (event: { type: string }) => void;
     mocks.query.mockImplementation(async (table: string) => response(table));

@@ -216,7 +216,10 @@ export function Sidebar({
   isAdmin: boolean;
   onSearchClick: () => void;
 }) {
-  const { isCollapsed: desktopCollapsed, toggle } = useSidebarCollapse();
+  const { organizationId } = useDocsOrganizations();
+  const { pathname } = useLocation();
+  const documentWorkspace = Boolean(organizationId) && /^(?:\/org\/[^/]+)?\/documents(?:\/|$)/.test(pathname);
+  const { isCollapsed: desktopCollapsed, toggle } = useSidebarCollapse(documentWorkspace);
   const [isMobile, setIsMobile] = useState(() => typeof window.matchMedia === "function" ? !window.matchMedia("(min-width: 1024px)").matches : false);
   const isCollapsed = desktopCollapsed && !isMobile;
   useEffect(() => {
@@ -226,7 +229,6 @@ export function Sidebar({
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
   }, [setIsMobileMenuOpen]);
-  const { organizationId } = useDocsOrganizations();
   const href = (kind: string) => organizationId ? `/org/${organizationId}/${kind === "flexible-assets" ? "assets" : kind}` : `/global/${kind}`;
   const { counts, hasSnapshot: hasCountsSnapshot, error: countsError, retry: retryCounts } = useCoreCounts(organizationId);
   const { types, hasSnapshot: hasTypesSnapshot, error: typesError, retry: retryTypes } = useAssetTypes(organizationId);
