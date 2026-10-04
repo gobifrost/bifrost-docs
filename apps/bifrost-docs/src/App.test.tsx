@@ -909,6 +909,39 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(oldQueries.map(([, options]) => options.offset)).toEqual([0, 100]);
   });
 
+  it.each([
+    ["docs-attachments", ".attachments"],
+    ["docs-relationships", ".related-items"],
+  ])("keeps the %s list and scroll position mounted during a background refresh", async (tableName, selector) => {
+    const documents = Array.from({ length: 20 }, (_, index) => ({ id: `proof-${index}`, data: { file_name: `Proof ${index}.txt`, target_type: "documents", target_destination_id: "" } }));
+    let refreshing = false;
+    let completeRefresh!: (result: { documents: typeof documents; total: number; table_id: string }) => void;
+    const tableId = `canonical-${tableName}`;
+    mocks.query.mockImplementation(async (table: string) => {
+      if (table !== tableName) return { documents: [], total: 0 };
+      if (refreshing) return new Promise(resolve => { completeRefresh = resolve; });
+      return { documents, total: documents.length, table_id: tableId };
+    });
+    const view = renderApp("/org/org-1/configurations/document-1");
+    await waitFor(() => expect(view.container.querySelector(`${selector} li`)).toBeInTheDocument());
+    const list = view.container.querySelector(`${selector} ul`)!;
+    list.scrollTop = 128;
+    const subscription = mocks.subscribe.mock.calls.find(([id]) => id === tableId);
+    expect(subscription).toBeDefined();
+    refreshing = true;
+    act(() => subscription![2]({ type: "document_change" }));
+    await waitFor(() => expect(completeRefresh).toBeTypeOf("function"));
+    expect(view.container.querySelector(`${selector} ul`)).toBe(list);
+    expect(list.scrollTop).toBe(128);
+    expect(list).toHaveAttribute("aria-busy", "true");
+    await act(async () => completeRefresh({ documents, total: documents.length, table_id: tableId }));
+    expect(view.container.querySelector(`${selector} ul`)).toBe(list);
+    expect(list.scrollTop).toBe(128);
+    expect(list).toHaveAttribute("aria-busy", "false");
+    act(() => subscription![2]({ type: "subscription_revoked" }));
+    expect(view.container.querySelector(`${selector} ul`)).not.toBeInTheDocument();
+  });
+
   it("creates assets by choosing a named type from the selected organization", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
     mocks.query.mockImplementation(async (table: string) => table === "docs-flexible-asset-types"
