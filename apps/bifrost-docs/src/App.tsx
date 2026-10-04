@@ -178,7 +178,16 @@ function useRelatedRows(table: string, where: Record<string, unknown>, refreshKe
   useEffect(() => {
     let active = true;
     setState((current) => ({ ...current, loading: true, error: null }));
-    tables.query(table, { where: scopedWhere, limit: 100, order_by: "updated_at", order_dir: "desc" }).then((result) => { if (!active) return; setTableId(typeof result.table_id === "string" ? result.table_id : null); setTableScope(scope); const documents = Array.isArray(result.documents) ? result.documents : []; setState({ rows: documents.map((document: TableDocument) => flatten(document)).filter((row): row is Row => row !== null), loading: false, error: null }); }).catch((error: unknown) => { if (active) { setTableId(null); setTableScope(""); setState({ rows: [], loading: false, error: error instanceof Error ? error : new Error(String(error)) }); } });
+    queryAllPages(tables.query, table, { where: scopedWhere, order_by: "updated_at", order_dir: "desc" }, {
+      pageSize: 100,
+      isCurrent: () => active,
+      onTableResolved: id => { if (active) { setTableId(id); setTableScope(scope); } },
+    }).then(documents => {
+      if (!active || documents === null) return;
+      setState({ rows: documents.map(document => flatten(document)).filter((row): row is Row => row !== null), loading: false, error: null });
+    }).catch((error: unknown) => {
+      if (active) { setTableId(null); setTableScope(""); setState({ rows: [], loading: false, error: error instanceof Error ? error : new Error(String(error)) }); }
+    });
     return () => { active = false; };
   }, [key, refreshKey, realtimeRefresh, table, scope]);
   const rowOrganizationId = typeof where.organization_id === "string" ? where.organization_id : null;

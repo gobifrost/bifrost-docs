@@ -822,6 +822,93 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(mocks.mutate).toHaveBeenCalledWith("functions/attachments.py::docs_delete_attachment", { attachment_id: "attachment-1" });
   });
 
+  it.each([
+    ["documents", "docs-documents", "/org/org-1/documents/document-1"],
+    ["configurations", "docs-configurations", "/org/org-1/configurations/document-1"],
+    ["locations", "docs-locations", "/org/org-1/locations/document-1"],
+    ["flexible_assets", "docs-flexible-assets", "/org/org-1/assets/type-1/document-1"],
+  ])("loads attachments beyond the first page for %s with unchanged parent and organization filters", async (parentType, parentTable, route) => {
+    const attachments = Array.from({ length: 205 }, (_, index) => ({ id: `file-${index}`, data: { organization_id: "org-1", parent_id: draft.id, parent_type: parentType, file_name: `Evidence ${index}.txt`, size_bytes: 20 } }));
+    mocks.get.mockImplementation(async (table: string) => table === parentTable ? draft : { id: "type-1", data: { name: "Runbook type" } });
+    mocks.query.mockImplementation(async (table: string, options) => table === "docs-attachments"
+      ? { documents: attachments.slice(options.offset ?? 0, (options.offset ?? 0) + options.limit), total: attachments.length, table_id: "canonical-attachments" }
+      : { documents: [], total: 0 });
+    renderApp(route);
+    if (parentType === "documents") fireEvent.click(await screen.findByRole("button", { name: "Attachments" }));
+    expect(await screen.findByRole("button", { name: "Download Evidence 204.txt" })).toBeVisible();
+    const pages = mocks.query.mock.calls.filter(([table]) => table === "docs-attachments");
+    expect(pages.map(([, options]) => options.offset)).toEqual([0, 100, 200]);
+    for (const [, options] of pages) expect(options.where).toEqual({ parent_id: draft.id, parent_type: parentType, organization_id: "org-1" });
+    expect(mocks.subscribe).toHaveBeenCalledWith("canonical-attachments", { eq: [{ row: "organization_id" }, "org-1"] }, expect.any(Function), expect.any(Function));
+  });
+
+  it("finds real attachments after an entire page of document images", async () => {
+    const attachments = Array.from({ length: 105 }, (_, index) => ({ id: `image-${index}`, data: { file_kind: "document_image", file_name: `inline-${index}.png` } }));
+    attachments.push({ id: "real-file", data: { file_kind: "attachment", file_name: "Recovery notes.txt" } });
+    mocks.query.mockImplementation(async (table: string, options) => table === "docs-attachments"
+      ? { documents: attachments.slice(options.offset ?? 0, (options.offset ?? 0) + options.limit), total: attachments.length }
+      : { documents: [], total: 0 });
+    renderApp("/org/org-1/documents/document-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Attachments" }));
+    expect(await screen.findByRole("button", { name: "Download Recovery notes.txt" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Download inline-/ })).not.toBeInTheDocument();
+    expect(screen.queryByText("No files attached.")).not.toBeInTheDocument();
+  });
+
+  it("loads named relationship targets beyond the first page with the parent scope retained", async () => {
+    const relationships = Array.from({ length: 205 }, (_, index) => ({ id: `related-${index}`, data: { organization_id: "org-1", source_destination_id: draft.id, target_type: "documents", target_destination_id: index === 204 ? "last-target" : "" } }));
+    mocks.get.mockImplementation(async (_table: string, id: string) => id === "last-target"
+      ? { id, data: { name: "Last linked runbook", organization_id: "org-1" } } : draft);
+    mocks.query.mockImplementation(async (table: string, options) => table === "docs-relationships"
+      ? { documents: relationships.slice(options.offset ?? 0, (options.offset ?? 0) + options.limit), total: relationships.length }
+      : { documents: [], total: 0 });
+    renderApp("/org/org-1/documents/document-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Related items" }));
+    expect(await screen.findByRole("link", { name: "Last linked runbook" })).toHaveAttribute("href", "/documents/last-target");
+    const pages = mocks.query.mock.calls.filter(([table]) => table === "docs-relationships");
+    expect(pages.map(([, options]) => options.offset)).toEqual([0, 100, 200]);
+    for (const [, options] of pages) expect(options.where).toEqual({ source_destination_id: draft.id, organization_id: "org-1" });
+  });
+
+  it.each([
+    ["docs-attachments", "Attachments", "Attachments unavailable"],
+    ["docs-relationships", "Related items", "Related items are restricted"],
+  ])("surfaces a denied later %s page instead of treating the first page as complete", async (tableName, title, errorTitle) => {
+    mocks.query.mockImplementation(async (table: string, options) => {
+      if (table !== tableName) return { documents: [], total: 0 };
+      if (options.offset >= 100) throw new Error("403 access denied");
+      return { documents: Array.from({ length: 100 }, (_, index) => ({ id: `partial-${index}`, data: { file_name: "Partial proof.txt", target_type: "documents", target_destination_id: "" } })), total: 150 };
+    });
+    renderApp("/org/org-1/documents/document-1");
+    fireEvent.click(await screen.findByRole("button", { name: title }));
+    expect(await screen.findByText(errorTitle, { exact: true })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Download Partial proof.txt" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Document unavailable")).not.toBeInTheDocument();
+  });
+
+  it("discards a pending supporting page after document navigation without querying another stale page", async () => {
+    const oldPage = Array.from({ length: 100 }, (_, index) => ({ id: `old-file-${index}`, data: { file_name: "Old document proof.txt" } }));
+    let completePage!: (result: { documents: typeof oldPage; total: number }) => void;
+    mocks.get.mockImplementation(async (_table: string, id: string) => id === "document-2"
+      ? { ...draft, id, data: { ...draft.data, name: "Other runbook" } } : draft);
+    mocks.query.mockImplementation(async (table: string, options) => {
+      if (table !== "docs-attachments" || options.where.parent_id !== draft.id) return { documents: [], total: 0 };
+      if (options.offset === 100) return new Promise(resolve => { completePage = resolve; });
+      return { documents: oldPage, total: 300 };
+    });
+    const view = render(<MemoryRouter initialEntries={["/org/org-1/documents/document-1"]}><RouteChange to={null} /><App /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole("button", { name: "Attachments" }));
+    await waitFor(() => expect(completePage).toBeTypeOf("function"));
+    view.rerender(<MemoryRouter initialEntries={["/org/org-1/documents/document-1"]}><RouteChange to="/org/org-1/documents/document-2" /><App /></MemoryRouter>);
+    await screen.findByRole("heading", { name: "Other runbook" });
+    fireEvent.click(screen.getByRole("button", { name: "Attachments" }));
+    await act(async () => completePage({ documents: oldPage, total: 300 }));
+    expect(await screen.findByText("No files attached.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Download Old document proof.txt" })).not.toBeInTheDocument();
+    const oldQueries = mocks.query.mock.calls.filter(([table, options]) => table === "docs-attachments" && options.where.parent_id === draft.id);
+    expect(oldQueries.map(([, options]) => options.offset)).toEqual([0, 100]);
+  });
+
   it("creates assets by choosing a named type from the selected organization", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
     mocks.query.mockImplementation(async (table: string) => table === "docs-flexible-asset-types"
