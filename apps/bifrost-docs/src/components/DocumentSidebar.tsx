@@ -103,6 +103,7 @@ export function DocumentSidebar({ selectedFolderId, onSelect, canWrite = false }
   const navigate = useNavigate(); const folderMove = useWorkflowMutation("functions/folders.py::docs_move_document_folder"); const updateDocument = useWorkflowMutation(documentMutationRefs.update); const updateDraft = useWorkflowMutation("functions/authoring.py::docs_update_draft"); const { organizationId, selected } = useDocsOrganizations();
   const [rows, setRows] = useState<FolderRow[]>([]); const [documents, setDocuments] = useState<DocumentRow[]>([]); const [loading, setLoading] = useState(true); const [error, setError] = useState(""); const [notice, setNotice] = useState(""); const [filter, setFilter] = useState(""); const [adding, setAdding] = useState(false); const [newName, setNewName] = useState(""); const [saving, setSaving] = useState(false); const [tableIds, setTableIds] = useState<string[]>([]); const [tableScope, setTableScope] = useState(""); const [realtimeRefresh, setRealtimeRefresh] = useState(0);
   const requestGeneration = useRef(0);
+  const treeRef = useRef<HTMLDivElement>(null);
   const scope = organizationId;
   useEffect(() => {
     requestGeneration.current += 1;
@@ -148,6 +149,24 @@ export function DocumentSidebar({ selectedFolderId, onSelect, canWrite = false }
   function toggleFolder(id: string) {
     setCollapsed((previous) => { const next = new Set(previous); if (next.has(id)) next.delete(id); else next.add(id); return next; });
   }
+  useEffect(() => {
+    const tree = treeRef.current;
+    if (!tree) return;
+    function revealSelection() {
+      if (!tree) return;
+      const selected = tree.querySelector('button[aria-current="page"]') ?? tree.querySelector('button[aria-current="true"]');
+      if (!selected) return;
+      const viewport = tree.getBoundingClientRect();
+      if (!viewport.height) return; // Mobile navigation is still closed.
+      const row = selected.getBoundingClientRect();
+      if (row.top < viewport.top) tree.scrollTop += row.top - viewport.top;
+      else if (row.bottom > viewport.bottom) tree.scrollTop += row.bottom - viewport.bottom;
+    }
+    revealSelection();
+    const navigation = tree.closest("details");
+    navigation?.addEventListener("toggle", revealSelection);
+    return () => navigation?.removeEventListener("toggle", revealSelection);
+  }, [activeDocumentId, selectedFolderId, collapsed, filter, roots, documents]);
   useTableInvalidations(tableScope === scope ? tableIds : [], organizationId || null, () => setRealtimeRefresh((value) => value + 1), () => { setTableIds([]); setTableScope(""); setRows([]); setDocuments([]); setLoading(false); setError(""); });
   async function create() { if (!organizationId) { setError("Choose an organization before creating a folder."); return; } if (!newName.trim()) { setError("Folder name is required."); return; } setSaving(true); setError(""); try { await tables.insert("docs-document-folders", { organization_id: organizationId, source_system: "bifrost", source_id: crypto.randomUUID(), source_updated_at: new Date().toISOString(), name: newName.trim(), parent_id: "", ancestor_ids: [], restricted: false, raw: null }); setNewName(""); setAdding(false); await load(); } catch (failure) { setError(errorText(failure)); } finally { setSaving(false); } }
   async function rename(node: FolderNode, name: string) { if (!organizationId) throw new Error("Choose an organization before editing folders."); await tables.update("docs-document-folders", node.id, { name }, organizationId); await load(); if (node.sourceSystem && node.sourceSystem !== "bifrost") setNotice("This imported item may be updated by its source."); }
@@ -166,7 +185,7 @@ export function DocumentSidebar({ selectedFolderId, onSelect, canWrite = false }
       {notice && <BfAlert tone="warning" title="Imported item updated">{notice}</BfAlert>}
       {error && <BfAlert tone="danger" title="Document navigation could not load">{error}<div className="mt-2"><BfButton variant="secondary" icon={<RefreshCw size={15} />} onClick={() => void load()}>Retry</BfButton></div></BfAlert>}
     </div>
-    <div className="document-sidebar__tree" aria-label="Document tree">
+    <div ref={treeRef} className="document-sidebar__tree" aria-label="Document tree">
       {!loading && !error && query && !visibleRoots.length && !unfiled.length && <p role="status" className="px-2 py-1.5 text-sm text-muted-foreground">No folders or documents match.</p>}
       {!organizationId ? <p className="px-2 py-1.5 text-sm text-muted-foreground">Choose an organization to browse its document tree.</p> : loading ? <p className="px-2 py-1.5 text-sm text-muted-foreground">Loading documents…</p> : !error && roots.length === 0 && documents.length === 0 ? <p className="px-2 py-1.5 text-sm text-muted-foreground">No documents are available for {selected?.name ?? "this scope"}.</p> : !error ? <><ul className="space-y-0.5">{visibleRoots.map((node) => <FolderItem key={node.id} node={node} rows={rows} documents={documents} depth={0} selectedId={selectedFolderId} filter={filter} collapsed={collapsed} onToggle={toggleFolder} canWrite={canWrite} onSelect={onSelect} onRename={rename} onMove={move} onMoveDocument={requestDocumentMove} onOpenDocument={(document) => navigate(docPath(document.id, organizationId))} onDrop={drop} />)}</ul>{unfiled.length > 0 && <ul className="mt-1 space-y-0.5">{unfiled.map((document) => <DocumentItem key={document.id} document={document} depth={0} canWrite={canWrite} folders={rows} onMove={requestDocumentMove} onOpen={(row) => navigate(docPath(row.id, organizationId))} />)}</ul>}</> : null}
     </div>

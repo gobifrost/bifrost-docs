@@ -205,6 +205,24 @@ describe("DocumentSidebar document navigation", () => {
     expect(screen.queryByRole("button", { name: "Wi-Fi setup" })).not.toBeInTheDocument();
   });
 
+  it("scrolls the selected document inside the tree without scrolling the page", async () => {
+    mockDocumentTree();
+    const rectangle = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const top = this.getAttribute("aria-current") === "page" ? 300 : 0;
+      const height = this.classList.contains("document-sidebar__tree") ? 100 : 32;
+      return { x: 0, y: top, top, bottom: top + height, left: 0, right: 240, width: 240, height, toJSON: () => ({}) };
+    });
+    const pageScroll = vi.spyOn(window, "scrollTo");
+    try {
+      renderSidebar();
+      await screen.findByRole("button", { name: "Wi-Fi setup" });
+      fireEvent.click(screen.getByRole("button", { name: "Open nested document directly" }));
+
+      await waitFor(() => expect(screen.getByLabelText("Document tree").scrollTop).toBeGreaterThan(0));
+      expect(pageScroll).not.toHaveBeenCalled();
+    } finally { rectangle.mockRestore(); pageScroll.mockRestore(); }
+  });
+
   it("shows an explicit empty result when no folder or document matches the filter", async () => {
     mockDocumentTree();
     renderSidebar();
