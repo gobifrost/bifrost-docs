@@ -19,6 +19,12 @@
   scrollbar-color: var(--bf-line) transparent;
 }
 
+.document-sidebar__tree button[draggable] {
+  min-height: 32px;
+  padding-block: 4px;
+  font-size: 13px;
+}
+
 .document-sidebar__footer {
   padding-top: 0.75rem;
 }

@@ -33,7 +33,7 @@ vi.mock("bifrost", () => ({
 }));
 
 vi.mock("./components/bifrost/BfDialog", () => ({
-  BfDialog: ({ open, title, description, children, footer }: { open: boolean; title: string; description?: string; children: React.ReactNode; footer?: React.ReactNode }) => open ? <section role="dialog" aria-label={title}><h2>{title}</h2>{description ? <p>{description}</p> : null}{children}{footer}</section> : null,
+  BfDialog: ({ open, onOpenChange, title, description, children, footer }: { open: boolean; onOpenChange: (open: boolean) => void; title: string; description?: string; children: React.ReactNode; footer?: React.ReactNode }) => open ? <dialog open aria-label={title} onCancel={event => { event.preventDefault(); onOpenChange(false); }}><h2>{title}</h2>{description ? <p>{description}</p> : null}{children}{footer}</dialog> : null,
 }));
 
 import App from "./App";
@@ -203,13 +203,14 @@ describe("Bifrost Docs write access and confirmations", () => {
     renderApp("/documents/document-1");
 
     await screen.findByRole("heading", { name: "Draft runbook" });
+    fireEvent.click(screen.getByRole("button", { name: "Related items" }));
     await screen.findByText("documents · related-1");
 
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Delete" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add related item" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Attachments" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Attachments" })).toBeInTheDocument();
   });
 
   it("refreshes the authoritative record after cancelling a dirty editor without writing the draft", async () => {
@@ -241,15 +242,20 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(screen.getByRole("button", { name: "Upload attachment" })).toBeInTheDocument();
   });
 
-  it("collapses document utility cards initially on a phone", async () => {
+  it("opens document utilities in a dismissible phone drawer with restored focus", async () => {
     const previous = window.matchMedia;
-    window.matchMedia = vi.fn().mockImplementation((query: string) => ({ matches: query === "(max-width: 820px)", addEventListener: vi.fn(), removeEventListener: vi.fn(), addListener: vi.fn(), removeListener: vi.fn() }));
+    window.matchMedia = vi.fn().mockImplementation((query: string) => ({ matches: query === "(max-width: 820px)", addEventListener: vi.fn(), removeEventListener: vi.fn() }));
     try {
       renderApp("/org/org-1/documents/document-1");
-      await screen.findByRole("heading", { name: "Draft runbook" });
-      const card = screen.getByRole("heading", { name: "Attachments" }).closest("details");
-      expect(card).not.toBeNull();
-      expect(card).not.toHaveAttribute("open");
+      const trigger = await screen.findByRole("button", { name: "Attachments" });
+      expect(screen.queryByRole("dialog", { name: "Attachments" })).not.toBeInTheDocument();
+      trigger.focus();
+      fireEvent.click(trigger);
+      const panel = await screen.findByRole("dialog", { name: "Attachments" });
+      expect(panel).toHaveClass("document-tools__drawer");
+      fireEvent.keyDown(panel, { key: "Escape" });
+      await waitFor(() => expect(screen.queryByRole("dialog", { name: "Attachments" })).not.toBeInTheDocument());
+      await waitFor(() => expect(trigger).toHaveFocus());
     } finally { window.matchMedia = previous; }
   });
 
@@ -259,6 +265,7 @@ describe("Bifrost Docs write access and confirmations", () => {
       { id: "image-1", data: { file_name: "23cf0b1842ce5499", file_kind: "document_image", size_bytes: 2048 } },
     ], total: 2 } : { documents: [], total: 0 });
     renderApp("/org/org-1/documents/document-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Attachments" }));
     expect(await screen.findByRole("button", { name: "Download guide.pdf" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Download 23cf0b1842ce5499" })).not.toBeInTheDocument();
     expect(mocks.delete).not.toHaveBeenCalled();
@@ -269,6 +276,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
     mocks.query.mockImplementation(async (table: string) => table === "docs-attachments" ? { documents: [{ id: "attachment-1", data: { file_name: "evidence.pdf", content_type: "application/pdf", size_bytes: 1024 } }], total: 1 } : { documents: [], total: 0 });
     renderApp("/org/org-1/documents/document-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Attachments" }));
     const download = await screen.findByRole("button", { name: "Download evidence.pdf" });
     expect(download.textContent).toBe("evidence.pdf");
     expect(download.closest("li")!.querySelector("strong")).toBeNull();
@@ -280,6 +288,7 @@ describe("Bifrost Docs write access and confirmations", () => {
       ? { documents: [{ id: "attachment-1", data: { file_name: "evidence.pdf", content_type: "application/pdf", size_bytes: 1024 } }], total: 1 }
       : { documents: [], total: 0 });
     renderApp("/org/org-1/documents/document-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Attachments" }));
     await screen.findByRole("heading", { name: "Draft runbook" });
     const article = screen.getByRole("article", { name: "Document content" });
     expect(within(article).getByRole("button", { name: "Edit" }).textContent).toBe("");
@@ -322,7 +331,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     mocks.get.mockResolvedValue({ id: "document-1", data: { name: "Runbook", content: "<h2>Install agent</h2><p>Steps</p>", source_system: "bifrost", status: "draft", organization_id: "org-1", restricted: false } });
     renderApp("/org/org-1/documents/document-1");
 
-    expect(await screen.findByText("On this page")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "On this page" }));
     const mobileNav = screen.getByRole("navigation", { name: "Document sections" });
     expect(within(mobileNav).getByRole("link", { name: "Install agent" })).toHaveAttribute("href", "#doc-heading-1-install-agent");
   });
@@ -341,6 +350,7 @@ describe("Bifrost Docs write access and confirmations", () => {
       ? { documents: [{ id: "attachment-bad", data: { file_name: "example.pem", content_type: "application/x-pem", size_bytes: 19419, quarantined: true, integrity_error: "Stored content is HTML, not a PEM file." } }], total: 1 }
       : { documents: [], total: 0 });
     renderApp("/documents/document-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Attachments" }));
 
     expect(await screen.findByText(/Quarantined: Stored content is HTML/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Download / })).not.toBeInTheDocument();
@@ -644,6 +654,7 @@ describe("Bifrost Docs write access and confirmations", () => {
       ? { documents: [{ id: "attachment-1", data: { file_name: "evidence.pdf", content_type: "application/pdf", size_bytes: 1024 } }], total: 1 }
       : { documents: [], total: 0 });
     renderApp("/documents/document-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Attachments" }));
 
     const attachment = (await screen.findByText("evidence.pdf")).closest("li");
     expect(attachment).not.toBeNull();
@@ -701,7 +712,30 @@ describe("Bifrost Docs write access and confirmations", () => {
     const content = await screen.findByRole("article", { name: "Document content" });
     expect(within(content).getByText("Draft content")).toBeVisible();
     expect(screen.queryByRole("heading", { name: "Content" })).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Attachments" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Attachments" })).toBeInTheDocument();
+  });
+
+  it("gives the document the page and opens one dismissible utility panel at a time", async () => {
+    mocks.get.mockResolvedValue({ ...draft, data: { ...draft.data, content: "<h2>Install agent</h2><p>Steps</p>" } });
+    mocks.query.mockImplementation(async (table: string) => table === "docs-attachments"
+      ? { documents: [{ id: "attachment-1", data: { file_name: "guide.pdf", file_kind: "attachment", size_bytes: 1024 } }], total: 1 }
+      : { documents: [], total: 0 });
+    renderApp("/org/org-1/documents/document-1");
+    const article = await screen.findByRole("article", { name: "Document content" });
+    expect(article.closest(".document-reader")!.querySelector(".detail-rail")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Table of contents" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Download guide.pdf" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Attachments" }));
+    const filesPanel = await screen.findByRole("dialog", { name: "Attachments" });
+    expect(await within(filesPanel).findByRole("button", { name: "Download guide.pdf" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Related items" }));
+    expect(await screen.findByRole("dialog", { name: "Related items" })).toBeVisible();
+    expect(screen.queryByRole("dialog", { name: "Attachments" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Close Related items" }));
+    fireEvent.click(screen.getByRole("button", { name: "On this page" }));
+    const contents = await screen.findByRole("dialog", { name: "On this page" });
+    fireEvent.click(within(contents).getByRole("link", { name: "Install agent" }));
+    expect(screen.queryByRole("dialog", { name: "On this page" })).not.toBeInTheDocument();
   });
 
   it("marks the open document in its folder tree and lets its folder collapse", async () => {
@@ -754,13 +788,20 @@ describe("Bifrost Docs write access and confirmations", () => {
       ? { documents: [{ id: "relationship-1", data: { target_type: "documents", target_source_id: "related-1", relationship_type: "related" } }], total: 1 }
       : { documents: [], total: 0 });
     renderApp("/documents/document-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Related items" }));
 
     const relationship = (await screen.findByText("documents · related-1")).closest("li");
     expect(relationship).not.toBeNull();
     fireEvent.click(within(relationship!).getByRole("button", { name: "Remove" }));
 
-    const confirmation = await screen.findByRole("dialog", { name: "Remove related item?" });
+    let confirmation = await screen.findByRole("dialog", { name: "Remove related item?" });
     expect(mocks.delete).not.toHaveBeenCalled();
+    fireEvent.keyDown(confirmation, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Remove related item?" })).not.toBeInTheDocument());
+    expect(screen.getByRole("dialog", { name: "Related items" })).toBeVisible();
+    expect(mocks.delete).not.toHaveBeenCalled();
+    fireEvent.click(within(relationship!).getByRole("button", { name: "Remove" }));
+    confirmation = await screen.findByRole("dialog", { name: "Remove related item?" });
     fireEvent.click(within(confirmation).getByRole("button", { name: "Remove relationship" }));
     expect(mocks.delete).toHaveBeenCalledWith("docs-relationships", "relationship-1");
   });
