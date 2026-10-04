@@ -253,6 +253,18 @@ describe("Bifrost Docs write access and confirmations", () => {
     } finally { window.matchMedia = previous; }
   });
 
+  it("keeps embedded image registry entries out of the file attachment list", async () => {
+    mocks.query.mockImplementation(async (table: string) => table === "docs-attachments" ? { documents: [
+      { id: "file-1", data: { file_name: "guide.pdf", file_kind: "attachment", size_bytes: 1024 } },
+      { id: "image-1", data: { file_name: "23cf0b1842ce5499", file_kind: "document_image", size_bytes: 2048 } },
+    ], total: 2 } : { documents: [], total: 0 });
+    renderApp("/org/org-1/documents/document-1");
+    expect(await screen.findByRole("button", { name: "Download guide.pdf" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Download 23cf0b1842ce5499" })).not.toBeInTheDocument();
+    expect(mocks.delete).not.toHaveBeenCalled();
+    expect(mocks.mutate).not.toHaveBeenCalled();
+  });
+
   it("uses the attachment filename as its download action rather than a file heading", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
     mocks.query.mockImplementation(async (table: string) => table === "docs-attachments" ? { documents: [{ id: "attachment-1", data: { file_name: "evidence.pdf", content_type: "application/pdf", size_bytes: 1024 } }], total: 1 } : { documents: [], total: 0 });
