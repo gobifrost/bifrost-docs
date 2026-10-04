@@ -325,14 +325,21 @@ describe("DocumentSidebar document navigation", () => {
     expect(mocks.mutate).not.toHaveBeenCalled();
   });
 
-  it("clears loaded folder names and open editors when subscription access is revoked", async () => {
+  it("clears loaded folder names and editors on access loss, including a late refresh response", async () => {
     mockDocumentTree();
     renderSidebar();
     await screen.findByRole("button", { name: "Runbooks" });
     fireEvent.click(screen.getByRole("button", { name: "Actions for Runbooks" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Rename folder" }));
+    const pending: Array<() => void> = [];
+    mocks.query.mockImplementation((table: string) => new Promise(resolve => pending.push(() => resolve({ documents: table === "docs-document-folders" ? folders : documents }))));
+    act(() => mocks.invalidate());
+    await waitFor(() => expect(pending).toHaveLength(2));
     act(() => mocks.accessLost());
     expect(screen.queryByRole("textbox", { name: "Rename Runbooks" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Runbooks" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Wi-Fi setup" })).not.toBeInTheDocument();
+    await act(async () => { pending.forEach(resolve => resolve()); });
     expect(screen.queryByRole("button", { name: "Runbooks" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Wi-Fi setup" })).not.toBeInTheDocument();
   });
