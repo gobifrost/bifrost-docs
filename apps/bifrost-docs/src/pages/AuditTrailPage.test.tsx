@@ -2,9 +2,9 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ query: vi.fn(), subscribe: vi.fn(), organizationId: "org-a", mode: { kind: "picker" }, organizations: [{ id: "org-a", name: "Contoso" }] }));
+const mocks = vi.hoisted(() => ({ query: vi.fn(), subscribe: vi.fn(), retryScope: vi.fn(), organizationId: "org-a", mode: { kind: "picker" }, organizations: [{ id: "org-a", name: "Contoso" }], loading: false, scopeError: "" }));
 vi.mock("bifrost", () => ({ tables: { query: mocks.query, subscribe: mocks.subscribe } }));
-vi.mock("@/components/layout/useDocsOrganizations", () => ({ useDocsOrganizations: () => ({ organizationId: mocks.organizationId, mode: mocks.mode, organizations: mocks.organizations, loading: false }) }));
+vi.mock("@/components/layout/useDocsOrganizations", () => ({ useDocsOrganizations: () => ({ organizationId: mocks.organizationId, mode: mocks.mode, organizations: mocks.organizations, loading: mocks.loading, error: mocks.scopeError, retry: mocks.retryScope }) }));
 
 import { AuditTrailPage } from "./AuditTrailPage";
 
@@ -17,12 +17,40 @@ beforeEach(() => {
   mocks.organizationId = "org-a";
   mocks.mode = { kind: "picker" };
   mocks.organizations = [{ id: "org-a", name: "Contoso" }];
+  mocks.loading = false;
+  mocks.scopeError = "";
   mocks.query.mockResolvedValue({ table_id: "audit-table", documents: [record], total: 1 });
   mocks.subscribe.mockReturnValue(vi.fn());
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe("Audit trail presentation", () => {
+  it("waits for organization scope before issuing the first audit query", async () => {
+    mocks.organizationId = "";
+    mocks.loading = true;
+    const view = render(<AuditTrailPage />);
+    await act(async () => {});
+    expect(mocks.query).not.toHaveBeenCalled();
+    mocks.loading = false;
+    mocks.organizationId = "org-a";
+    view.rerender(<AuditTrailPage />);
+    await screen.findByText("Draft updated");
+    expect(mocks.query.mock.calls.every(([, options]) => options.where.organization_id === "org-a")).toBe(true);
+  });
+
+  it("stops querying after a scope error and retries the organization directory", async () => {
+    const view = render(<AuditTrailPage />);
+    await screen.findByText("Draft updated");
+    mocks.scopeError = "Organization directory unavailable";
+    const calls = mocks.query.mock.calls.length;
+    view.rerender(<AuditTrailPage />);
+    expect(await screen.findByText("Organization directory unavailable")).toBeVisible();
+    expect(screen.queryByText("Draft updated")).not.toBeInTheDocument();
+    expect(mocks.query).toHaveBeenCalledTimes(calls);
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(mocks.retryScope).toHaveBeenCalledOnce();
+  });
+
   it("shows readable activity with technical identifiers hidden until expanded", async () => {
     render(<AuditTrailPage />);
     const activity = await screen.findByText("Draft updated");

@@ -112,8 +112,9 @@ function AuditActivity({ row, organizationName }: { row: Row; organizationName?:
 }
 
 export function AuditTrailPage({ global = false }: { global?: boolean }) {
-  const { organizationId, mode } = useDocsOrganizations();
+  const { organizationId, mode, loading: scopeLoading, error: scopeError, retry: retryScope } = useDocsOrganizations();
   const organizationNames = useOrgNameMap();
+  const auditReady = !scopeLoading && !scopeError;
   const scope = global && mode.kind !== "fixed" ? "" : organizationId;
   const columns: Array<BfDataColumn<Row>> = [
     { id: "event", header: "Activity", accessor: (row) => <AuditActivity row={row} organizationName={global ? organizationLabel(row, organizationNames) : undefined} />, width: global ? "40%" : "55%" },
@@ -140,6 +141,11 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
 
   useEffect(() => {
     let active = true;
+    if (!auditReady) {
+      setTableId(null); setTableScope("");
+      setState({ rows: [], total: 0, loading: Boolean(scopeLoading), error: null });
+      return () => { active = false; };
+    }
     setState((current) => ({ ...current, loading: true, error: null }));
     tables
       .query("docs-audit-events", { where: { ...(scope ? { organization_id: scope } : {}), ...(search.trim() ? { event_type: eventFilter(search) } : {}) }, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, order_by: "occurred_at", order_dir: "desc" })
@@ -160,8 +166,8 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
     return () => {
       active = false;
     };
-  }, [page, scope, search, refresh, scopeKey]);
-  useTableInvalidation(tableScope === scopeKey ? tableId : null, scope || null, () => setRefresh((value) => value + 1), () => { setTableId(null); setTableScope(""); setState({ rows: [], total: 0, loading: false, error: null }); });
+  }, [page, scope, search, refresh, scopeKey, auditReady, scopeLoading]);
+  useTableInvalidation(auditReady && tableScope === scopeKey ? tableId : null, scope || null, () => setRefresh((value) => value + 1), () => { setTableId(null); setTableScope(""); setState({ rows: [], total: 0, loading: false, error: null }); });
 
   return (
     <div className="docs-page">
@@ -172,17 +178,17 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
         </div>
       </section>
       <CatalogToolbar label="Filter events" value={search} onValueChange={value => { setSearch(value); setPage(1); }} placeholder="Search event types…" onRefresh={() => setRefresh(value => value + 1)} refreshing={state.loading} />
-      {state.error ? (
-        <BfAlert tone="danger" title="Audit trail could not load">{state.error.message}<BfButton variant="secondary" onClick={() => setRefresh((value) => value + 1)}>Retry</BfButton></BfAlert>
+      {scopeError || state.error ? (
+        <BfAlert tone="danger" title="Audit trail could not load">{scopeError || state.error?.message}<BfButton variant="secondary" onClick={() => scopeError ? retryScope() : setRefresh((value) => value + 1)}>Retry</BfButton></BfAlert>
       ) : (
         <BfDataTable
-          rows={state.rows}
+          rows={auditReady ? state.rows : []}
           columns={columns}
           getRowId={(row) => row.id}
           ariaLabel="Audit trail"
-          caption={`${state.total} ${state.total === 1 ? "event" : "events"}`}
+          caption={scopeLoading || (state.loading && !state.rows.length) ? "Loading audit events…" : `${state.total} ${state.total === 1 ? "event" : "events"}`}
           className="audit-table"
-          loading={state.loading && !state.rows.length}
+          loading={scopeLoading || (state.loading && !state.rows.length)}
           emptyState={search.trim() ? { title: "No matching audit events", description: "Try another event or clear the filter." } : { title: "No audit events yet", description: "Migration runs and record changes will appear here." }}
           pagination={{ page, pageSize: PAGE_SIZE, total: state.total, onPageChange: setPage }}
         />
