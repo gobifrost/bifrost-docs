@@ -425,3 +425,19 @@ dd { margin: 7px 0 0; overflow-wrap: anywhere; }
 .attachment-drop-zone:focus-visible, .utility-card__heading:focus-visible { outline: 2px solid var(--bf-primary); outline-offset: 3px; }
 .attachment-drop-zone:disabled { cursor: wait; opacity: .6; }
 @media (max-width: 820px) { .document-content .detail-actions { gap: 0; } .document-content .detail-actions .bds-button { min-width: 36px; } }
+
+/* Attachment filenames are compact download links, with secondary size metadata. */
+.attachments li { grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 6px; padding: 4px 0; }
+.attachments .attachment-actions { grid-column: 3; justify-self: end; }
+.attachment-file-link, .attachment-file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 500; }
+.attachment-file-link { display: block; min-height: 32px; padding: 0; border: 0; background: transparent; color: var(--bf-primary); cursor: pointer; text-align: left; }
+.attachment-file-link:hover { text-decoration: underline; }
+.attachment-file-link:focus-visible { outline: 2px solid var(--bf-primary); outline-offset: 2px; }
+.attachment-file-link:disabled { cursor: wait; opacity: .6; }
+.attachments .attachment-size { grid-column: 2; font-size: 11px; white-space: nowrap; }
+.attachment-quarantine { grid-column: 1 / -1 !important; color: var(--bf-danger); }
+.attachment-delete { opacity: 0; }
+.attachments li:hover .attachment-delete, .attachments li:focus-within .attachment-delete { opacity: 1; }
+@media (hover: none), (pointer: coarse), (max-width: 820px) { .attachment-delete { opacity: 1; } }
+
+.document-content .detail-actions .bds-button, .utility-card__actions .bds-button, .attachment-actions .bds-button, .document-sidebar__add, .document-sidebar__create .bds-button { width: 32px; min-width: 32px; padding: 0; gap: 0; }

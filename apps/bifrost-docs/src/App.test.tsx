@@ -237,7 +237,7 @@ describe("Bifrost Docs write access and confirmations", () => {
 
     await screen.findByRole("heading", { name: "NETBIRD" });
     expect(await screen.findByText("example.pem")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Download" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /^Download / })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Upload attachment" })).toBeInTheDocument();
   });
 
@@ -253,6 +253,15 @@ describe("Bifrost Docs write access and confirmations", () => {
     } finally { window.matchMedia = previous; }
   });
 
+  it("uses the attachment filename as its download action rather than a file heading", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
+    mocks.query.mockImplementation(async (table: string) => table === "docs-attachments" ? { documents: [{ id: "attachment-1", data: { file_name: "evidence.pdf", content_type: "application/pdf", size_bytes: 1024 } }], total: 1 } : { documents: [], total: 0 });
+    renderApp("/org/org-1/documents/document-1");
+    const download = await screen.findByRole("button", { name: "Download evidence.pdf" });
+    expect(download.textContent).toBe("evidence.pdf");
+    expect(download.closest("li")!.querySelector("strong")).toBeNull();
+  });
+
   it("uses compact document and attachment actions and stages a dropped file without uploading it", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
     mocks.query.mockImplementation(async (table: string) => table === "docs-attachments"
@@ -263,7 +272,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     const article = screen.getByRole("article", { name: "Document content" });
     expect(within(article).getByRole("button", { name: "Edit" }).textContent).toBe("");
     const attachment = (await screen.findByText("evidence.pdf")).closest("li")!;
-    expect(within(attachment).getByRole("button", { name: "Download" }).textContent).toBe("");
+    expect(within(attachment).getByRole("button", { name: /^Download / }).textContent).toBe("evidence.pdf");
     const drop = screen.getByRole("button", { name: "Drop a file or browse" });
     fireEvent.drop(drop, { dataTransfer: { files: [new File(["hello"], "guide.pdf", { type: "application/pdf" })] } });
     expect(screen.getByRole("button", { name: "Upload attachment" })).not.toBeDisabled();
@@ -322,7 +331,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     renderApp("/documents/document-1");
 
     expect(await screen.findByText(/Quarantined: Stored content is HTML/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Download" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^Download / })).not.toBeInTheDocument();
   });
 
   it("shows quarantined managed lazy images as unavailable without requesting source URLs", async () => {
@@ -626,7 +635,7 @@ describe("Bifrost Docs write access and confirmations", () => {
 
     const attachment = (await screen.findByText("evidence.pdf")).closest("li");
     expect(attachment).not.toBeNull();
-    fireEvent.click(within(attachment!).getByRole("button", { name: "Delete" }));
+    fireEvent.click(within(attachment!).getByRole("button", { name: "Delete evidence.pdf" }));
 
     const confirmation = await screen.findByRole("dialog", { name: "Delete attachment?" });
     expect(mocks.mutate).not.toHaveBeenCalled();

@@ -196,6 +196,17 @@ describe("DocumentSidebar document navigation", () => {
     expect(screen.getByLabelText("Rename Runbooks")).toBeInTheDocument();
   });
 
+  it("keeps folder creation in the compact top toolbar", async () => {
+    mockDocumentTree();
+    renderSidebar();
+    await screen.findByRole("button", { name: "Runbooks" });
+    const create = screen.getByRole("button", { name: "New folder" });
+    expect(create.closest(".document-sidebar__header")).not.toBeNull();
+    expect(create.textContent).toBe("");
+    fireEvent.click(create);
+    expect(screen.getByRole("textbox", { name: "New folder" }).closest(".document-sidebar__header")).not.toBeNull();
+  });
+
   it("keeps the document tree in its own scroll region", async () => {
     mockDocumentTree();
     renderSidebar();
@@ -211,11 +222,14 @@ describe("DocumentSidebar document navigation", () => {
     const source = await screen.findByRole("button", { name: "Runbooks" });
     const destination = screen.getByRole("button", { name: "Operations" });
     const transfer = {
+      types: ["application/x-bifrost-docs-sidebar"],
       effectAllowed: "",
       setData: vi.fn(),
       getData: vi.fn(() => JSON.stringify({ kind: "folder", id: "folder-runbooks" })),
     };
     fireEvent.dragStart(source, { dataTransfer: transfer });
+    fireEvent.dragOver(destination, { dataTransfer: transfer });
+    expect(destination.parentElement).toHaveAttribute("data-drop-active", "true");
     fireEvent.drop(destination, { dataTransfer: transfer });
 
     await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith(

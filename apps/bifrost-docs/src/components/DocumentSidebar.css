@@ -32,3 +32,12 @@
     max-block-size: min(44dvh, 28rem);
   }
 }
+
+.document-sidebar__filter { position: relative; }
+.document-sidebar__filter label { padding-right: 36px; }
+.document-sidebar__add { position: absolute; top: -7px; right: -4px; padding-inline: 8px; }
+.document-sidebar__create { display: grid; gap: 4px; margin-top: 12px; }
+.document-sidebar__folder-row[data-drop-active="true"] { background: var(--bf-cool); outline: 1px solid var(--bf-primary); border-radius: var(--bf-radius-control); }
+.document-sidebar [draggable="true"] { cursor: grab; }
+.document-sidebar [draggable="true"]:active { cursor: grabbing; }
+.document-sidebar__footer:empty { display: none; }
