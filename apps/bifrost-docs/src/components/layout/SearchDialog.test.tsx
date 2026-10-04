@@ -31,3 +31,33 @@ describe("catalog search", () => {
   expect(screen.queryByText("No matching records.")).not.toBeInTheDocument();
  });
 });
+
+it("uses a fixed relationship scope and excludes the source and foreign records", async () => {
+  mocks.scope.mode.kind = "picker";
+  mocks.query.mockImplementation(async (table: string) => table === "docs-documents" ? { documents: [
+    { id: "source", data: { name: "Source record", organization_id: "org-1" } },
+    { id: "allowed", data: { name: "Named target", organization_id: "org-1", source_id: "source-allowed" } },
+    { id: "foreign", data: { name: "Other organization", organization_id: "org-2" } },
+  ], total: 3 } : { documents: [], total: 0 });
+  const select = vi.fn();
+  render(<MemoryRouter><SearchDialog open onOpenChange={vi.fn()} organizationScope="org-1" excludedRecord={{ id: "source", kind: "documents" }} onSelect={select} /></MemoryRouter>);
+  fireEvent.change(screen.getByLabelText("Search query"), { target: { value: "Named" } });
+  const target = await screen.findByRole("button", { name: "Link Named target" });
+  expect(screen.queryByRole("button", { name: "Link Source record" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Link Other organization" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "All organizations" })).not.toBeInTheDocument();
+  fireEvent.click(target);
+  await waitFor(() => expect(select).toHaveBeenCalledWith(expect.objectContaining({ id: "allowed", sourceId: "source-allowed", organizationId: "org-1" })));
+  expect(mocks.query.mock.calls.every(([, params]) => params.where.organization_id === "org-1")).toBe(true);
+});
+
+it("keeps a failed link selection open and available for retry", async () => {
+  const select = vi.fn().mockRejectedValue(new Error("Disconnected"));
+  const close = vi.fn();
+  render(<MemoryRouter><SearchDialog open onOpenChange={close} organizationScope="org-1" onSelect={select} /></MemoryRouter>);
+  fireEvent.change(screen.getByLabelText("Search query"), { target: { value: "printer" } });
+  fireEvent.click(await screen.findByRole("button", { name: "Link Runbook" }));
+  expect(await screen.findByText("Could not link record")).toBeVisible();
+  expect(close).not.toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Link Runbook" })).toBeEnabled();
+});

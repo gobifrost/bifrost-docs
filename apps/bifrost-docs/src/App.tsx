@@ -27,8 +27,9 @@ import { attachmentLocation, attachmentWorkflowRefs, nativeAttachmentPath, safeA
 import { draftContentWithoutPendingImages, pendingAttachmentRef, resolvePendingImageRefs } from "./lib/pending-images";
 import { ConfigurationTaxonomyAdmin, ConfigurationTaxonomySelect } from "./components/ConfigurationTaxonomy";
 import { ExportRecoveryPanel } from "./components/ExportRecoveryPanel";
-import { AssetFields, assetFieldDefaults, safeAssetFields, safeAssetTraits, validateAssetTraits, displayAssetValue } from "./components/AssetFields";
+import { AssetFields, assetFieldDefaults, safeAssetFields, safeAssetTraits, validateAssetTraits, displayAssetValue, assetTagLabels } from "./components/AssetFields";
 import { useDocsOrganizations } from "./components/layout/useDocsOrganizations";
+import { SearchDialog, type CatalogSearchResult } from "./components/layout/SearchDialog";
 import { OrgHomePage } from "./pages/OrgHomePage";
 import { queryAllPages } from "./lib/table-query";
 import { useTableInvalidation } from "./lib/table-realtime";
@@ -681,6 +682,10 @@ function RecordNotes({ row }: { row: Row }) {
 function TraitValue({ value }: { value: unknown }) {
   if (value === null || value === undefined || value === "") return <>—</>;
   if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") return <>{String(value)}</>;
+  if (Array.isArray(value) || (typeof value === "object" && Array.isArray((value as Record<string, unknown>).values))) {
+    const labels = assetTagLabels(value);
+    if (labels) return <>{labels}</>;
+  }
   return <>{JSON.stringify(value)}</>;
 }
 function Metadata({ entry, row }: { entry: CatalogEntry; row: Row }) {
@@ -789,10 +794,27 @@ function Attachments({ record: parentRecord, parentType, canAttach, canManage, i
 }
 
 function RelationshipEditor({ item, parentId, parentOrganizationId, sourceType, onClose, onSaved }: { item?: Row; parentId: string; parentOrganizationId: string; sourceType: string; onClose: () => void; onSaved: () => void }) {
-  const [targetType, setTargetType] = useState(asText(item?.target_type, "")); const [targetSourceId, setTargetSourceId] = useState(asText(item?.target_source_id, "")); const [targetDestinationId, setTargetDestinationId] = useState(asText(item?.target_destination_id, "")); const [relationshipType, setRelationshipType] = useState(asText(item?.relationship_type, "related")); const [error, setError] = useState(""); const [saving, setSaving] = useState(false);
-  async function save() { if (!targetType.trim() || !targetSourceId.trim()) { setError("Target type and source ID are required."); return; } if (!parentOrganizationId) { setError("This record has no Bifrost organization."); return; } setSaving(true); setError(""); const values = { organization_id: parentOrganizationId, source_system: "bifrost", source_id: item?.source_id || crypto.randomUUID(), source_type: sourceType, source_destination_id: parentId, target_type: targetType.trim(), target_source_id: targetSourceId.trim(), target_destination_id: targetDestinationId.trim() || null, relationship_type: relationshipType.trim() || "related" }; try { if (item) await tables.update("docs-relationships", item.id, values); else await tables.insert("docs-relationships", values); onSaved(); onClose(); } catch (saveError) { setError(isDenied(saveError) ? "Your Bifrost role cannot manage related items." : errorText(saveError)); } finally { setSaving(false); } }
-  return <BfDialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }} title={item ? "Edit related item" : "Add related item"} description="Relationships are stored in Bifrost and never written back to IT Glue." footer={<><BfButton variant="secondary" disabled={saving} onClick={onClose}>Cancel</BfButton><BfButton disabled={saving} onClick={save}>{saving ? "Saving" : "Save relationship"}</BfButton></>}><div className="editor-form"><BfTextField label="Target type" value={targetType} onChange={(event) => setTargetType(event.target.value)} placeholder="documents, configurations, locations…" /><BfTextField label="Target source ID" value={targetSourceId} onChange={(event) => setTargetSourceId(event.target.value)} /><BfTextField label="Target Bifrost record ID" hint="Optional; enables in-app navigation when known." value={targetDestinationId} onChange={(event) => setTargetDestinationId(event.target.value)} /><BfTextField label="Relationship" value={relationshipType} onChange={(event) => setRelationshipType(event.target.value)} />{error && <BfAlert tone="danger" title="Could not save relationship">{error}</BfAlert>}</div></BfDialog>;
+  async function save(result: CatalogSearchResult) {
+    if (!parentOrganizationId || result.organizationId !== parentOrganizationId) throw new Error("Choose a record in this organization.");
+    if (result.id === parentId && result.kind.replaceAll("-", "_") === sourceType.replaceAll("-", "_")) throw new Error("Choose a different record.");
+    const values = {
+      organization_id: parentOrganizationId, source_system: "bifrost",
+      source_id: item?.source_id || crypto.randomUUID(), source_type: sourceType,
+      source_destination_id: parentId, target_type: result.kind.replaceAll("-", "_"),
+      target_source_id: result.sourceId, target_destination_id: result.id,
+      relationship_type: asText(item?.relationship_type, "related"),
+    };
+    try {
+      if (item) await tables.update("docs-relationships", item.id, values);
+      else await tables.insert("docs-relationships", values);
+    } catch (saveError) {
+      throw new Error(isDenied(saveError) ? "Your Bifrost role cannot manage related items." : errorText(saveError));
+    }
+    onSaved(); onClose();
+  }
+  return <SearchDialog open onOpenChange={(open) => { if (!open) onClose(); }} title={item ? "Edit related item" : "Add related item"} description="Search for an item to link to this record." organizationScope={parentOrganizationId} excludedRecord={{ id: parentId, kind: sourceType.replaceAll("_", "-") }} onSelect={save} />;
 }
+
 function RelatedItems({ parentId, parentOrganizationId, sourceType, canManage }: { parentId: string; parentOrganizationId: string; sourceType: string; canManage: boolean }) {
   const [refreshKey, setRefreshKey] = useState(0); const [editor, setEditor] = useState<Row | "new" | null>(null); const [error, setError] = useState(""); const [removing, setRemoving] = useState(""); const [removalCandidate, setRemovalCandidate] = useState<Row | null>(null);
   const related = useRelatedRows("docs-relationships", { source_destination_id: parentId }, refreshKey, parentOrganizationId);

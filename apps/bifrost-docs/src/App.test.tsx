@@ -602,6 +602,36 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(mocks.mutate).toHaveBeenCalledWith("functions/attachments.py::docs_delete_attachment", { attachment_id: "attachment-1" });
   });
 
+  it("renders imported asset references as readable names rather than source JSON", async () => {
+    mocks.get.mockImplementation(async (table: string) => table === "docs-flexible-assets"
+      ? { id: "asset-1", data: { name: "Directory", organization_id: "org-1", flexible_asset_type_id: "type-1", traits: { servers: { type: "Configurations", values: [{ id: 12, name: "Domain controller" }, { id: 13, name: "Backup server" }] } } } }
+      : { id: "type-1", data: { name: "Active Directory" } });
+    renderApp("/org/org-1/assets/type-1/asset-1");
+    expect(await screen.findByText("Domain controller, Backup server", { exact: true })).toBeVisible();
+    expect(screen.queryByText(/"resource-url"|"values":/)).not.toBeInTheDocument();
+  });
+
+  it("links a named search result in the parent organization without requiring internal IDs", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
+    mocks.get.mockResolvedValue({ id: "config-1", data: { organization_id: "org-1", source_system: "bifrost", name: "Edge firewall" } });
+    mocks.query.mockImplementation(async (table: string) => table === "docs-documents"
+      ? { documents: [{ id: "doc-target", data: { organization_id: "org-1", source_id: "source-target", name: "Recovery runbook" } }], total: 1 }
+      : { documents: [], total: 0 });
+    renderApp("/org/org-1/configurations/config-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Add related item" }));
+    expect(screen.queryByLabelText("Target source ID")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Target Bifrost record ID")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Search query"), { target: { value: "Recovery" } });
+    fireEvent.click(await screen.findByRole("button", { name: "Link Recovery runbook" }));
+    await waitFor(() => expect(mocks.insert).toHaveBeenCalledWith("docs-relationships", expect.objectContaining({
+      organization_id: "org-1", source_type: "configurations", source_destination_id: "config-1",
+      target_type: "documents", target_source_id: "source-target", target_destination_id: "doc-target",
+    })));
+    const searchCalls = mocks.query.mock.calls.filter(([, options]) => options.where?.name?.contains === "Recovery");
+    expect(searchCalls.length).toBeGreaterThan(0);
+    expect(searchCalls.every(([, options]) => options.where.organization_id === "org-1")).toBe(true);
+  });
+
   it("confirms relationship removal before deleting the mapping", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
     mocks.query.mockImplementation(async (table: string) => table === "docs-relationships"

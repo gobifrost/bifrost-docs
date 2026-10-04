@@ -341,3 +341,6 @@ dd { margin: 7px 0 0; overflow-wrap: anywhere; }
 
 .catalog-kind-select { display: none; }
 @media (max-width: 480px) { .catalog-kind-select { display: block; } .catalog-tabs[aria-label="Record type"] { display: none; } }
+
+.search-result-select { width: 100%; min-width: 0; min-height: 44px; justify-content: flex-start; text-align: left; }
+.search-result-select > span { min-width: 0; max-width: 100%; }
