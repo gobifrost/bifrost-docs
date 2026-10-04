@@ -259,7 +259,7 @@ main { min-width: 0; min-height: 0; }
 .document-outline-mobile { margin: 0 0 24px; padding: 10px 0; border-block: 1px solid var(--bf-line); color: var(--bf-muted); }
 .document-outline-mobile summary { min-height: 24px; }
 .document-outline-mobile[open] nav { margin-top: 12px; }
-@container document-reader (min-width: 850px) {
+@container document-reader (min-width: 1120px) {
   .document-reader .detail-main.has-document-outline { grid-template-columns: 156px minmax(0, 1fr); align-items: start; }
   .document-reading-outline { display: block; position: sticky; top: 16px; max-height: calc(100dvh - 120px); overflow-y: auto; padding: 4px 16px 0 0; border: 0; border-right: 1px solid var(--bf-line); border-radius: 0; background: transparent; }
   .document-reading-outline h2 { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--bf-muted); }
