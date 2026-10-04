@@ -51,6 +51,7 @@ function DialogContent({
   className,
   children,
   showCloseButton = true,
+  onEscapeKeyDown,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
@@ -65,6 +66,12 @@ function DialogContent({
           className
         )}
         {...props}
+        onEscapeKeyDown={(event) => {
+          // The app's action menu handles Escape after Radix's capture phase.
+          // Give the inner menu the first dismissal without closing its dialog.
+          if (event.target instanceof Element && event.target.closest(".bds-action-menu__popover")) event.preventDefault();
+          onEscapeKeyDown?.(event);
+        }}
       >
         {children}
         {showCloseButton && (

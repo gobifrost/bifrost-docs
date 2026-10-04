@@ -131,7 +131,7 @@ export function BfActionMenu({ label, items, onSelect, disabled = false }: BfAct
           {item.label}
         </button>)}
       </div>,
-      document.body,
+      triggerRef.current?.closest('[role="dialog"], dialog') ?? document.body,
     )}
   </>;
 }

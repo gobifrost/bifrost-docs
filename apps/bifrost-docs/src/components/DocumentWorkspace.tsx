@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
+import { FolderTree, X } from "lucide-react";
+import { Button } from "./ui/button";
+import { Dialog, DialogClose, DialogContent, DialogTitle, DialogTrigger } from "./ui/dialog";
 import { DocumentSidebar } from "./DocumentSidebar";
 import { useDocsOrganizations } from "./layout/useDocsOrganizations";
 import "./DocumentWorkspace.css";
@@ -16,7 +19,9 @@ export function DocumentWorkspace({ children, canWrite, enabled = true, selected
 }) {
   const { organizationId } = useDocsOrganizations();
   const navigate = useNavigate();
-  const [open, setOpen] = useState(() => typeof window !== "undefined" && window.innerWidth >= 1024);
+  const { pathname, search } = useLocation();
+  const [compact, setCompact] = useState(() => typeof window !== "undefined" && window.innerWidth < 1024);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [width, setWidth] = useState(() => {
     try { const stored = Number(localStorage.getItem(WIDTH_KEY)); return stored ? clampWidth(stored) : 256; }
     catch { return 256; }
@@ -26,20 +31,29 @@ export function DocumentWorkspace({ children, canWrite, enabled = true, selected
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
     const media = window.matchMedia("(min-width: 1024px)");
-    const sync = () => setOpen(media.matches);
+    const sync = () => { setCompact(!media.matches); setDrawerOpen(false); };
     sync(); media.addEventListener("change", sync);
     return () => media.removeEventListener("change", sync);
   }, []);
+  useEffect(() => { setDrawerOpen(false); }, [organizationId, pathname, search, enabled]);
   useEffect(() => { try { localStorage.setItem(WIDTH_KEY, String(width)); } catch { /* optional layout preference */ } }, [width]);
 
   const hasNavigation = enabled && Boolean(organizationId);
-  const chooseFolder = onSelect ?? ((folderId: string | null) => navigate(`/org/${encodeURIComponent(organizationId)}/documents${folderId ? `?folder=${encodeURIComponent(folderId)}` : ""}`));
-  return <div className={`document-workspace${hasNavigation ? " has-navigation" : ""}`} style={{ "--docs-document-pane-width": `${width}px` } as React.CSSProperties}>
-    {hasNavigation && <details className="document-workspace__navigation" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-      <summary>Document folders</summary>
-      <DocumentSidebar canWrite={canWrite} selectedFolderId={selectedFolderId} onSelect={chooseFolder} />
-    </details>}
-    {hasNavigation && <div className="document-workspace__resize" role="separator" aria-label="Resize document navigation" aria-orientation="vertical" aria-valuemin={180} aria-valuemax={480} aria-valuenow={width} tabIndex={0}
+  function chooseFolder(folderId: string | null) {
+    if (onSelect) onSelect(folderId);
+    else navigate(`/org/${encodeURIComponent(organizationId)}/documents${folderId ? `?folder=${encodeURIComponent(folderId)}` : ""}`);
+    setDrawerOpen(false);
+  }
+  const folders = <DocumentSidebar canWrite={canWrite} selectedFolderId={selectedFolderId} onSelect={chooseFolder} onNavigate={() => setDrawerOpen(false)} />;
+  return <div className={`document-workspace${hasNavigation && !compact ? " has-navigation" : ""}`} style={{ "--docs-document-pane-width": `${width}px` } as React.CSSProperties}>
+    {hasNavigation && (compact ? <Dialog open={drawerOpen} onOpenChange={setDrawerOpen}>
+      <DialogTrigger asChild><Button variant="ghost" className="document-workspace__browse"><FolderTree size={16} aria-hidden="true" />Browse folders</Button></DialogTrigger>
+      <DialogContent showCloseButton={false} aria-describedby={undefined} className="document-workspace__drawer left-0 top-0 translate-x-0 translate-y-0">
+        <header className="document-workspace__drawer-header"><DialogTitle>Document folders</DialogTitle><DialogClose asChild><Button variant="ghost" size="icon" aria-label="Close folders"><X size={18} aria-hidden="true" /></Button></DialogClose></header>
+        {folders}
+      </DialogContent>
+    </Dialog> : <div className="document-workspace__navigation">{folders}</div>)}
+    {hasNavigation && !compact && <div className="document-workspace__resize" role="separator" aria-label="Resize document navigation" aria-orientation="vertical" aria-valuemin={180} aria-valuemax={480} aria-valuenow={width} tabIndex={0}
       onKeyDown={event => {
         const next = event.key === "ArrowLeft" ? width - 20 : event.key === "ArrowRight" ? width + 20 : event.key === "Home" ? 180 : event.key === "End" ? 480 : null;
         if (next !== null) { event.preventDefault(); setWidth(clampWidth(next)); }
