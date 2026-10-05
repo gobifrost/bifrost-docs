@@ -26,7 +26,7 @@ function OrganizationPicker({ label = "Bifrost organization" }: { label?: string
 
 function TaxonomySection({ kind }: { kind: "type" | "status" }) {
   const { organizationId } = useDocsOrganizations();
-  return <div className="grid gap-4"><OrganizationPicker />{organizationId ? <ConfigurationTaxonomyAdmin organizationId={organizationId} initialKind={kind} hideHeader /> : <BfAlert tone="info" title="Choose a Bifrost organization">Select an organization whose taxonomy you want to manage.</BfAlert>}</div>;
+  return <div className="grid gap-4"><OrganizationPicker />{organizationId ? <ConfigurationTaxonomyAdmin organizationId={organizationId} kind={kind} hideHeader /> : <BfAlert tone="info" title="Choose a Bifrost organization">Select an organization whose taxonomy you want to manage.</BfAlert>}</div>;
 }
 
 function assetTypeRow(document: { id: string; data?: Record<string, unknown> }): Row {
