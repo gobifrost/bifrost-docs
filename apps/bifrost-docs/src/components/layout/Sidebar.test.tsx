@@ -28,6 +28,37 @@ afterEach(() => {
 });
 
 describe("Sidebar realtime data", () => {
+  it.each(["org-a", ""])("counts enabled records and legacy native rows in sidebar scope %s", async (organizationId) => {
+    mocks.organizationId = organizationId;
+    const expected = organizationId ? 2 : 3;
+    const countTables = ["docs-passwords", "docs-locations", "docs-documents", "docs-configurations"];
+    mocks.query.mockImplementation(async (table: string, options: { where?: Record<string, unknown>; limit: number }) => {
+      if (!countTables.includes(table)) return response(table);
+      const rows = [
+        { id: "active", data: { organization_id: "org-a", is_enabled: true } },
+        { id: "legacy", data: { organization_id: "org-a" } },
+        { id: "disabled", data: { organization_id: "org-a", is_enabled: false } },
+        { id: "other", data: { organization_id: "org-b", is_enabled: true } },
+      ].filter(row => (!options.where?.organization_id || row.data.organization_id === options.where.organization_id)
+        && ((options.where?.is_enabled as { ne?: boolean })?.ne !== false || row.data.is_enabled !== false));
+      return { table_id: `${table}-uuid`, documents: rows.slice(0, options.limit), total: rows.length };
+    });
+    mocks.subscribe.mockReturnValue(vi.fn());
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
+    try {
+      render(<MemoryRouter initialEntries={[organizationId ? "/org/org-a/configurations" : "/global"]}><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} isAdmin={false} onSearchClick={vi.fn()} /></MemoryRouter>);
+      for (const name of ["Passwords", "Locations", "Documents", "Configurations"]) {
+        await waitFor(() => expect(screen.getByRole("link", { name }).querySelector(".tabular-nums")).toHaveTextContent(String(expected)));
+        expect(screen.getByRole("link", { name }).querySelector(".tabular-nums")).toHaveAttribute("title", `${expected} enabled records`);
+      }
+      for (const [, options] of mocks.query.mock.calls.filter(([table]) => countTables.includes(table))) {
+        expect(options.limit).toBe(1);
+        expect(options.where).toEqual({ is_enabled: { ne: false }, ...(organizationId ? { organization_id: organizationId } : {}) });
+      }
+    } finally { Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia }); }
+  });
+
   it("collapses the application navigation for scoped document workspaces and allows expansion", async () => {
     mocks.query.mockImplementation(async (table: string) => response(table));
     mocks.subscribe.mockReturnValue(vi.fn());

@@ -30,6 +30,38 @@ beforeEach(() => {
 afterEach(() => { cleanup(); mocks.query.mockReset(); mocks.get.mockReset(); mocks.subscribe.mockReset(); mocks.organizationId = ""; });
 
 describe("Global pages", () => {
+  it.each(["", "org-a"])("counts enabled overview records with legacy defaults in scope %s", async (organizationId) => {
+    mocks.organizationId = organizationId;
+    const tables = ["docs-passwords", "docs-locations", "docs-documents", "docs-configurations", "docs-flexible-assets"];
+    const expected = organizationId ? 2 : 3;
+    mocks.query.mockImplementation(async (table: string, options: { where?: Record<string, unknown>; limit: number }) => {
+      if (table === "docs-flexible-asset-types") {
+        const documents = [importedA, importedB].filter(row => !options.where?.organization_id || row.data.organization_id === options.where.organization_id);
+        return { table_id: "types-uuid", documents, total: documents.length };
+      }
+      if (!tables.includes(table)) return response(table);
+      const rows = [
+        { id: "active", data: { organization_id: "org-a", is_enabled: true, configuration_type_name: "Firewall", flexible_asset_type_id: "destination-a" } },
+        { id: "legacy", data: { organization_id: "org-a", configuration_type_name: "Firewall", flexible_asset_type_id: "destination-a" } },
+        { id: "disabled", data: { organization_id: "org-a", is_enabled: false, configuration_type_name: "Firewall", flexible_asset_type_id: "destination-a" } },
+        { id: "other", data: { organization_id: "org-b", is_enabled: true, configuration_type_name: "Firewall", flexible_asset_type_id: "destination-b" } },
+      ].filter(row => (!options.where?.organization_id || row.data.organization_id === options.where.organization_id)
+        && ((options.where?.is_enabled as { ne?: boolean })?.ne !== false || row.data.is_enabled !== false));
+      return { table_id: `${table}-uuid`, documents: rows.slice(0, options.limit), total: rows.length };
+    });
+    render(<MemoryRouter><GlobalPage /></MemoryRouter>);
+    for (const name of ["Passwords", "Locations", "Documents", "Firewall", "Endpoints"]) {
+      await waitFor(() => expect(screen.getByRole("link", { name: new RegExp(name) }).querySelector(".tabular-nums")).toHaveTextContent(`${expected} enabled`));
+    }
+    for (const [table, options] of mocks.query.mock.calls.filter(([table]) => tables.includes(table))) {
+      expect(options.limit).toBe(1);
+      expect(options.where).toMatchObject({ is_enabled: { ne: false } });
+      if (organizationId) expect(options.where).toMatchObject({ organization_id: organizationId });
+      if (table === "docs-configurations") expect(options.where).toMatchObject({ configuration_type_name: "Firewall" });
+      if (table === "docs-flexible-assets") expect(options.where).toMatchObject({ flexible_asset_type_id: { in: organizationId ? ["destination-a"] : ["destination-a", "destination-b"] } });
+    }
+  });
+
   it.each([
     ["/global/configurations", "docs-configurations"],
     ["/global/locations", "docs-locations"],

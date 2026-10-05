@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { tables } from "bifrost";
 import { cn } from "@/lib/ds-utils";
-import { isCatalogKind } from "@/lib/catalog";
+import { enabledRecordWhere, isCatalogKind } from "@/lib/catalog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -58,7 +58,7 @@ function useCoreCounts(organizationId: string) {
     loadTableCountsSnapshot(
       tables.query as TableQuery,
       CORE_TABLES.map(({ kind, table }) => ({ key: kind, table })),
-      organizationId ? { organization_id: organizationId } : undefined,
+      { ...enabledRecordWhere(), ...(organizationId ? { organization_id: organizationId } : {}) },
       { isCurrent: () => active },
     )
       .then((next) => { if (active) { setCounts(next.counts); setTableIds(next.tableIds); setTableScope(scope); setSnapshotScope(scope); setLoading(false); } })
@@ -144,7 +144,7 @@ function NavItem({
         {!isCollapsed && <span>{name}</span>}
       </span>
       {!isCollapsed && count !== undefined && (
-        <Badge variant="secondary" className="tabular-nums">
+        <Badge variant="secondary" className="tabular-nums" title={`${count.toLocaleString()} enabled records`}>
           {count.toLocaleString()}
         </Badge>
       )}
@@ -160,7 +160,7 @@ function NavItem({
           <span>{name}</span>
           {count !== undefined && (
             <Badge variant="secondary" className="tabular-nums text-xs">
-              {count.toLocaleString()}
+              {count.toLocaleString()} enabled
             </Badge>
           )}
         </span>

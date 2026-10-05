@@ -47,9 +47,13 @@ export function catalogSearchWhere(entry: CatalogEntry, term: string): Record<st
 }
 
 /** Legacy native rows without this field are enabled; exclude only explicit false. */
+export function enabledRecordWhere(): Record<string, unknown> {
+  return { is_enabled: { ne: false } };
+}
+
 export function catalogEnabledWhere(kind: CatalogKind, showDisabled = false): Record<string, unknown> {
   return !showDisabled && ["configurations", "locations", "flexible-assets"].includes(kind)
-    ? { is_enabled: { ne: false } }
+    ? enabledRecordWhere()
     : {};
 }
 

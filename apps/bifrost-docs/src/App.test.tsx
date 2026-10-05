@@ -887,10 +887,9 @@ describe("Bifrost Docs write access and confirmations", () => {
     renderApp(`/org/org-1/${kind}?showDisabled=1`);
     await screen.findByRole("heading", { name: kind === "passwords" ? "Password metadata" : kind === "documents" ? "Documents" : "Flexible asset types" });
     expect(screen.queryByRole("switch", { name: "Show disabled" })).not.toBeInTheDocument();
-    for (const [table, options] of mocks.query.mock.calls.filter(([table]) => table === `docs-${kind}`)) {
-      expect(table).toBe(`docs-${kind}`);
-      expect(options.where?.is_enabled).toBeUndefined();
-    }
+    const listingCalls = mocks.query.mock.calls.filter(([table, options]) => table === `docs-${kind}` && options.limit === 25);
+    expect(listingCalls.length).toBeGreaterThan(0);
+    for (const [, options] of listingCalls) expect(options.where?.is_enabled).toBeUndefined();
   });
 
   it("confirms a bounded configuration disable before table updates", async () => {
