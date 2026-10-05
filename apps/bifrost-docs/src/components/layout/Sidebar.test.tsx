@@ -80,6 +80,42 @@ describe("Sidebar realtime data", () => {
     } finally { Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia }); }
   });
 
+  it.each([
+    ["/org/org-a/browse", "org-a"],
+    ["/org/org-a/browse?type=documents&q=guide", "org-a"],
+    ["/org/org-a/browse?type=unknown", "org-a"],
+    ["/browse?type=documents", "org-a"],
+    ["/browse", ""],
+  ])("marks Documents current when the catalog displays documents on %s", async (route, organizationId) => {
+    mocks.organizationId = organizationId;
+    mocks.query.mockImplementation(async (table: string) => response(table));
+    mocks.subscribe.mockReturnValue(vi.fn());
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
+    try {
+      render(<MemoryRouter initialEntries={[route]}><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} isAdmin={false} onSearchClick={vi.fn()} /></MemoryRouter>);
+      const documents = await screen.findByRole("link", { name: "Documents" });
+      expect(documents).toHaveAttribute("aria-current", "page");
+      expect(documents).toHaveAttribute("data-active", "true");
+      expect(document.querySelectorAll('[data-sidebar-nav-item][aria-current="page"]')).toHaveLength(1);
+    } finally { Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia }); }
+  });
+
+  it("marks Documents current in the mobile catalog navigation without highlighting other catalogs", async () => {
+    mocks.query.mockImplementation(async (table: string) => response(table));
+    mocks.subscribe.mockReturnValue(vi.fn());
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
+    try {
+      const view = render(<MemoryRouter initialEntries={["/org/org-a/browse"]}><Sidebar isMobileMenuOpen setIsMobileMenuOpen={vi.fn()} isAdmin={false} onSearchClick={vi.fn()} /></MemoryRouter>);
+      expect(await screen.findByRole("link", { name: "Documents" })).toHaveAttribute("aria-current", "page");
+      view.unmount();
+      render(<MemoryRouter initialEntries={["/org/org-a/browse?type=passwords"]}><Sidebar isMobileMenuOpen setIsMobileMenuOpen={vi.fn()} isAdmin={false} onSearchClick={vi.fn()} /></MemoryRouter>);
+      expect(await screen.findByRole("link", { name: "Documents" })).not.toHaveAttribute("aria-current");
+      expect(screen.getByRole("link", { name: "Documents" })).not.toHaveAttribute("data-active");
+    } finally { Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia }); }
+  });
+
   it("subscribes by canonical scoped UUIDs and refetches after an external change", async () => {
     let assetEvent!: (event: { type: string }) => void;
     mocks.query.mockImplementation(async (table: string) => response(table));

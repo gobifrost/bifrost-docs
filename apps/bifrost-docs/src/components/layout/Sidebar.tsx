@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { NavLink, useLocation } from "react-router-dom";
+import { Link, NavLink, useLocation } from "react-router-dom";
 import {
   FileText,
   History,
@@ -111,6 +111,7 @@ function NavItem({
   count,
   onClick,
   isCollapsed,
+  isCurrent,
 }: {
   name: string;
   href: string;
@@ -118,26 +119,25 @@ function NavItem({
   count?: number;
   onClick?: () => void;
   isCollapsed?: boolean;
+  isCurrent?: boolean;
 }) {
   const { pathname, search } = useLocation();
-  const active = href.includes("?") ? `${pathname}${search}` === href : pathname === href || (href !== "/" && !/^\/org\/[^/]+$/.test(href) && pathname.startsWith(`${href}/`));
+  const active = isCurrent ?? (href.includes("?") ? `${pathname}${search}` === href : pathname === href || (href !== "/" && !/^\/org\/[^/]+$/.test(href) && pathname.startsWith(`${href}/`)));
   const linkContent = (
-    <NavLink
+    <Link
       to={href}
       data-sidebar-nav-item
       data-active={active || undefined}
       aria-current={active ? "page" : undefined}
       aria-label={name}
       onClick={onClick}
-      className={() =>
-        cn(
-          "flex items-center rounded-md text-sm font-medium transition-colors",
-          isCollapsed ? "justify-center px-2 py-2" : "justify-between gap-3 px-3 py-2",
-          active
-            ? "bg-sidebar-accent text-sidebar-accent-foreground"
-            : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
-        )
-      }
+      className={cn(
+        "flex items-center rounded-md text-sm font-medium transition-colors",
+        isCollapsed ? "justify-center px-2 py-2" : "justify-between gap-3 px-3 py-2",
+        active
+          ? "bg-sidebar-accent text-sidebar-accent-foreground"
+          : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
+      )}
     >
       <span className={cn("flex items-center", isCollapsed ? "" : "gap-3")}>
         <Icon className="h-4 w-4" />
@@ -148,7 +148,7 @@ function NavItem({
           {count.toLocaleString()}
         </Badge>
       )}
-    </NavLink>
+    </Link>
   );
 
   if (!isCollapsed) return linkContent;
@@ -283,7 +283,7 @@ export function Sidebar({
               <NavSection title="Core" isCollapsed={isCollapsed}>
                 <NavItem name="Passwords" href={href("passwords")} icon={KeyRound} count={counts.passwords} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
                 <NavItem name="Locations" href={href("locations")} icon={MapPin} count={counts.locations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-                <NavItem name="Documents" href={href("documents")} icon={FileText} count={counts.documents} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                <NavItem name="Documents" href={href("documents")} icon={FileText} count={counts.documents} onClick={closeMobileMenu} isCollapsed={isCollapsed} isCurrent={documentCatalog || undefined} />
                 <NavItem name="Configurations" href={href("configurations")} icon={Server} count={counts.configurations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
                 <NavItem name="Audit Trail" href={organizationId ? `/org/${organizationId}/audit-trail` : "/global/audit-trail"} icon={History} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
               </NavSection>
