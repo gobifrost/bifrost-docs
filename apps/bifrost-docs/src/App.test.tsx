@@ -268,6 +268,21 @@ describe("Bifrost Docs write access and confirmations", () => {
     await waitFor(() => expect(mocks.update).toHaveBeenCalledWith("docs-configurations", "config-1", { is_enabled: false }, "org-1"));
   });
 
+  it("keeps the enabled-state trigger available for focus restoration during a background read", async () => {
+    mocks.viewer = { is_superuser: true, roles: [] };
+    mocks.get.mockResolvedValue({ id: "config-1", table_id: "configuration-table", data: { name: "Native firewall", source_system: "bifrost", organization_id: "org-1", is_enabled: true } });
+    renderApp("/org/org-1/configurations/config-1");
+    const action = await screen.findByRole("button", { name: "Disable configuration" });
+    fireEvent.click(action);
+    await waitFor(() => expect(mocks.subscribe).toHaveBeenCalledWith("configuration-table", expect.anything(), expect.any(Function), expect.any(Function)));
+    mocks.get.mockImplementation(() => new Promise(() => {}));
+    const onEvent = mocks.subscribe.mock.calls.find(([table]) => table === "configuration-table")![2];
+    act(() => onEvent({ type: "subscribed" }));
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("dialog", { name: "Disable configuration?" })).toBeInTheDocument();
+    expect(action).toBeEnabled();
+  });
+
   it("keeps imported record details focused on the record and its source link", async () => {
     mocks.viewer = { is_superuser: true, roles: [] };
     mocks.get.mockResolvedValue({ id: "config-1", data: { name: "Edge firewall", source_system: "itglue", source_id: "source-42", source_url: "https://example.invalid/configuration", organization_id: "org-1" } });
