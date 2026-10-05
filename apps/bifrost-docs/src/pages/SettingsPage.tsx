@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { Layers, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { tables, useWorkflowMutation } from "bifrost";
+import { ExternalLink, Layers, Plus, RefreshCw, Trash2 } from "lucide-react";
+import { tables, useBifrostContext, useWorkflowMutation } from "bifrost";
 import { AssetTypeEditor, assetTypeDefaults, normalizeAssetTypeFields, safeAssetTypeFields, type AssetTypeValues } from "@/components/AssetTypeEditor";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
@@ -54,12 +54,29 @@ function KnowledgeSection() {
   return <div className="grid gap-4"><Card><CardHeader><CardTitle>Knowledge index repair</CardTitle></CardHeader><CardContent className="grid gap-3"><p className="text-sm text-muted-foreground">Rebuild the safe search subset for one organization in bounded pages.</p><OrganizationPicker /><div className="flex flex-wrap gap-2"><BfButton disabled={sync.loading || organizationsLoading || !organizationId} onClick={() => void runSync(0)}>{sync.loading ? "Syncing…" : result?.next_offset != null ? "Restart sync" : "Sync knowledge page"}</BfButton>{result?.next_offset != null && <BfButton variant="secondary" disabled={sync.loading} onClick={() => void runSync(offset)}>Continue from {offset}</BfButton>}</div>{error && <BfAlert tone="danger" title="Knowledge sync failed">{error}</BfAlert>}{result && <BfAlert tone="success" title="Knowledge sync complete">Indexed {String(result.indexed ?? "?")}, removed {String(result.removed ?? "?")} of {String(result.processed ?? "?")} processed.{result.next_offset != null ? " More pages remain." : ""}</BfAlert>}</CardContent></Card></div>;
 }
 
-function BackupSection() {
-  return <div className="grid gap-4"><Card><CardHeader><CardTitle>Bifrost Docs backup</CardTitle></CardHeader><CardContent className="grid gap-2 text-sm"><p>Recovery creates a Bifrost Docs backup artifact.</p><ul className="list-disc pl-5 text-muted-foreground"><li>Includes Docs tables, record links, managed files, and Docs-wide configuration.</li><li>Tables above 50,000 rows require a larger backup path; the export fails instead of silently truncating.</li><li>The restore artifact is retained for seven days.</li><li>Accounts, organizations, roles, and integration connections aren't included. Set them up in the destination and reconnect integrations before recovery.</li></ul></CardContent></Card></div>;
+function BackupSection({ isPlatformAdmin }: { isPlatformAdmin: boolean }) {
+  const { solutionId } = useBifrostContext();
+  return <Card>
+    <CardHeader><CardTitle>Bifrost Docs backup</CardTitle></CardHeader>
+    <CardContent className="grid gap-4 text-sm">
+      <p>Create encrypted backups and download completed exports from your Solution.</p>
+      {isPlatformAdmin ? solutionId ? <>
+        <a className="bds-button bds-button--primary justify-self-start" href={`/solutions/${encodeURIComponent(solutionId)}?tab=exports`}>
+          <span>Manage backups</span><span className="bds-button__icon" aria-hidden="true"><ExternalLink size={15} /></span>
+        </a>
+        <p className="text-muted-foreground">Choose Backup under Export Solution. Include Table data and Solution-owned files for a full Docs backup.</p>
+      </> : <p className="text-muted-foreground">Open Docs from its installed Solution to manage backups.</p> : <p className="text-muted-foreground">Backups are managed by a Bifrost platform administrator.</p>}
+      <ul className="grid gap-2 list-disc pl-5 text-muted-foreground">
+        <li>Includes Docs tables, record links, managed files, and Docs-wide configuration.</li>
+        <li>The restore artifact is retained for seven days.</li>
+        <li>Accounts, organizations, roles, and integration connections aren't included. Set them up in the destination and reconnect integrations before recovery.</li>
+      </ul>
+    </CardContent>
+  </Card>;
 }
 function UnknownSettingsSection() { return <BfAlert tone="warning" title="Unknown settings section">Choose one of the settings sections in the navigation.</BfAlert>; }
 
-function SettingsLayout() {
+function SettingsLayout({ isPlatformAdmin }: { isPlatformAdmin: boolean }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const selectedSection = SECTIONS.find((section) => section.path === normalizeSettingsPath(pathname))?.path ?? "";
@@ -78,7 +95,7 @@ function SettingsLayout() {
         <Route path="configuration-statuses" element={<TaxonomySection kind="status" />} />
         <Route path="custom-asset-types" element={<CustomAssetTypesSection />} />
         <Route path="knowledge" element={<KnowledgeSection />} />
-        <Route path="backup" element={<BackupSection />} />
+        <Route path="backup" element={<BackupSection isPlatformAdmin={isPlatformAdmin} />} />
         <Route path="ai" element={<Navigate to="../knowledge" replace />} />
         <Route path="exports" element={<Navigate to="../backup" replace />} />
         <Route path="*" element={<UnknownSettingsSection />} />
@@ -86,4 +103,4 @@ function SettingsLayout() {
     </div>
   </div>;
 }
-export function SettingsRoutes({ isAdmin }: { isAdmin: boolean }) { return isAdmin ? <SettingsLayout /> : <div className="route-state"><BfAlert tone="warning" title="Settings require administration access">A Bifrost Docs Administrator can manage taxonomy, knowledge, and recovery.</BfAlert></div>; }
+export function SettingsRoutes({ isAdmin, isPlatformAdmin = false }: { isAdmin: boolean; isPlatformAdmin?: boolean }) { return isAdmin ? <SettingsLayout isPlatformAdmin={isPlatformAdmin} /> : <div className="route-state"><BfAlert tone="warning" title="Settings require administration access">A Bifrost Docs Administrator can manage taxonomy, knowledge, and recovery.</BfAlert></div>; }

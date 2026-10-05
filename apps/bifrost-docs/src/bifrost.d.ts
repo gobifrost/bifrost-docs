@@ -10,6 +10,7 @@ declare module "bifrost" {
 
   export const BifrostProvider: ComponentType<{
     appId?: string | null;
+    solutionId?: string | null;
     baseUrl: string;
     children: ReactNode;
     onLogout?: () => void;
@@ -32,6 +33,7 @@ declare module "bifrost" {
 
   export function useBifrostContext(): {
     appId: string | null;
+    solutionId?: string | null;
     authedFetch: (input: string, init?: RequestInit) => Promise<Response>;
     baseUrl: string;
     orgScope: string | null;
