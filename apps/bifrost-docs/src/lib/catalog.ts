@@ -46,6 +46,13 @@ export function catalogSearchWhere(entry: CatalogEntry, term: string): Record<st
   return normalized ? { [entry.searchField]: { contains: normalized } } : undefined;
 }
 
+/** Legacy native rows without this field are enabled; exclude only explicit false. */
+export function catalogEnabledWhere(kind: CatalogKind, showDisabled = false): Record<string, unknown> {
+  return !showDisabled && ["configurations", "locations", "flexible-assets"].includes(kind)
+    ? { is_enabled: { ne: false } }
+    : {};
+}
+
 const relationshipRoutes: Record<string, CatalogKind> = {
   documents: "documents",
   document: "documents",

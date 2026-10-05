@@ -30,6 +30,20 @@ beforeEach(() => {
 afterEach(() => { cleanup(); mocks.query.mockReset(); mocks.get.mockReset(); mocks.subscribe.mockReset(); mocks.organizationId = ""; });
 
 describe("Global pages", () => {
+  it.each([
+    ["/global/configurations", "docs-configurations"],
+    ["/global/locations", "docs-locations"],
+    ["/global/assets/destination-a", "docs-flexible-assets"],
+  ])("preserves the original inclusive global listing at %s", async (path, targetTable) => {
+    mocks.query.mockImplementation(async (table: string) => table === targetTable
+      ? { documents: [{ id: "disabled-record", data: { name: "Disabled record", is_enabled: false, organization_id: "org-a" } }], total: 1 }
+      : response(table));
+    render(<MemoryRouter initialEntries={[path]}><Routes><Route path="/global/assets/:typeId" element={<GlobalKindPage />} /><Route path="/global/:kind" element={<GlobalKindPage />} /></Routes></MemoryRouter>);
+    await waitFor(() => expect(screen.getByLabelText("results")).toHaveTextContent("disabled-record"));
+    for (const [, options] of mocks.query.mock.calls.filter(([table]) => table === targetTable)) expect(options.where?.is_enabled).toBeUndefined();
+    expect(screen.queryByRole("switch", { name: "Show disabled" })).not.toBeInTheDocument();
+  });
+
   it("keeps search, clear and compact refresh actions together without losing the query", async () => {
     render(<MemoryRouter initialEntries={["/global/documents"]}><Routes><Route path="/global/:kind" element={<GlobalKindPage />} /></Routes></MemoryRouter>);
     const search = await screen.findByRole("textbox", { name: "Search documents" });

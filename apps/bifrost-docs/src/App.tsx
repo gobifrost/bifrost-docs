@@ -7,10 +7,10 @@ import { BfButton } from "./components/bifrost/BfButton";
 import { BfDataTable, type BfDataColumn, type BfDataTableSort } from "./components/bifrost/BfDataTable";
 import { BfDialog } from "./components/bifrost/BfDialog";
 import { BfCombobox, BfMultiSelect, type BfComboboxOption } from "./components/bifrost/BfCombobox";
-import { BfRadioGroup } from "./components/bifrost/BfSelection";
+import { BfRadioGroup, BfSwitch } from "./components/bifrost/BfSelection";
 import { BfChip } from "./components/bifrost/BfChip";
 import { BfSelect, BfTextField, BfTextarea } from "./components/bifrost/BfField";
-import { catalogEntries, catalogEntry, catalogSearchWhere, isCatalogKind, relatedRecordEntry, relatedRecordPath, type CatalogEntry, type CatalogKind } from "./lib/catalog";
+import { catalogEntries, catalogEntry, catalogSearchWhere, catalogEnabledWhere, isCatalogKind, relatedRecordEntry, relatedRecordPath, type CatalogEntry, type CatalogKind } from "./lib/catalog";
 import { AppShell } from "./components/layout/AppShell";
 import { trackRecentRecord } from "./components/layout/recentRecords";
 import { AuditTrailPage } from "./pages/AuditTrailPage";
@@ -77,7 +77,7 @@ function CreationOrganizationField({ target }: { target: ReturnType<typeof useCr
   return <BfCombobox label="Bifrost organization" hint="Choose the Bifrost organization that should own this record." error={target.error || undefined} loading={target.loading} disabled={target.loading || Boolean(target.error)} options={options} value={target.organizationId} onValueChange={target.setOrganizationId} placeholder="Choose a Bifrost organization" emptyText="No Bifrost organizations are available to your account." />;
 }
 
-function useCatalogPage(entry: CatalogEntry, search: string, page: number, organizationId: string, sort: BfDataTableSort, refreshKey = 0, folderId: string | null = null, assetTypeId: string | null = null, configurationType: string | null = null, configurationStatus: string | null = null) {
+function useCatalogPage(entry: CatalogEntry, search: string, page: number, organizationId: string, sort: BfDataTableSort, refreshKey = 0, folderId: string | null = null, assetTypeId: string | null = null, configurationType: string | null = null, configurationStatus: string | null = null, showDisabled = false) {
   const [state, setState] = useState<{ rows: Row[]; total: number; loading: boolean; error: Error | null }>({ rows: [], total: 0, loading: true, error: null });
   const [tableId, setTableId] = useState<string | null>(null);
   const [tableScope, setTableScope] = useState("");
@@ -85,7 +85,7 @@ function useCatalogPage(entry: CatalogEntry, search: string, page: number, organ
   const scope = `${entry.table}:${organizationId}`;
   const where = useMemo(() => {
     const base = catalogSearchWhere(entry, search) as Record<string, unknown> | undefined;
-    const extra: Record<string, unknown> = {};
+    const extra: Record<string, unknown> = catalogEnabledWhere(entry.kind, showDisabled);
     if (organizationId) extra.organization_id = organizationId;
     if (folderId) extra.folder_id = folderId;
     if (assetTypeId) extra.flexible_asset_type_id = assetTypeId;
@@ -93,7 +93,7 @@ function useCatalogPage(entry: CatalogEntry, search: string, page: number, organ
     if (configurationStatus) extra.configuration_status_name = configurationStatus;
     if (Object.keys(extra).length) return { ...(base ?? {}), ...extra };
     return base;
-  }, [entry, search, organizationId, folderId, assetTypeId, configurationType, configurationStatus]);
+  }, [entry, search, organizationId, folderId, assetTypeId, configurationType, configurationStatus, showDisabled]);
   useEffect(() => {
     setTableId(null); setTableScope(""); setState({ rows: [], total: 0, loading: true, error: null });
   }, [scope]);
@@ -406,7 +406,9 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId }: { c
   const assetType = kind === "flexible-assets" ? forcedAssetTypeId ?? routeAssetTypeId ?? params.get("assetType") : null;
   const configurationType = kind === "configurations" ? params.get("configurationType") : null;
   const configurationStatus = kind === "configurations" ? params.get("configurationStatus") : null;
-  const data = useCatalogPage(entry, search, page, scopedOrganizationId, catalogSort, catalogRefreshKey, folder, assetType, configurationType, configurationStatus);
+  const supportsEnabledState = ["configurations", "locations", "flexible-assets"].includes(kind);
+  const showDisabled = supportsEnabledState && ["1", "true"].includes(params.get("showDisabled") ?? "");
+  const data = useCatalogPage(entry, search, page, scopedOrganizationId, catalogSort, catalogRefreshKey, folder, assetType, configurationType, configurationStatus, showDisabled);
   const navigate = useNavigate();
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[]>([]);
@@ -432,7 +434,7 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId }: { c
   const documentFolderNames = useMemo(() => Object.fromEntries(documentFolders.options.map((folder) => [folder.value, folder.label])), [documentFolders.options]);
   const configurationTypeOptions = useTaxonomyFilterOptions(scopedOrganizationId, "docs-configuration-types");
   const configurationStatusOptions = useTaxonomyFilterOptions(scopedOrganizationId, "docs-configuration-statuses");
-  const change = (next: Partial<{ type: CatalogKind; q: string; page: number; folder: string | null; assetType: string | null; configurationType: string | null; configurationStatus: string | null }>) => {
+  const change = (next: Partial<{ type: CatalogKind; q: string; page: number; folder: string | null; assetType: string | null; configurationType: string | null; configurationStatus: string | null; showDisabled: boolean }>) => {
     const value = new URLSearchParams(params); const nextType = next.type ?? kind; const nextQuery = next.q ?? search; const nextPage = next.page ?? page;
     value.set("type", nextType); if (nextQuery.trim()) value.set("q", nextQuery); else value.delete("q"); if (nextPage > 1) value.set("page", String(nextPage)); else value.delete("page");
     if (next.type && next.type !== "documents") value.delete("folder");
@@ -441,6 +443,8 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId }: { c
     if (next.folder !== undefined) { if (next.folder) value.set("folder", next.folder); else value.delete("folder"); }
     if (next.configurationType !== undefined) { if (next.configurationType) value.set("configurationType", next.configurationType); else value.delete("configurationType"); }
     if (next.configurationStatus !== undefined) { if (next.configurationStatus) value.set("configurationStatus", next.configurationStatus); else value.delete("configurationStatus"); }
+    if (next.type && next.type !== kind) value.delete("showDisabled");
+    if (next.showDisabled !== undefined) { if (next.showDisabled) value.set("showDisabled", "1"); else value.delete("showDisabled"); }
     setParams(value, { replace: true });
   };
   const [assetTypeNames, setAssetTypeNames] = useState<Record<string, string>>({});
@@ -509,7 +513,7 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId }: { c
   const selectedRows = useMemo(() => data.rows.filter((row) => selectedDocumentIds.includes(row.id)), [data.rows, selectedDocumentIds]);
   const selectionSourceWarning = selectedRows.some((row) => String(row.source_system).toLowerCase() === "itglue");
   const selectedDocumentsAreNative = selectedRows.every((row) => String(row.source_system).toLowerCase() === "bifrost");
-  useEffect(() => { setSelectedDocumentIds([]); setBulkArchiveOpen(false); setBulkArchiveError(""); setBulkMoveOpen(false); setBulkMoveError(""); setBulkToggleOpen(false); setBulkToggleError(""); }, [kind, page, search]);
+  useEffect(() => { setSelectedDocumentIds([]); setBulkArchiveOpen(false); setBulkArchiveError(""); setBulkMoveOpen(false); setBulkMoveError(""); setBulkToggleOpen(false); setBulkToggleError(""); }, [kind, page, search, scopedOrganizationId, folder, assetType, configurationType, configurationStatus, showDisabled]);
   async function archiveSelectedDocuments() {
     if (!selectedDocumentIds.length || bulkArchiving) return;
     if (!selectedDocumentsAreNative) { setBulkArchiveError("Only Bifrost-authored documents can be archived in bulk."); return; }
@@ -556,6 +560,7 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId }: { c
     <CatalogToolbar label={`Search ${entry.label.toLowerCase()}`} value={search} onValueChange={value => change({ q: value, page: 1 })} placeholder={`Search by ${entry.searchLabel}`}>
       {!isScopedRoute && !forcedKind ? <BfSelect label="Record type" value={kind} options={catalogEntries.map(item => ({ value: item.kind, label: item.label }))} onChange={event => { if (isCatalogKind(event.target.value)) change({ type: event.target.value, page: 1, q: "" }); }} /> : null}
       {kind === "configurations" ? <><BfSelect label="Type" options={[{ label: "All types", value: "" }, ...configurationTypeOptions]} value={configurationType ?? ""} onChange={event => change({ configurationType: event.target.value || null, page: 1 })} /><BfSelect label="Status" options={[{ label: "All statuses", value: "" }, ...configurationStatusOptions]} value={configurationStatus ?? ""} onChange={event => change({ configurationStatus: event.target.value || null, page: 1 })} /></> : null}
+      {supportsEnabledState && !(kind === "flexible-assets" && !assetType && !search.trim()) && <div className="catalog-visibility-filter"><BfSwitch label="Show disabled" checked={showDisabled} onChange={checked => change({ showDisabled: checked, page: 1 })} /></div>}
     </CatalogToolbar>
 
     <div className="min-w-0">{kind === "flexible-assets" && assetType && !forcedAssetTypeId ? <p className="muted"><BfButton variant="ghost" onClick={() => change({ assetType: null, page: 1 })}>← All asset types</BfButton></p> : null}{kind === "flexible-assets" && !assetType && !search.trim() ? <AssetTypeGrid onSelect={(typeId) => scopedOrganizationId ? change({ assetType: typeId, page: 1 }) : navigate(`/global/assets/${encodeURIComponent(typeId)}`)} /> : <BfDataTable rows={data.rows} columns={columns} getRowId={(row) => row.id} ariaLabel={entry.label} caption={`${data.total} ${data.total === 1 ? entry.singular.toLowerCase() : entry.label.toLowerCase()}`} loading={data.loading} error={data.error ? { title: isDenied(data.error) ? "Catalog access denied" : "Catalog could not load", description: isDenied(data.error) ? "Your Bifrost role cannot read this record type." : errorText(data.error), onRetry: () => change({ page }) } : undefined} emptyState={{ title: search.trim() ? "No matching records" : "No records yet", description: search.trim() ? "Try a different name." : "Records appear here as documentation is added." }} pagination={{ page, pageSize: PAGE_SIZE, total: data.total, onPageChange: (nextPage) => change({ page: nextPage }) }} sort={catalogSort} onSortChange={(nextSort) => { setCatalogSort(nextSort); change({ page: 1 }); }} minWidth={tableMinWidth} selection={canSelectRows ? "multiple" : "none"} selectedRowIds={selectedDocumentIds} onSelectionChange={canSelectRows ? setSelectedDocumentIds : undefined} isRowSelectable={kind === "documents" ? (row) => !row.archived : undefined} toolbar={canSelectRows && selectedDocumentIds.length > 0 ? <><span>{`${selectedDocumentIds.length} selected`}</span><div className="catalog-bulk-actions" role="group" aria-label="Selected record actions">{canBulkMove ? <BfButton variant="secondary" disabled={!selectedDocumentIds.length || bulkMoving} onClick={() => setBulkMoveOpen(true)}>{bulkMoving ? "Moving" : "Move selected"}</BfButton> : null}{canBulkArchive ? <BfButton variant="danger" disabled={!selectedDocumentIds.length || !selectedDocumentsAreNative || bulkArchiving} icon={bulkArchiving ? <Loader2 className="spin" size={15} /> : <Trash2 size={15} />} onClick={() => setBulkArchiveOpen(true)}>{bulkArchiving ? "Archiving" : "Archive selected"}</BfButton> : null}{canBulkToggle ? <><BfButton variant="secondary" disabled={!selectedDocumentIds.length || bulkToggling} onClick={() => { setBulkToggleEnabled(true); setBulkToggleOpen(true); }}>Enable selected</BfButton><BfButton variant="danger" disabled={!selectedDocumentIds.length || bulkToggling} onClick={() => { setBulkToggleEnabled(false); setBulkToggleOpen(true); }}>Disable selected</BfButton></> : null}</div></> : undefined} onRowActivate={(row) => navigate(recordPath(kind, row.id, scopedOrganizationId, assetType ?? ""))} />}</div>

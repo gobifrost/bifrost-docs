@@ -826,6 +826,73 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(screen.queryByRole("checkbox", { name: "Select row password-metadata" })).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["configurations", "docs-configurations"],
+    ["locations", "docs-locations"],
+    ["assets/asset-type-1", "docs-flexible-assets"],
+  ])("hides disabled %s records by default without hiding legacy native records", async (route, table) => {
+    const rows = [
+      { id: "active-record", data: { name: "Active record", is_enabled: true } },
+      { id: "legacy-record", data: { name: "Legacy record" } },
+      { id: "disabled-record", data: { name: "Disabled record", is_enabled: false } },
+    ];
+    mocks.query.mockImplementation(async (name: string, options: { where?: { is_enabled?: { ne?: boolean } } }) => {
+      if (name !== table) return { documents: [], total: 0 };
+      const selected = options.where?.is_enabled?.ne === false ? rows.filter(row => row.data.is_enabled !== false) : rows;
+      return { documents: selected, total: selected.length };
+    });
+    renderApp(`/org/org-1/${route}`);
+    await screen.findByText("Legacy record");
+    expect(screen.queryByText("Disabled record")).not.toBeInTheDocument();
+    expect(mocks.query).toHaveBeenCalledWith(table, expect.objectContaining({ where: expect.objectContaining({ organization_id: "org-1", is_enabled: { ne: false } }) }));
+    const toggle = screen.getByRole("switch", { name: "Show disabled" });
+    expect(toggle).toHaveAttribute("aria-checked", "false");
+    fireEvent.click(toggle);
+    expect(await screen.findByText("Disabled record")).toBeVisible();
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(toggle);
+    await waitFor(() => expect(screen.queryByText("Disabled record")).not.toBeInTheDocument());
+    expect(screen.getByText("Legacy record")).toBeVisible();
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it("restores a bookmarked disabled view and resets pagination while preserving search and taxonomy filters", async () => {
+    mocks.query.mockImplementation(async (table: string) => table === "docs-configurations"
+      ? { documents: [{ id: "record-1", data: { name: "Edge firewall", organization_id: "org-1" } }], total: 60 }
+      : { documents: [], total: 0 });
+    renderApp("/org/org-1/configurations?q=Edge&page=3&configurationType=Firewall&configurationStatus=Active&showDisabled=1");
+    const toggle = await screen.findByRole("switch", { name: "Show disabled" });
+    expect(toggle).toHaveAttribute("aria-checked", "true");
+    await waitFor(() => expect(mocks.query).toHaveBeenCalledWith("docs-configurations", expect.objectContaining({ offset: 50, where: { organization_id: "org-1", name: { contains: "Edge" }, configuration_type_name: "Firewall", configuration_status_name: "Active" } })));
+    fireEvent.click(toggle);
+    await waitFor(() => expect(mocks.query).toHaveBeenCalledWith("docs-configurations", expect.objectContaining({ offset: 0, where: { organization_id: "org-1", name: { contains: "Edge" }, configuration_type_name: "Firewall", configuration_status_name: "Active", is_enabled: { ne: false } } })));
+    expect(screen.getByRole("textbox", { name: "Search configurations" })).toHaveValue("Edge");
+  });
+
+  it("clears selected record actions when the disabled filter changes", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
+    mocks.query.mockImplementation(async (table: string) => table === "docs-configurations"
+      ? { documents: [{ id: "config-1", data: { name: "Edge firewall", organization_id: "org-1", is_enabled: true } }], total: 1 }
+      : { documents: [], total: 0 });
+    renderApp("/org/org-1/configurations");
+    await screen.findByText("Edge firewall");
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select row config-1" }));
+    expect(screen.getByRole("button", { name: "Disable selected" })).toBeVisible();
+    fireEvent.click(screen.getByRole("switch", { name: "Show disabled" }));
+    expect(screen.queryByRole("button", { name: "Disable selected" })).not.toBeInTheDocument();
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it.each(["documents", "passwords", "flexible-asset-types"])("does not reinterpret %s lifecycle through the disabled filter", async kind => {
+    renderApp(`/org/org-1/${kind}?showDisabled=1`);
+    await screen.findByRole("heading", { name: kind === "passwords" ? "Password metadata" : kind === "documents" ? "Documents" : "Flexible asset types" });
+    expect(screen.queryByRole("switch", { name: "Show disabled" })).not.toBeInTheDocument();
+    for (const [table, options] of mocks.query.mock.calls.filter(([table]) => table === `docs-${kind}`)) {
+      expect(table).toBe(`docs-${kind}`);
+      expect(options.where?.is_enabled).toBeUndefined();
+    }
+  });
+
   it("confirms a bounded configuration disable before table updates", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
     mocks.query.mockImplementation(async (table: string) => table === "docs-configurations"
