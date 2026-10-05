@@ -43,6 +43,30 @@ describe("Sidebar realtime data", () => {
     } finally { Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia }); }
   });
 
+  it.each([
+    ["/org/org-a/browse", true],
+    ["/org/org-a/browse?type=documents", true],
+    ["/org/org-a/browse?type=unknown", true],
+    ["/browse?type=documents", true],
+    ["/org/org-a/browse?type=passwords", false],
+    ["/org/org-a/browse?type=document-folders", false],
+  ])("matches the folder workspace navigation on %s", async (route, collapsed) => {
+    mocks.query.mockImplementation(async (table: string) => response(table));
+    mocks.subscribe.mockReturnValue(vi.fn());
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
+    try {
+      render(<MemoryRouter initialEntries={[route]}><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} isAdmin={false} onSearchClick={vi.fn()} /></MemoryRouter>);
+      await screen.findByRole("link", { name: "Documents" });
+      expect(document.querySelector("aside")?.getAttribute("data-collapsed") === "true").toBe(collapsed);
+      if (collapsed) {
+        fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
+        expect(document.querySelector("aside")).not.toHaveAttribute("data-collapsed");
+        expect(localStorage.getItem("bifrost-docs-sidebar-collapsed")).toBeNull();
+      }
+    } finally { Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia }); }
+  });
+
   it("keeps mobile application navigation labelled even in a document workspace", async () => {
     mocks.query.mockImplementation(async (table: string) => response(table));
     mocks.subscribe.mockReturnValue(vi.fn());

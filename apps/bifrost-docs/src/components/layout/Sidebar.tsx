@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { tables } from "bifrost";
 import { cn } from "@/lib/ds-utils";
+import { isCatalogKind } from "@/lib/catalog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -217,8 +218,10 @@ export function Sidebar({
   onSearchClick: () => void;
 }) {
   const { organizationId } = useDocsOrganizations();
-  const { pathname } = useLocation();
-  const documentWorkspace = Boolean(organizationId) && /^(?:\/org\/[^/]+)?\/documents(?:\/|$)/.test(pathname);
+  const { pathname, search } = useLocation();
+  const catalogKind = new URLSearchParams(search).get("type");
+  const documentCatalog = /^(?:\/org\/[^/]+)?\/browse$/.test(pathname) && (!isCatalogKind(catalogKind) || catalogKind === "documents");
+  const documentWorkspace = Boolean(organizationId) && (documentCatalog || /^(?:\/org\/[^/]+)?\/documents(?:\/|$)/.test(pathname));
   const { isCollapsed: desktopCollapsed, toggle } = useSidebarCollapse(documentWorkspace);
   const [isMobile, setIsMobile] = useState(() => typeof window.matchMedia === "function" ? !window.matchMedia("(min-width: 1024px)").matches : false);
   const isCollapsed = desktopCollapsed && !isMobile;
