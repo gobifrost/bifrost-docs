@@ -19,9 +19,11 @@ export function RecordEnabledAction({ table, recordId, organizationId, name, sin
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [targetEnabled, setTargetEnabled] = useState(!enabled);
   const inFlight = useRef(false);
-  const verb = enabled ? "Disable" : "Enable";
-  const label = `${verb} ${singular.toLowerCase()}`;
+  const verb = targetEnabled ? "Enable" : "Disable";
+  const label = `${enabled ? "Disable" : "Enable"} ${singular.toLowerCase()}`;
+  const confirmationLabel = `${verb} ${singular.toLowerCase()}`;
 
   async function save() {
     if (inFlight.current || disabled) return;
@@ -29,7 +31,7 @@ export function RecordEnabledAction({ table, recordId, organizationId, name, sin
     setSaving(true);
     setError("");
     try {
-      const result = await tables.update(table, recordId, { is_enabled: !enabled }, organizationId || undefined);
+      const result = await tables.update(table, recordId, { is_enabled: targetEnabled }, organizationId || undefined);
       if (!result) throw new Error("This record is no longer available. Refresh the page before trying again.");
       setOpen(false);
       onUpdated();
@@ -47,9 +49,9 @@ export function RecordEnabledAction({ table, recordId, organizationId, name, sin
   return <>
     <BfButton variant="ghost" className="record-enabled-action" aria-label={label} title={label}
       icon={<Power size={15} />} disabled={disabled || saving}
-      onClick={() => { setError(""); setOpen(true); }} />
+      onClick={() => { setError(""); setTargetEnabled(!enabled); setOpen(true); }} />
     <BfDialog open={open} onOpenChange={value => { if (!inFlight.current) setOpen(value); }}
-      title={`${label}?`} description="This changes only the record's enabled state."
+      title={`${confirmationLabel}?`} description="This changes only the record's enabled state."
       footer={<>
         <BfButton variant="secondary" disabled={saving} onClick={() => setOpen(false)}>Cancel</BfButton>
         <BfButton disabled={saving || disabled} icon={saving ? <Loader2 className="spin" size={15} /> : undefined}
