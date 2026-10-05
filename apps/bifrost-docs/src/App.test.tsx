@@ -172,6 +172,87 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(within(screen.getByRole("dialog", { name: "Edit Configuration" })).getByText(/Your edits remain available until/)).toBeInTheDocument();
   });
 
+  it.each([
+    ["configurations", "configuration", "docs-configurations"],
+    ["locations", "location", "docs-locations"],
+    ["flexible-assets", "flexible asset", "docs-flexible-assets"],
+  ])("changes %s enabled state from its detail with explicit record scope", async (kind, singular, table) => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
+    mocks.get.mockResolvedValue({ id: "record-1", data: { name: "Native record", source_system: "bifrost", organization_id: "org-1", is_enabled: true, restricted: false } });
+    renderApp(`/org/org-1/${kind}/record-1`);
+    fireEvent.click(await screen.findByRole("button", { name: `Disable ${singular}` }));
+    const confirmation = screen.getByRole("dialog", { name: `Disable ${singular}?` });
+    expect(within(confirmation).queryByText(/IT Glue/)).not.toBeInTheDocument();
+    expect(mocks.update).not.toHaveBeenCalled();
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Cancel" }));
+    expect(mocks.update).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: `Disable ${singular}` }));
+    mocks.get.mockResolvedValue({ id: "record-1", data: { name: "Native record", source_system: "bifrost", organization_id: "org-1", is_enabled: false, restricted: false } });
+    fireEvent.click(within(screen.getByRole("dialog", { name: `Disable ${singular}?` })).getByRole("button", { name: "Disable record" }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(table, "record-1", { is_enabled: false }, "org-1"));
+    expect(await screen.findByRole("button", { name: `Enable ${singular}` })).toBeEnabled();
+    expect(screen.getByText("Disabled")).toBeVisible();
+  });
+
+  it("warns about source overwrite only when confirming an imported enabled-state change", async () => {
+    mocks.viewer = { is_superuser: true, roles: [] };
+    mocks.get.mockResolvedValue({ id: "config-1", data: { name: "Imported firewall", source_system: "itglue", organization_id: "org-1", is_enabled: false } });
+    renderApp("/configurations/config-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Enable configuration" }));
+    const confirmation = screen.getByRole("dialog", { name: "Enable configuration?" });
+    expect(within(confirmation).getByText(/IT Glue may overwrite/)).toBeVisible();
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Enable record" }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith("docs-configurations", "config-1", { is_enabled: true }, "org-1"));
+  });
+
+  it.each([
+    ["configurations", [], false],
+    ["configurations", ["Bifrost Docs Editor"], true],
+    ["passwords", ["Bifrost Docs Administrator"], false],
+    ["documents", ["Bifrost Docs Administrator"], false],
+  ])("hides enabled-state actions for unsupported or unauthorized %s details", async (kind, roles, restricted) => {
+    mocks.viewer = { is_superuser: false, roles };
+    mocks.get.mockResolvedValue({ id: "record-1", data: { name: "Read-only record", source_system: "bifrost", organization_id: "org-1", is_enabled: false, restricted } });
+    renderApp(`/org/org-1/${kind}/record-1`);
+    await screen.findByRole("heading", { name: "Read-only record" });
+    expect(screen.queryByRole("button", { name: /^(Enable|Disable) / })).not.toBeInTheDocument();
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it.each([new Error("permission denied"), null])("preserves enabled state after failed or missing-record updates: %s", async (failure) => {
+    mocks.viewer = { is_superuser: true, roles: [] };
+    mocks.get.mockResolvedValue({ id: "config-1", data: { name: "Native firewall", source_system: "bifrost", organization_id: "org-1", is_enabled: true } });
+    if (failure) mocks.update.mockRejectedValue(failure); else mocks.update.mockResolvedValue(null);
+    renderApp("/org/org-1/configurations/config-1");
+    fireEvent.click(await screen.findByRole("button", { name: "Disable configuration" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Disable configuration?" })).getByRole("button", { name: "Disable record" }));
+    expect(await screen.findByText(failure ? "Your Bifrost role cannot change this record." : "This record is no longer available. Refresh the page before trying again.")).toBeVisible();
+    expect(screen.getByRole("dialog", { name: "Disable configuration?" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Disable configuration" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Enable configuration" })).not.toBeInTheDocument();
+  });
+
+  it("prevents duplicate enabled-state writes while saving and disables the action during editing", async () => {
+    let complete: ((value: unknown) => void) | undefined;
+    mocks.viewer = { is_superuser: true, roles: [] };
+    mocks.get.mockResolvedValue({ id: "config-1", data: { name: "Native firewall", source_system: "bifrost", organization_id: "org-1", is_enabled: true } });
+    mocks.update.mockImplementation(() => new Promise(resolve => { complete = resolve; }));
+    renderApp("/org/org-1/configurations/config-1");
+    const action = await screen.findByRole("button", { name: "Disable configuration" });
+    fireEvent.click(action);
+    const confirmation = screen.getByRole("dialog", { name: "Disable configuration?" });
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Disable record" }));
+    expect(action).toBeDisabled();
+    const saving = within(confirmation).getByRole("button", { name: "Saving" });
+    expect(saving).toBeDisabled();
+    fireEvent.click(saving);
+    expect(mocks.update).toHaveBeenCalledTimes(1);
+    act(() => { complete!({ id: "config-1" }); });
+    await waitFor(() => expect(action).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+    expect(action).toBeDisabled();
+  });
+
   it("keeps imported record details focused on the record and its source link", async () => {
     mocks.viewer = { is_superuser: true, roles: [] };
     mocks.get.mockResolvedValue({ id: "config-1", data: { name: "Edge firewall", source_system: "itglue", source_id: "source-42", source_url: "https://example.invalid/configuration", organization_id: "org-1" } });

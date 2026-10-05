@@ -239,6 +239,7 @@ main { min-width: 0; min-height: 0; }
 .back-button { justify-self: start; }
 .record-heading { display: flex; align-items: start; justify-content: space-between; gap: 24px; }
 .detail-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.detail-actions .record-enabled-action { width: 32px; min-width: 32px; padding-inline: 0; }
 .record-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; color: var(--bf-muted); font-size: .9rem; }
 .source-unavailable { color: var(--bf-muted); font-size: .85rem; }
 .record-content, .operation-panel { padding: 20px; border: 1px solid var(--bf-line); border-radius: var(--bf-radius-surface); background: var(--bf-paper); }
