@@ -17,6 +17,16 @@ function queryResult(table: string, options: Record<string, unknown>) {
 afterEach(() => { cleanup(); mocks.query.mockReset(); mocks.get.mockReset(); mocks.subscribe.mockReset(); mocks.organizationId = "org-a"; });
 
 describe("asset type realtime data", () => {
+  it("preserves the original inclusive asset browse grid count", async () => {
+    mocks.query.mockImplementation(async (table: string, options: { where?: Record<string, unknown> }) => table === "docs-flexible-assets"
+      ? { table_id: "assets-uuid", documents: [], total: (options.where?.is_enabled as { ne?: boolean })?.ne === false ? 2 : 3 }
+      : queryResult(table, options));
+    mocks.subscribe.mockReturnValue(vi.fn());
+    render(<AssetTypeGrid onSelect={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: /Endpoints/ }).querySelector(".tabular-nums")).toHaveTextContent(/^3$/));
+    for (const [, options] of mocks.query.mock.calls.filter(([table]) => table === "docs-flexible-assets")) expect(options.where?.is_enabled).toBeUndefined();
+  });
+
   it("counts each shared imported type once across a provider's organization copies", async () => {
     mocks.organizationId = "";
     const copies = Array.from({ length: 88 }, (_, index) => ({ id: `copy-${index}`, data: { name: "Endpoints", source_system: "itglue", source_id: "source-7", organization_id: `org-${index}`, fields: ["hostname"] } }));

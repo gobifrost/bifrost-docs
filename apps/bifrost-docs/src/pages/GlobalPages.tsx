@@ -9,7 +9,7 @@ import { BfDataTable, type BfDataColumn, type BfDataTableSort } from "@/componen
 import { displayAssetValue, safeAssetFields, type AssetField } from "@/components/AssetFields";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
-import { catalogEntry, catalogSearchWhere, isCatalogKind, type CatalogKind } from "@/lib/catalog";
+import { catalogEntry, catalogSearchWhere, enabledRecordWhere, isCatalogKind, type CatalogKind } from "@/lib/catalog";
 import { globalAssetTypeGroup, loadGlobalAssetTypeGroups, resolveGlobalAssetTypeIds, type GlobalAssetTypeGroup } from "@/lib/global-asset-types";
 import { useOrgNameMap } from "@/components/layout/useOrgNameMap";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
@@ -53,7 +53,7 @@ function useGlobalCounts(organizationId: string) {
     loadTableCountsSnapshot(
       tables.query as TableQuery,
       PRIMARY_GLOBAL_KINDS.map((kind) => ({ key: kind, table: catalogEntry(kind).table })),
-      organizationId ? { organization_id: organizationId } : undefined,
+      { ...enabledRecordWhere(), ...(organizationId ? { organization_id: organizationId } : {}) },
       { isCurrent: () => active },
     ).then((next) => {
       if (active) { setTotals(next.counts); setTableIds(next.tableIds); setLoading(false); }
@@ -108,7 +108,7 @@ function useGlobalTypedCards(organizationId: string) {
           ...groups.map((group) => ({ key: group.id, table: "docs-flexible-assets", where: { flexible_asset_type_id: { in: group.typeIds } } })),
           ...configurationNames.map((name) => ({ key: `configuration:${name}`, table: "docs-configurations", where: { configuration_type_name: name } })),
         ],
-        organizationId ? { organization_id: organizationId } : undefined,
+        { ...enabledRecordWhere(), ...(organizationId ? { organization_id: organizationId } : {}) },
         { isCurrent: () => active },
       );
       if (!active) return;
@@ -203,7 +203,7 @@ function GlobalCard({ to, title, description, icon: Icon, count, loading, unavai
           <CardDescription>{description}</CardDescription>
         </CardHeader>
         <CardContent className="flex items-center justify-between gap-2">
-          {loading ? <Skeleton className="h-7 w-20" /> : unavailable ? <p className="text-sm font-medium text-muted-foreground">Unavailable</p> : <p className="text-2xl font-semibold tabular-nums">{(count ?? 0).toLocaleString()}</p>}
+          {loading ? <Skeleton className="h-7 w-20" /> : unavailable ? <p className="text-sm font-medium text-muted-foreground">Unavailable</p> : <p className="text-2xl font-semibold tabular-nums">{(count ?? 0).toLocaleString()}<span className="ml-2 text-xs font-normal text-muted-foreground"> enabled</span></p>}
           <ArrowRight aria-hidden="true" className="h-5 w-5 shrink-0 text-muted-foreground" />
         </CardContent>
       </Card>
