@@ -160,6 +160,7 @@ main { min-width: 0; min-height: 0; }
 .catalog-toolbar__search.has-query input { padding-right: 36px; }
 .catalog-toolbar__filters { display: flex; align-items: end; gap: 12px; flex: 0 1 auto; min-width: 0; }
 .catalog-toolbar__filters:empty { display: none; }
+.catalog-visibility-filter { align-self: end; padding-bottom: 4px; white-space: nowrap; }
 .catalog-toolbar__filters > .bds-field { width: 170px; min-width: 0; }
 .catalog-toolbar__refresh, .catalog-toolbar__clear { padding: 0; flex: none; }
 .catalog-toolbar__refresh { width: 32px; min-width: 32px; height: 32px; min-height: 32px; }
