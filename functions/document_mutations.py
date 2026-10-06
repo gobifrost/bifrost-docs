@@ -7,6 +7,7 @@ from typing import Any
 
 from bifrost import UserError, context, files, tables, workflow
 
+from functions.attachments import validate_owned_attachment_storage_path
 from functions.indexing import delete_document_index, sync_document_index
 
 
@@ -138,17 +139,16 @@ async def _write_audit(
     )
 
 
-def _safe_attachment_path(organization_id: str, path: Any, location: Any) -> tuple[str, str] | None:
-    normalized_path = str(path or "").strip().lstrip("/")
-    normalized_location = str(location or "").strip()
-    if (
-        not normalized_path
-        or ".." in normalized_path.split("/")
-        or normalized_location not in _DOCUMENT_FILE_LOCATIONS
-        or not normalized_path.startswith(f"{organization_id}/")
-    ):
+def _safe_attachment_path(
+    organization_id: str, attachment_id: str, data: dict[str, Any]
+) -> tuple[str, str] | None:
+    normalized_location = str(data.get("storage_location") or "").strip()
+    if normalized_location not in _DOCUMENT_FILE_LOCATIONS:
         return None
-    return normalized_path, normalized_location
+    try:
+        return validate_owned_attachment_storage_path(organization_id, attachment_id, data), normalized_location
+    except UserError:
+        return None
 
 
 async def _delete_attachments(organization_id: str, document_id: str) -> int:
@@ -169,7 +169,7 @@ async def _delete_attachments(organization_id: str, document_id: str) -> int:
         for row in page.documents:
             data = _data(row)
             owned_path = _safe_attachment_path(
-                organization_id, data.get("storage_path"), data.get("storage_location")
+                organization_id, str(row.id), data
             )
             if owned_path is not None:
                 path, location = owned_path

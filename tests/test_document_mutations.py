@@ -194,7 +194,9 @@ def test_delete_removes_index_owned_files_attachment_and_relationship_rows_then_
     index_deletes: list[tuple[str, str]] = []
     audits: list[dict] = []
     attachment_pages = [[SimpleNamespace(id="attachment-1", data={
-        "storage_path": "customer-a/itglue/documents/doc-1/file.pdf",
+        "organization_id": "customer-a", "source_system": "itglue", "source_id": "source-attachment-1",
+        "parent_type": "documents", "parent_id": "doc-1", "file_name": "file.pdf",
+        "storage_path": "customer-a/itglue/documents/doc-1/attachment-1/v-abc/file.pdf",
         "storage_location": "docs-restricted-attachments",
     })], []]
     outgoing_relationship_pages = [[SimpleNamespace(id="relationship-1", data={
@@ -250,7 +252,7 @@ def test_delete_removes_index_owned_files_attachment_and_relationship_rows_then_
     assert result == {"document_id": "doc-1", "organization_id": "customer-a", "status": "deleted"}
     assert index_deletes == [("customer-a", "doc-1")]
     assert file_deletes == [
-        ("customer-a/itglue/documents/doc-1/file.pdf", "docs-restricted-attachments", "customer-a", "v1")
+        ("customer-a/itglue/documents/doc-1/attachment-1/v-abc/file.pdf", "docs-restricted-attachments", "customer-a", "v1")
     ]
     assert deleted_rows == [
         (document_mutations.ATTACHMENTS_TABLE, "attachment-1", {"scope": "customer-a"}),
@@ -361,6 +363,43 @@ def test_delete_never_uses_an_attachment_path_outside_the_document_org_prefix(mo
 
     async def delete_index(*args, **kwargs):
         return None
+
+    _set_context(monkeypatch, org_id="customer-a")
+    monkeypatch.setattr(document_mutations, "tables", Tables())
+    monkeypatch.setattr(document_mutations, "files", Files())
+    monkeypatch.setattr(document_mutations, "delete_document_index", delete_index)
+
+    asyncio.run(document_mutations.docs_delete_document("doc-1"))
+
+    assert file_calls == []
+
+
+def test_delete_never_uses_stored_attachment_metadata_for_another_document_file(monkeypatch) -> None:
+    document = {"organization_id": "customer-a", "source_system": "bifrost", "source_id": "doc-1"}
+    file_calls: list[str] = []
+    attachment_pages = [[SimpleNamespace(id="attachment-1", data={
+        "organization_id": "customer-a", "source_system": "bifrost", "source_id": "attachment-1",
+        "parent_type": "documents", "parent_id": "doc-1", "file_kind": "attachment", "file_name": "secret.pdf",
+        "storage_path": "customer-a/bifrost/documents/other-document/attachment-1/secret.pdf",
+        "storage_location": "docs-attachments",
+    })], []]
+
+    class Tables:
+        async def get(self, *args, **kwargs): return SimpleNamespace(id="doc-1", data=document)
+        async def query(self, table, **kwargs):
+            return SimpleNamespace(documents=attachment_pages.pop(0) if table == document_mutations.ATTACHMENTS_TABLE else [])
+        async def delete_document(self, *args, **kwargs): return None
+        async def insert(self, *args, **kwargs): return None
+
+    class Files:
+        async def stat(self, *args, **kwargs):
+            file_calls.append("stat")
+            return {"exists": True, "version": "v1"}
+
+        async def delete(self, *args, **kwargs):
+            file_calls.append("delete")
+
+    async def delete_index(*args, **kwargs): return None
 
     _set_context(monkeypatch, org_id="customer-a")
     monkeypatch.setattr(document_mutations, "tables", Tables())

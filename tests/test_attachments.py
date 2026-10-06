@@ -289,28 +289,32 @@ def test_register_idempotently_accepts_the_exact_same_native_attachment(monkeypa
 
 def test_delete_uses_current_file_version_then_removes_metadata_and_audits(monkeypatch) -> None:
     tables = _Tables()
-    path = "customer-a/bifrost/documents/doc-1/123e4567-e89b-12d3-a456-426614174000/guide.pdf"
-    tables.rows[(attachments.ATTACHMENTS_TABLE, "attachment-1")] = {
+    attachment_id = "123e4567-e89b-12d3-a456-426614174000"
+    path = f"customer-a/bifrost/documents/doc-1/{attachment_id}/guide.pdf"
+    tables.rows[(attachments.ATTACHMENTS_TABLE, attachment_id)] = {
         "organization_id": "customer-a",
         "storage_path": path,
         "storage_location": "docs-attachments",
         "restricted": False,
         "file_kind": "attachment",
+        "file_name": "guide.pdf",
+        "parent_type": "documents",
         "parent_id": "doc-1",
-        "source_system": "itglue",
+        "source_system": "bifrost",
+        "source_id": attachment_id,
     }
     files = _Files({(path, "docs-attachments", "customer-a"): {"exists": True, "version": "v2"}})
     _set_context(monkeypatch, org_id="customer-a")
     monkeypatch.setattr(attachments, "tables", tables)
     monkeypatch.setattr(attachments, "files", files)
 
-    result = asyncio.run(attachments.docs_delete_attachment("attachment-1"))
+    result = asyncio.run(attachments.docs_delete_attachment(attachment_id))
 
-    assert result == {"attachment_id": "attachment-1", "organization_id": "customer-a", "deleted": True}
+    assert result == {"attachment_id": attachment_id, "organization_id": "customer-a", "deleted": True}
     assert files.deletes == [
         (path, {"location": "docs-attachments", "scope": "customer-a", "expected_version": "v2"})
     ]
-    assert tables.deletes == [(attachments.ATTACHMENTS_TABLE, "attachment-1", {"scope": "customer-a"})]
+    assert tables.deletes == [(attachments.ATTACHMENTS_TABLE, attachment_id, {"scope": "customer-a"})]
     assert tables.inserts[0][1]["event_type"] == "attachment.deleted"
 
 
@@ -319,9 +323,12 @@ def test_delete_allows_a_verified_imported_document_image_in_the_content_locatio
     path = "customer-a/itglue/documents/doc-1/image-1/v-abc/diagram.png"
     tables.rows[(attachments.ATTACHMENTS_TABLE, "image-1")] = {
         "organization_id": "customer-a",
+        "source_system": "itglue",
+        "source_id": "source-image-1",
         "parent_type": "documents",
         "parent_id": "doc-1",
         "file_kind": "document_image",
+        "file_name": "diagram.png",
         "restricted": False,
         "metadata_registered": True,
         "storage_path": path,
@@ -379,4 +386,31 @@ def test_delete_refuses_an_attachment_path_outside_the_organization_prefix(monke
 
     with pytest.raises(attachments.UserError, match="organization-prefixed"):
         asyncio.run(attachments.docs_delete_attachment("attachment-1"))
+    assert tables.deletes == []
+
+
+def test_delete_refuses_stored_metadata_that_points_at_another_record_file(monkeypatch) -> None:
+    """A forged attachment row must not turn document deletion into file authority."""
+    tables = _Tables()
+    path = "customer-a/bifrost/documents/other-document/123e4567-e89b-12d3-a456-426614174000/secret.pdf"
+    tables.rows[(attachments.ATTACHMENTS_TABLE, "attachment-1")] = {
+        "organization_id": "customer-a",
+        "source_system": "bifrost",
+        "source_id": "attachment-1",
+        "parent_type": "documents",
+        "parent_id": "document-1",
+        "file_kind": "attachment",
+        "file_name": "secret.pdf",
+        "storage_path": path,
+        "storage_location": "docs-attachments",
+        "restricted": False,
+    }
+    _set_context(monkeypatch, org_id="customer-a")
+    files = _Files({(path, "docs-attachments", "customer-a"): {"exists": True, "version": "v1"}})
+    monkeypatch.setattr(attachments, "tables", tables)
+    monkeypatch.setattr(attachments, "files", files)
+
+    with pytest.raises(attachments.UserError, match="not owned by its metadata"):
+        asyncio.run(attachments.docs_delete_attachment("attachment-1"))
+    assert files.deletes == []
     assert tables.deletes == []

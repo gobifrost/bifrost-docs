@@ -1,6 +1,8 @@
 import asyncio
 from types import SimpleNamespace
 
+import pytest
+
 from functions import indexing
 from modules.indexing_core import DOCUMENT_NAMESPACE, document_key
 
@@ -179,3 +181,23 @@ def test_agent_search_disables_global_fallback_and_filters_stale_cross_tenant_ro
     assert result["result_count"] == 1
     assert result["results"][0]["citation"] == "IT Glue document source-1: VPN"
     assert result["secrets_included"] is False
+
+
+def test_index_repair_rejects_a_customer_supplied_foreign_organization_before_querying(monkeypatch) -> None:
+    class Tables:
+        async def query(self, *_args, **_kwargs):
+            raise AssertionError("foreign organization must be rejected before querying")
+
+    monkeypatch.setattr(indexing, "tables", Tables())
+    monkeypatch.setattr(
+        indexing,
+        "context",
+        SimpleNamespace(
+            org_id="org-a",
+            is_platform_admin=False,
+            organization=SimpleNamespace(is_provider=False),
+        ),
+    )
+
+    with pytest.raises(indexing.UserError, match="only your own organization"):
+        asyncio.run(indexing.docs_sync_knowledge_index("org-b"))

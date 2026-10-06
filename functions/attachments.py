@@ -123,14 +123,42 @@ def _parse_native_attachment_path(
     return attachment_id, path
 
 
-def _validate_attachment_storage_path(organization_id: str, storage_path: Any) -> str:
-    path = str(storage_path or "").strip()
+def validate_owned_attachment_storage_path(
+    organization_id: str, attachment_id: str, data: dict[str, Any]
+) -> str:
+    """Accept only the deterministic key owned by this attachment metadata row."""
+    path = str(data.get("storage_path") or "").strip()
     if (
         not path.startswith(f"{organization_id}/")
         or "\\" in path
         or any(part in {"", ".", ".."} for part in path.split("/"))
     ):
         raise UserError("Attachment storage_path is not organization-prefixed and safe")
+    parent_type = str(data.get("parent_type") or "").strip()
+    parent_id = str(data.get("parent_id") or "").strip()
+    file_name = str(data.get("file_name") or "").strip()
+    source_system = str(data.get("source_system") or "").strip()
+    parts = path.split("/")
+    if (
+        parent_type not in _PARENT_TABLES
+        or not parent_id
+        or "/" in parent_id
+        or "\\" in parent_id
+        or not file_name
+        or safe_file_name(file_name) != file_name
+        or parts[-1] != file_name
+    ):
+        raise UserError("Attachment storage_path is not owned by its metadata")
+    if source_system == "bifrost":
+        expected = [organization_id, "bifrost", parent_type, parent_id, attachment_id, file_name]
+        if parts != expected or str(data.get("source_id") or "") != attachment_id:
+            raise UserError("Attachment storage_path is not owned by its metadata")
+    elif source_system == "itglue":
+        expected_prefix = [organization_id, "itglue", parent_type, parent_id, attachment_id]
+        if len(parts) < 6 or parts[:5] != expected_prefix:
+            raise UserError("Attachment storage_path is not owned by its metadata")
+    else:
+        raise UserError("Attachment storage_path is not owned by its metadata")
     return path
 
 
@@ -254,7 +282,7 @@ async def docs_delete_attachment(attachment_id: str) -> dict[str, Any]:
         raise UserError("Attachment file kind is not permitted")
     if location != expected_location:
         raise UserError("Attachment storage location does not match its restriction")
-    path = _validate_attachment_storage_path(organization_id, data.get("storage_path"))
+    path = validate_owned_attachment_storage_path(organization_id, row_id, data)
     stat = await files.stat(path, location=location, scope=organization_id)
     if not isinstance(stat, dict):
         raise UserError("Attachment file metadata could not be verified; retry later")

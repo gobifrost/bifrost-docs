@@ -52,8 +52,8 @@ def _caller_may_cross_org() -> bool:
     )
 
 
-def _resolve_search_org(organization_id: str | None) -> str:
-    """Resolve a read target without widening a customer caller's scope."""
+def _resolve_caller_org(organization_id: str | None) -> str:
+    """Resolve a requested tenant without widening a customer caller's scope."""
     caller_org = _caller_org_id()
     requested = str(organization_id or caller_org or "").strip()
     if not requested:
@@ -112,7 +112,7 @@ async def docs_sync_knowledge_index(
     offset: int = 0,
 ) -> dict[str, Any]:
     """Admin-only repair workflow; sync in bounded pages rather than broad writes."""
-    org_id = _required_identifier(organization_id, "organization_id")
+    org_id = _resolve_caller_org(organization_id)
     if limit < 1 or limit > _MAX_SYNC_PAGE_SIZE:
         raise UserError(f"limit must be between 1 and {_MAX_SYNC_PAGE_SIZE}")
     if offset < 0:
@@ -169,7 +169,7 @@ async def docs_search_knowledge(
     if limit < 1 or limit > _MAX_SEARCH_RESULTS:
         raise UserError(f"limit must be between 1 and {_MAX_SEARCH_RESULTS}")
 
-    org_id = _resolve_search_org(organization_id)
+    org_id = _resolve_caller_org(organization_id)
     matches = await knowledge.search(
         text,
         namespace=DOCUMENT_NAMESPACE,

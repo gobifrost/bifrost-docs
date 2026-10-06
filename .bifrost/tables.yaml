@@ -200,7 +200,7 @@ tables:
         - {name: restriction_inferred, type: bool}
         - {name: restriction_reason, type: string}
         - {name: raw, type: json}
-    policies: [*admin_bypass, *tenant_read_unrestricted, *tenant_editor_write_unrestricted]
+    policies: [*admin_bypass, *tenant_read_unrestricted]
 
   3c6da5ea-4797-4ec8-bffd-fb24067de016:
     id: 3c6da5ea-4797-4ec8-bffd-fb24067de016
@@ -247,7 +247,7 @@ tables:
         - {name: source_updated_at, type: datetime}
         - {name: sha256, type: string}
         - {name: raw, type: json}
-    policies: [*admin_bypass, *tenant_read_unrestricted, *tenant_editor_write_unrestricted]
+    policies: [*admin_bypass, *tenant_read_unrestricted]
 
   a89fcf70-8518-440c-8de7-37ea7b563c31:
     id: a89fcf70-8518-440c-8de7-37ea7b563c31
@@ -482,16 +482,6 @@ tables:
         when:
           and:
             - {call: has_role, args: ["Bifrost Docs Administrator"]}
-            - or:
-                - {user: is_provider_org}
-                - eq: [{row: organization_id}, {user: organization_id}]
-      - name: docs_audit_append
-        actions: [create]
-        when:
-          and:
-            - or:
-                - {call: has_role, args: ["Bifrost Docs Editor"]}
-                - {call: has_role, args: ["Bifrost Docs Administrator"]}
             - or:
                 - {user: is_provider_org}
                 - eq: [{row: organization_id}, {user: organization_id}]
