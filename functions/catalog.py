@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from urllib.parse import quote
 
 from bifrost import UserError, context, organizations, tables, tool, workflow
 
@@ -100,11 +101,20 @@ async def docs_search_catalog(
         ("flexible_asset", "docs-flexible-assets", "name", None),
         ("password_metadata", "docs-passwords", "name", "username"),
     )
+    destination_routes = {
+        "document": "documents",
+        "configuration": "configurations",
+        "location": "locations",
+        "flexible_asset": "flexible-assets",
+        "password_metadata": "passwords",
+    }
     results: list[dict[str, Any]] = []
     for resource_type, table_name, name_field, secondary_field in specs:
         seen: set[str] = set()
         filters = [name_field] + ([secondary_field] if secondary_field else [])
         for field in filters:
+            if len(seen) >= limit_per_type:
+                break
             page = await tables.query(
                 table_name,
                 where={"organization_id": target_org_id, field: {"contains": text}},
@@ -124,6 +134,9 @@ async def docs_search_catalog(
                         "resource_type": resource_type,
                         "id": row_id,
                         "organization_id": data.get("organization_id"),
+                        # The Solution owns this App slug and its scoped record routes.
+                        # Return the destination, never an imported source/content URL.
+                        "url": f"/apps/bifrost-docs/org/{quote(target_org_id, safe='')}/{destination_routes[resource_type]}/{quote(row_id, safe='')}",
                         "name": data.get("name") or "(unnamed)",
                         "summary": content[:500] if resource_type == "document" else str(data.get(secondary_field or "") or "")[:200],
                         "source_id": data.get("source_id"),
