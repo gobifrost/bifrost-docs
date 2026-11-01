@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  organizations: [{ id: "org-a", name: "Contoso" }],
+  organizations: [{ id: "org-a", name: "Northern Star" }],
   recent: [
     { id: "org-a", kind: "organizations", name: "Old name", organizationId: "org-a", visitedAt: 3 },
     { id: "doc-a", kind: "documents", name: "VPN runbook", organizationId: "org-a", visitedAt: 2 },

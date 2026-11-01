@@ -32,3 +32,19 @@
   width: 42px;
   min-width: 42px;
 }
+
+/* Docs adaptation: disclose overflow and make the constrained region keyboard-operable. */
+.bds-data-table__scroll-hint {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 8px 12px;
+  color: var(--bf-muted);
+  font-size: 12px;
+  line-height: 1.4;
+}
+.bds-data-table__scroller:focus-visible {
+  outline: 2px solid var(--bf-primary);
+  outline-offset: -2px;
+}

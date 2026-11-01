@@ -15,11 +15,27 @@ vi.mock("bifrost", () => ({
 }));
 
 describe("RichEditor", () => {
-  afterEach(cleanup);
+  afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
   beforeEach(() => {
     managedImageMocks.get.mockReset();
     managedImageMocks.download.mockReset();
+  });
+
+  it("keeps advanced formatting discoverable in a compact phone menu", async () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }));
+    render(<RichEditor label="Content" value="<p>Mobile draft</p>" onChange={vi.fn()} onImageUpload={vi.fn()} />);
+    const more = await screen.findByRole("button", { name: "More formatting" });
+    expect(more).toHaveTextContent("More");
+    expect(screen.getByRole("button", { name: "Bold" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Insert table" })).not.toBeInTheDocument();
+    fireEvent.click(more);
+    expect(screen.getByRole("menuitem", { name: "Insert table" })).toBeVisible();
+    expect(screen.getByRole("menuitem", { name: "Insert image" })).toBeVisible();
+    fireEvent.keyDown(screen.getByRole("menuitem", { name: "Insert table" }), { key: "Escape" });
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+    expect(more).toHaveFocus();
+    expect(screen.getByText("Mobile draft")).toBeVisible();
   });
 
   it("renders the toolbar and initial content", async () => {

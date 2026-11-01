@@ -1,7 +1,7 @@
 import "./components.css";
 import "./BfDataTable.css";
-import { useMemo, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronsUpDown, RotateCcw } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronsUpDown, MoveHorizontal, RotateCcw } from "lucide-react";
 import { BfButton } from "./BfButton";
 
 export type BfSortDirection = "ascending" | "descending";
@@ -115,6 +115,26 @@ export function BfDataTable<Row>({
   minWidth = "100%",
   className = "",
 }: BfDataTableProps<Row>) {
+  // Docs adaptation: expose real overflow without changing the canonical table layout.
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const scrollHintId = useId();
+  const [overflow, setOverflow] = useState({ horizontal: false, vertical: false });
+  useEffect(() => {
+    const scroller = scrollerRef.current;
+    if (!scroller) return;
+    const measure = () => {
+      const horizontal = scroller.scrollWidth > scroller.clientWidth + 1;
+      const vertical = scroller.scrollHeight > scroller.clientHeight + 1;
+      setOverflow(current => current.horizontal === horizontal && current.vertical === vertical ? current : { horizontal, vertical });
+    };
+    measure();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
+    observer?.observe(scroller);
+    const table = scroller.querySelector("table");
+    if (table) observer?.observe(table);
+    window.addEventListener("resize", measure);
+    return () => { observer?.disconnect(); window.removeEventListener("resize", measure); };
+  }, [columns.length, rows.length, loading]);
   const [internalSort, setInternalSort] = useState<BfDataTableSort | undefined>(defaultSort);
   const sort = controlledSort ?? internalSort;
   const selectedSet = useMemo(() => new Set(selectedRowIds), [selectedRowIds]);
@@ -174,7 +194,8 @@ export function BfDataTable<Row>({
   return (
     <section className={`bds-data-table ${className}`.trim()} style={{ "--bds-data-table-min-width": resolvedMinWidth } as CSSProperties}>
       {toolbar && <div className="bds-data-table__toolbar">{toolbar}</div>}
-      <div className="bds-data-table__scroller" style={{ maxHeight }}>
+      {overflow.horizontal && <p className="bds-data-table__scroll-hint" id={scrollHintId}><MoveHorizontal size={14} aria-hidden="true" />Scroll horizontally to see more columns.</p>}
+      <div ref={scrollerRef} className="bds-data-table__scroller" style={{ maxHeight }} role="region" aria-label={ariaLabel ?? caption ?? "Records"} tabIndex={overflow.horizontal || overflow.vertical ? 0 : undefined} aria-describedby={overflow.horizontal ? scrollHintId : undefined}>
         <table className="bds-data-table__table" aria-label={ariaLabel} aria-busy={loading || undefined}>
           {caption && <caption>{caption}</caption>}
           <thead className={stickyHeader ? "is-sticky" : ""}>

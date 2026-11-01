@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { Link as TiptapLink } from "@tiptap/extension-link";
 import Placeholder from "@tiptap/extension-placeholder";
 import { Table } from "@tiptap/extension-table";
@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/ds-utils";
 import { richImageError } from "@/lib/rich-image";
+import { BfActionMenu } from "./bifrost/BfActionMenu";
 
 const MANAGED_IMAGE_REFERENCE = /^bifrost-(?:attachment|pending):[^\s"'<>]+$/;
 const MANAGED_ATTACHMENT_REFERENCE = /^bifrost-attachment:([^\s"'<>]+)$/;
@@ -116,6 +117,14 @@ function ToolButton({
 }
 
 function Toolbar({ editor, onImageUpload, imageBusy, imageError, onInsertFile }: { editor: Editor; onImageUpload?: (file: File) => Promise<string>; imageBusy: boolean; imageError: string; onInsertFile: (file: File) => void }) {
+  const [compact, setCompact] = useState(() => window.matchMedia?.("(max-width: 640px)").matches ?? false);
+  useEffect(() => {
+    const media = window.matchMedia?.("(max-width: 640px)");
+    if (!media) return;
+    const update = () => setCompact(media.matches);
+    media.addEventListener("change", update);
+    return () => media.removeEventListener("change", update);
+  }, []);
   function pickImage() {
     const input = document.createElement("input");
     input.type = "file";
@@ -138,39 +147,48 @@ function Toolbar({ editor, onImageUpload, imageBusy, imageError, onInsertFile }:
     editor.chain().focus().extendMarkRange("link").setLink({ href: url.trim() }).run();
   }
 
-  return (
-    <>
+  const commands = [
+    { label: "Undo", icon: Undo, disabled: !editor.can().undo(), run: () => editor.chain().focus().undo().run() },
+    { label: "Redo", icon: Redo, disabled: !editor.can().redo(), run: () => editor.chain().focus().redo().run() },
+    { label: "Heading 1", icon: Heading1, separatorBefore: true, active: editor.isActive("heading", { level: 1 }), run: () => editor.chain().focus().toggleHeading({ level: 1 }).run() },
+    { label: "Heading 2", icon: Heading2, active: editor.isActive("heading", { level: 2 }), run: () => editor.chain().focus().toggleHeading({ level: 2 }).run() },
+    { label: "Heading 3", icon: Heading3, active: editor.isActive("heading", { level: 3 }), run: () => editor.chain().focus().toggleHeading({ level: 3 }).run() },
+    { label: "Bold", icon: Bold, separatorBefore: true, active: editor.isActive("bold"), run: () => editor.chain().focus().toggleBold().run() },
+    { label: "Italic", icon: Italic, active: editor.isActive("italic"), run: () => editor.chain().focus().toggleItalic().run() },
+    { label: "Strikethrough", icon: Strikethrough, active: editor.isActive("strike"), run: () => editor.chain().focus().toggleStrike().run() },
+    { label: "Inline code", icon: Code, active: editor.isActive("code"), run: () => editor.chain().focus().toggleCode().run() },
+    { label: "Bulleted list", icon: List, separatorBefore: true, active: editor.isActive("bulletList"), run: () => editor.chain().focus().toggleBulletList().run() },
+    { label: "Numbered list", icon: ListOrdered, active: editor.isActive("orderedList"), run: () => editor.chain().focus().toggleOrderedList().run() },
+    { label: "Quote", icon: Quote, active: editor.isActive("blockquote"), run: () => editor.chain().focus().toggleBlockquote().run() },
+    { label: "Set link", icon: Link2, separatorBefore: true, active: editor.isActive("link"), run: setLink },
+    { label: "Remove link", icon: Unlink, run: () => editor.chain().focus().unsetLink().run() },
+    { label: "Insert table", icon: TableIcon, separatorBefore: true, run: () => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run() },
+    { label: "Add row", icon: Rows3, run: () => editor.chain().focus().addRowAfter().run() },
+    { label: "Add column", icon: Columns3, run: () => editor.chain().focus().addColumnAfter().run() },
+    { label: "Delete table", icon: Trash2, run: () => editor.chain().focus().deleteTable().run() },
+    ...(onImageUpload ? [{ label: imageBusy ? "Uploading image…" : "Insert image", icon: ImageIcon, run: pickImage }] : []),
+  ];
+  const core = new Set(["Heading 2", "Bold", "Italic", "Bulleted list", "Set link"]);
+  const visible = compact ? commands.filter(command => core.has(command.label)) : commands;
+  const advanced = commands.filter(command => !core.has(command.label));
+
+  return <>
     <div className="rich-toolbar" role="toolbar" aria-label="Formatting">
-      <ToolButton editor={editor} label="Undo" icon={Undo} disabled={!editor.can().undo()} onRun={() => editor.chain().focus().undo().run()} />
-      <ToolButton editor={editor} label="Redo" icon={Redo} disabled={!editor.can().redo()} onRun={() => editor.chain().focus().redo().run()} />
-      <span className="rich-toolbar-separator" aria-hidden="true" />
-      <ToolButton editor={editor} label="Heading 1" icon={Heading1} active={editor.isActive("heading", { level: 1 })} onRun={() => editor.chain().focus().toggleHeading({ level: 1 }).run()} />
-      <ToolButton editor={editor} label="Heading 2" icon={Heading2} active={editor.isActive("heading", { level: 2 })} onRun={() => editor.chain().focus().toggleHeading({ level: 2 }).run()} />
-      <ToolButton editor={editor} label="Heading 3" icon={Heading3} active={editor.isActive("heading", { level: 3 })} onRun={() => editor.chain().focus().toggleHeading({ level: 3 }).run()} />
-      <span className="rich-toolbar-separator" aria-hidden="true" />
-      <ToolButton editor={editor} label="Bold" icon={Bold} active={editor.isActive("bold")} onRun={() => editor.chain().focus().toggleBold().run()} />
-      <ToolButton editor={editor} label="Italic" icon={Italic} active={editor.isActive("italic")} onRun={() => editor.chain().focus().toggleItalic().run()} />
-      <ToolButton editor={editor} label="Strikethrough" icon={Strikethrough} active={editor.isActive("strike")} onRun={() => editor.chain().focus().toggleStrike().run()} />
-      <ToolButton editor={editor} label="Inline code" icon={Code} active={editor.isActive("code")} onRun={() => editor.chain().focus().toggleCode().run()} />
-      <span className="rich-toolbar-separator" aria-hidden="true" />
-      <ToolButton editor={editor} label="Bulleted list" icon={List} active={editor.isActive("bulletList")} onRun={() => editor.chain().focus().toggleBulletList().run()} />
-      <ToolButton editor={editor} label="Numbered list" icon={ListOrdered} active={editor.isActive("orderedList")} onRun={() => editor.chain().focus().toggleOrderedList().run()} />
-      <ToolButton editor={editor} label="Quote" icon={Quote} active={editor.isActive("blockquote")} onRun={() => editor.chain().focus().toggleBlockquote().run()} />
-      <span className="rich-toolbar-separator" aria-hidden="true" />
-      <ToolButton editor={editor} label="Set link" icon={Link2} active={editor.isActive("link")} onRun={setLink} />
-      <ToolButton editor={editor} label="Remove link" icon={Unlink} onRun={() => editor.chain().focus().unsetLink().run()} />
-      <span className="rich-toolbar-separator" aria-hidden="true" />
-      <ToolButton editor={editor} label="Insert table" icon={TableIcon} onRun={() => editor.chain().focus().insertTable({ rows: 3, cols: 3, withHeaderRow: true }).run()} />
-      <ToolButton editor={editor} label="Add row" icon={Rows3} onRun={() => editor.chain().focus().addRowAfter().run()} />
-      <ToolButton editor={editor} label="Add column" icon={Columns3} onRun={() => editor.chain().focus().addColumnAfter().run()} />
-      <ToolButton editor={editor} label="Delete table" icon={Trash2} onRun={() => editor.chain().focus().deleteTable().run()} />
-      {onImageUpload && (
-        <ToolButton editor={editor} label={imageBusy ? "Uploading image…" : "Insert image"} icon={ImageIcon} onRun={pickImage} />
-      )}
+      {visible.map(command => <Fragment key={command.label}>
+        {!compact && command.separatorBefore && <span className="rich-toolbar-separator" aria-hidden="true" />}
+        <ToolButton editor={editor} label={command.label} icon={command.icon} active={command.active} disabled={command.disabled} onRun={command.run} />
+      </Fragment>)}
+      {compact && <BfActionMenu label="More formatting" triggerLabel="More" items={advanced.map(command => ({ value: command.label, label: command.label, icon: <command.icon size={16} />, disabled: command.disabled, separatorBefore: command.separatorBefore }))}
+        onSelect={value => {
+          const command = advanced.find(item => item.label === value);
+          if (!command) return;
+          // File pickers keep the user gesture; editor commands restore the saved selection after the menu closes.
+          if (value === "Insert image") command.run();
+          else requestAnimationFrame(() => { if (!editor.isDestroyed) command.run(); });
+        }} />}
     </div>
     {imageError && <p className="rich-image-error" role="alert">{imageError}</p>}
-    </>
-  );
+  </>;
 }
 
 export function RichEditor({
@@ -272,7 +290,7 @@ export function RichEditor({
     }
     if (serializedManagedImageHtml(editor.getHTML(), previewMap.current) !== value && !editor.isFocused) {
       suppressUpdate.current = true;
-      editor.commands.setContent(editorHtmlForManagedImages(value, previewMap.current), false);
+      editor.commands.setContent(editorHtmlForManagedImages(value, previewMap.current), { emitUpdate: false });
       suppressUpdate.current = false;
     }
     const currentReferences = managedImageReferences(value);

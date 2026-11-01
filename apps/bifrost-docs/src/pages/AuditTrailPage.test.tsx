@@ -2,7 +2,7 @@ import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const mocks = vi.hoisted(() => ({ query: vi.fn(), subscribe: vi.fn(), retryScope: vi.fn(), organizationId: "org-a", mode: { kind: "picker" }, organizations: [{ id: "org-a", name: "Contoso" }], loading: false, scopeError: "" }));
+const mocks = vi.hoisted(() => ({ query: vi.fn(), subscribe: vi.fn(), retryScope: vi.fn(), organizationId: "org-a", mode: { kind: "picker" }, organizations: [{ id: "org-a", name: "Northern Star" }], loading: false, scopeError: "" }));
 vi.mock("bifrost", () => ({ tables: { query: mocks.query, subscribe: mocks.subscribe } }));
 vi.mock("@/components/layout/useDocsOrganizations", () => ({ useDocsOrganizations: () => ({ organizationId: mocks.organizationId, mode: mocks.mode, organizations: mocks.organizations, loading: mocks.loading, error: mocks.scopeError, retry: mocks.retryScope }) }));
 
@@ -16,7 +16,7 @@ const record = { id: eventId, data: { organization_id: "org-a", event_type: "doc
 beforeEach(() => {
   mocks.organizationId = "org-a";
   mocks.mode = { kind: "picker" };
-  mocks.organizations = [{ id: "org-a", name: "Contoso" }];
+  mocks.organizations = [{ id: "org-a", name: "Northern Star" }];
   mocks.loading = false;
   mocks.scopeError = "";
   mocks.query.mockResolvedValue({ table_id: "audit-table", documents: [record], total: 1 });
@@ -91,7 +91,7 @@ describe("Audit trail presentation", () => {
   it("keeps organization names in the global audit list without showing raw organization IDs", async () => {
     render(<AuditTrailPage global />);
     const table = await screen.findByRole("table", { name: "Audit trail" });
-    await waitFor(() => expect(within(table).getByRole("cell", { name: "Contoso" })).toBeVisible());
+    await waitFor(() => expect(within(table).getByRole("cell", { name: "Northern Star" })).toBeVisible());
     expect(within(table).getByRole("columnheader", { name: "Organization" })).toBeVisible();
     expect(mocks.query).toHaveBeenCalledWith("docs-audit-events", expect.objectContaining({ where: {} }));
   });

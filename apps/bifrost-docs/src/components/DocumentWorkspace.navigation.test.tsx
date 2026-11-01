@@ -4,7 +4,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-  scope: { organizationId: "org-1", viewerId: "viewer-1", selected: { id: "org-1", name: "Contoso" } },
+  scope: { organizationId: "org-1", viewerId: "viewer-1", selected: { id: "org-1", name: "Northern Star" } },
   query: vi.fn(),
 }));
 vi.mock("bifrost", () => ({ tables: { query: mocks.query }, useWorkflowMutation: () => ({ mutate: vi.fn() }) }));
@@ -45,7 +45,7 @@ async function close(drawer: HTMLElement) {
 }
 beforeEach(() => {
   listeners = new Set();
-  mocks.scope = { organizationId: "org-1", viewerId: "viewer-1", selected: { id: "org-1", name: "Contoso" } };
+  mocks.scope = { organizationId: "org-1", viewerId: "viewer-1", selected: { id: "org-1", name: "Northern Star" } };
   mocks.query.mockReset().mockImplementation(async (table: string) => ({ documents: table === "docs-document-folders" ? folders : documents }));
   resize(390);
   window.matchMedia = vi.fn().mockImplementation(() => ({ get matches() { return desktop; }, addEventListener: (_: string, fn: () => void) => listeners.add(fn), removeEventListener: (_: string, fn: () => void) => listeners.delete(fn) }));

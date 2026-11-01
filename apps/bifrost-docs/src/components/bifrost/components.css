@@ -182,3 +182,7 @@
 }
 
 }
+
+/* Docs adaptation: optional visible action-menu labels, preserving icon-only consumers. */
+.bds-action-menu__trigger--labelled { display: inline-flex; align-items: center; justify-content: center; gap: 6px; width: auto; padding: 0 8px; font: inherit; font-size: 12px; }
+@media (max-width: 640px) { .bds-action-menu__popover [role="menuitem"] { min-height: 44px; } }

@@ -28,7 +28,7 @@ vi.mock("bifrost", () => ({
   tables: { query: mocks.query, get: mocks.get, insert: mocks.insert, update: mocks.update, delete: mocks.delete, subscribe: mocks.subscribe },
   useBifrostContext: () => ({ authedFetch: vi.fn().mockResolvedValue({ ok: true, json: async () => mocks.viewer }) }),
   useWorkflowMutation: (reference: string) => ({ loading: false, mutate: reference === "functions/catalog.py::docs_list_organizations"
-    ? async () => ({ caller_mode: "picker", own_organization_id: null, organizations: [{ id: "org-1", name: "Contoso" }] })
+    ? async () => ({ caller_mode: "picker", own_organization_id: null, organizations: [{ id: "org-1", name: "Northern Star" }] })
     : (values: unknown) => mocks.mutate(reference, values) }),
   useWorkflowQuery: (reference: string, params: unknown) => mocks.workflowQuery(reference, params),
 }));
@@ -86,6 +86,22 @@ describe("Bifrost Docs write access and confirmations", () => {
     mocks.workflowQuery.mockReset().mockReturnValue({ data: undefined, loading: false, error: null, refresh: vi.fn() });
   });
 
+  it("guides initial migration selection without reporting a validation error", async () => {
+    mocks.viewer = { is_superuser: true, roles: [] };
+    mocks.workflowQuery.mockImplementation((reference: string) => ({
+      loading: false, error: null, refresh: vi.fn(),
+      data: reference.endsWith("::docs_migration_preflight") ? {
+        organizations: [{ bifrost_organization_id: "org-1", bifrost_organization_name: "Contoso", itglue_organization_name: "Contoso" }],
+        resource_types: ["documents"],
+      } : undefined,
+    }));
+    renderApp("/migration");
+    await screen.findByRole("combobox", { name: "Mapped Bifrost organizations" });
+    expect(screen.queryByText("A proof run requires exactly one mapped Bifrost organization.")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Review and start" })).toBeDisabled();
+    expect(screen.getByText("Select one mapped organization for a proof run.")).toBeVisible();
+  });
+
   it("explains checkpoint validation instead of showing a running retry as complete", async () => {
     mocks.viewer = { is_superuser: true, roles: [] };
     mocks.workflowQuery.mockImplementation((reference: string) => ({
@@ -132,11 +148,11 @@ describe("Bifrost Docs write access and confirmations", () => {
 
   it("opens organization documentation from a named card without displaying its internal identifier", async () => {
     renderApp("/organizations");
-    const card = await screen.findByRole("button", { name: /^Contoso/ });
+    const card = await screen.findByRole("button", { name: /^Northern Star/ });
     expect(card).not.toHaveTextContent("org-1");
     expect(card).toHaveTextContent("Open documentation");
     fireEvent.click(card);
-    await screen.findByRole("heading", { name: "Contoso" });
+    await screen.findByRole("heading", { name: "Northern Star" });
   });
 
   it("keeps the catalog focused on records without platform-access boilerplate or duplicate descriptions", async () => {
@@ -416,12 +432,12 @@ describe("Bifrost Docs write access and confirmations", () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
     mocks.get.mockResolvedValue({ id: "config-1", data: { name: "NETBIRD", source_system: "itglue", organization_id: "org-1", restricted: false } });
     mocks.query.mockImplementation(async (table: string) => table === "docs-attachments"
-      ? { documents: [{ id: "attachment-9", data: { file_name: "example.pem", content_type: "application/x-pem", size_bytes: 19419 } }], total: 1 }
+      ? { documents: [{ id: "attachment-9", data: { file_name: "gonorthern-star.pem", content_type: "application/x-pem", size_bytes: 19419 } }], total: 1 }
       : { documents: [], total: 0 });
     renderApp("/configurations/config-1");
 
     await screen.findByRole("heading", { name: "NETBIRD" });
-    expect(await screen.findByText("example.pem")).toBeInTheDocument();
+    expect(await screen.findByText("gonorthern-star.pem")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Download / })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Upload attachment" })).toBeInTheDocument();
   });
@@ -556,7 +572,7 @@ describe("Bifrost Docs write access and confirmations", () => {
 
   it("quarantines unverifiable attachments instead of offering a download", async () => {
     mocks.query.mockImplementation(async (table: string) => table === "docs-attachments"
-      ? { documents: [{ id: "attachment-bad", data: { file_name: "example.pem", content_type: "application/x-pem", size_bytes: 19419, quarantined: true, integrity_error: "Stored content is HTML, not a PEM file." } }], total: 1 }
+      ? { documents: [{ id: "attachment-bad", data: { file_name: "gonorthern-star.pem", content_type: "application/x-pem", size_bytes: 19419, quarantined: true, integrity_error: "Stored content is HTML, not a PEM file." } }], total: 1 }
       : { documents: [], total: 0 });
     renderApp("/documents/document-1");
     fireEvent.click(await screen.findByRole("button", { name: "Attachments" }));

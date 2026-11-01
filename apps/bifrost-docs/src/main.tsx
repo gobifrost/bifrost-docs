@@ -56,12 +56,18 @@ export function mount(mountEl: HTMLElement, bootstrap: BifrostAppBootstrap) {
 if (import.meta.env.DEV) {
   const mountEl = document.getElementById("root");
   if (!mountEl) throw new Error("Missing #root mount element");
+  const baseUrl = import.meta.env.VITE_BIFROST_API_URL;
+  const token = import.meta.env.VITE_BIFROST_TOKEN;
+  if (!baseUrl || !token) {
+    throw new Error("Start this Solution with `bifrost solution start` or configure its bound Bifrost instance.");
+  }
   mount(mountEl, {
     basename: "/",
-    baseUrl: import.meta.env.VITE_BIFROST_API_URL ?? window.location.origin,
-    token: import.meta.env.VITE_BIFROST_TOKEN ?? "",
+    baseUrl,
+    token,
     orgScope: import.meta.env.VITE_BIFROST_ORG_ID ?? null,
     appId: import.meta.env.VITE_BIFROST_APP_ID ?? null,
+    solutionId: import.meta.env.VITE_BIFROST_SOLUTION_ID ?? null,
     onLogout: () => window.location.assign("/login"),
     theme: document.documentElement.classList.contains("dark") ? "dark" : "light",
   });
