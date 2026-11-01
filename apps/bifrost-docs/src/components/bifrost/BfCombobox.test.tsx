@@ -17,7 +17,7 @@ describe("asynchronous selection readiness", () => {
   });
 
   it("announces loading options until multiple selections are usable", () => {
-    const props = { label: "Organizations", options: [{ value: "org-1", label: "Contoso" }], value: [], onValueChange: vi.fn() };
+    const props = { label: "Organizations", options: [{ value: "org-1", label: "Northern Star" }], value: [], onValueChange: vi.fn() };
     const view = render(<BfMultiSelect {...props} loading />);
     expect(screen.getByRole("combobox", { name: props.label })).toHaveAttribute("aria-busy", "true");
     expect(screen.getByRole("combobox", { name: props.label })).toHaveAttribute("aria-disabled", "true");

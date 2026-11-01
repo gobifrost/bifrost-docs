@@ -64,13 +64,13 @@ describe("recent record isolation", () => {
 
   it("resolves organization visits only from the verified provider directory without table reads", async () => {
     mocks.scope = null;
-    mocks.mutate.mockResolvedValue({ caller_mode: "picker", own_organization_id: "provider-org", organizations: [{ id: "org-a", name: "Contoso" }] });
+    mocks.mutate.mockResolvedValue({ caller_mode: "picker", own_organization_id: "provider-org", organizations: [{ id: "org-a", name: "Northern Star" }] });
     trackRecentRecord("user-a", { id: "org-a", kind: "organizations", name: "Cached organization", organizationId: "org-a" });
     trackRecentRecord("user-a", { id: "org-b", kind: "organizations", name: "Unauthorized organization", organizationId: "org-b" });
 
     view("user-a");
 
-    expect(await screen.findByText("Contoso")).toBeInTheDocument();
+    expect(await screen.findByText("Northern Star")).toBeInTheDocument();
     expect(screen.queryByText("Cached organization")).toBeNull();
     expect(screen.queryByText("Unauthorized organization")).toBeNull();
     expect(mocks.get).not.toHaveBeenCalled();

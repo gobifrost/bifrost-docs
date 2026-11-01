@@ -49,7 +49,7 @@ export function RecordEnabledAction({ table, recordId, organizationId, name, sin
   return <>
     <BfButton variant="ghost" className="record-enabled-action" aria-label={label} title={label}
       icon={<Power size={15} />} disabled={disabled || saving}
-      onClick={() => { setError(""); setTargetEnabled(!enabled); setOpen(true); }} />
+      onClick={() => { setError(""); setTargetEnabled(!enabled); setOpen(true); }}>{enabled ? "Disable" : "Enable"}</BfButton>
     <BfDialog open={open} onOpenChange={value => { if (!inFlight.current) setOpen(value); }}
       title={`${confirmationLabel}?`} description="This changes only the record's enabled state."
       footer={<>

@@ -11,7 +11,7 @@ function Consumer({ name }: { name: string }) {
 }
 function app(path = "/", viewer?: DocsOrganizationViewer | null) { return render(<MemoryRouter initialEntries={[path]}><DocsOrganizationsProvider viewer={viewer}><Consumer name="header" /><Consumer name="catalog" /></DocsOrganizationsProvider></MemoryRouter>); }
 afterEach(cleanup);
-beforeEach(() => { localStorage.clear(); mocks.scope = null; mocks.mutate.mockReset().mockResolvedValue({ caller_mode: "picker", own_organization_id: "provider-org", organizations: [{ id: "org-1", name: "Contoso" }, { id: "org-2", name: "Other" }] }); });
+beforeEach(() => { localStorage.clear(); mocks.scope = null; mocks.mutate.mockReset().mockResolvedValue({ caller_mode: "picker", own_organization_id: "provider-org", organizations: [{ id: "org-1", name: "Northern Star" }, { id: "org-2", name: "Other" }] }); });
 describe("shared Docs organization state", () => {
  it("waits for authenticated identity before requesting the Docs directory", () => {
   app("/", null);
@@ -19,12 +19,12 @@ describe("shared Docs organization state", () => {
   expect(screen.getByLabelText("header load")).toHaveTextContent("loading:");
  });
  it("uses the workflow's customer scope when the SDK scope is null", async () => {
-  mocks.mutate.mockResolvedValue({ caller_mode: "fixed", own_organization_id: "org-1", organizations: [{ id: "org-1", name: "Contoso" }] });
+  mocks.mutate.mockResolvedValue({ caller_mode: "fixed", own_organization_id: "org-1", organizations: [{ id: "org-1", name: "Northern Star" }] });
   app("/org/org-2/documents", { is_superuser: false, organization_id: "org-1" });
-  await waitFor(() => expect(screen.getByLabelText("header")).toHaveTextContent("org-1:Contoso"));
+  await waitFor(() => expect(screen.getByLabelText("header")).toHaveTextContent("org-1:Northern Star"));
   expect(mocks.mutate).toHaveBeenCalledWith({});
   fireEvent.click(screen.getByText("Select header"));
-  expect(screen.getByLabelText("catalog")).toHaveTextContent("org-1:Contoso");
+  expect(screen.getByLabelText("catalog")).toHaveTextContent("org-1:Northern Star");
  });
  it("reports a missing organization without falling back to the platform endpoint", async () => {
   mocks.mutate.mockResolvedValue({ caller_mode: "missing", own_organization_id: null, organizations: [] });
@@ -38,7 +38,7 @@ describe("shared Docs organization state", () => {
   fireEvent.click(screen.getByText("Select header"));
   await waitFor(() => expect(screen.getByLabelText("catalog")).toHaveTextContent("org-2:Other"));
   fireEvent.click(screen.getByText("Route catalog"));
-  expect(screen.getByLabelText("header")).toHaveTextContent("org-1:Contoso");
+  expect(screen.getByLabelText("header")).toHaveTextContent("org-1:Northern Star");
   fireEvent.click(screen.getByText("Global header"));
   expect(screen.getByLabelText("catalog")).toHaveTextContent(":none");
   expect(mocks.mutate).toHaveBeenCalledTimes(1);

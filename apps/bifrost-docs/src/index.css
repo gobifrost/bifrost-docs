@@ -240,7 +240,7 @@ main { min-width: 0; min-height: 0; }
 .back-button { justify-self: start; }
 .record-heading { display: flex; align-items: start; justify-content: space-between; gap: 24px; }
 .detail-actions { display: flex; flex: 0 0 auto; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
-.detail-actions .record-enabled-action { width: 32px; min-width: 32px; padding-inline: 0; }
+.detail-actions .record-enabled-action { width: auto; min-width: 32px; padding-inline: 8px; }
 .record-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; color: var(--bf-muted); font-size: .9rem; }
 .source-unavailable { color: var(--bf-muted); font-size: .85rem; }
 .record-content, .operation-panel { padding: 20px; border: 1px solid var(--bf-line); border-radius: var(--bf-radius-surface); background: var(--bf-paper); }
@@ -487,3 +487,8 @@ dd { margin: 7px 0 0; overflow-wrap: anywhere; }
 @media (hover: none), (pointer: coarse), (max-width: 820px) { .attachment-delete { opacity: 1; } }
 
 .document-content .detail-actions .bds-button, .utility-card__actions .bds-button, .attachment-actions .bds-button, .document-sidebar__add, .document-sidebar__create .bds-button { width: 32px; min-width: 32px; padding: 0; gap: 0; }
+
+@media (max-width: 640px) {
+  .rich-toolbar-button { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
+  .rich-toolbar .bds-action-menu__trigger { min-height: 44px; }
+}

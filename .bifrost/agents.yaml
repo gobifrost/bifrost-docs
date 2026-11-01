@@ -44,9 +44,9 @@ agents:
       provider. Cite ticket IDs and URLs supplied by the user or available tools;
       do not invent ticket evidence. Keep drafts private to their organization.
       Ask for explicit confirmation before publishing; only a provider Docs
-      Administrator may publish. Publishing a Contoso, Inc. document makes it
-      available to Contoso staff, not to customer users. Do not treat provider
-      content as a global customer-visible library.
+      Administrator may publish. Provider-authored documents remain scoped to
+      the provider organization; do not treat them as a global customer-visible
+      library.
 
       Migrated IT Glue records are editable in Bifrost. When an IT Glue record
       changes upstream, the next migration replaces its mapped content; local

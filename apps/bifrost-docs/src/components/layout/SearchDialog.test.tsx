@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SearchDialog } from "./SearchDialog";
-const mocks = vi.hoisted(() => ({ query: vi.fn(), scope: { organizationId: "org-1", mode: { kind: "fixed" as "fixed" | "picker" }, organizations: [{ id: "org-1", name: "Contoso" }] } }));
+const mocks = vi.hoisted(() => ({ query: vi.fn(), scope: { organizationId: "org-1", mode: { kind: "fixed" as "fixed" | "picker" }, organizations: [{ id: "org-1", name: "Northern Star" }] } }));
 vi.mock("bifrost", () => ({ tables: { query: mocks.query } }));
 vi.mock("./useDocsOrganizations", () => ({ useDocsOrganizations: () => mocks.scope }));
 afterEach(cleanup);
@@ -11,7 +11,7 @@ beforeEach(() => { mocks.scope.mode.kind = "fixed"; mocks.query.mockReset().mock
 function openSearch() { render(<MemoryRouter><SearchDialog open onOpenChange={vi.fn()} /></MemoryRouter>); fireEvent.change(screen.getByLabelText("Search query"), { target: { value: "printer" } }); }
 describe("catalog search", () => {
  it("finds body-only matches, groups them, and scopes every fixed-tenant query", async () => {
-  openSearch(); const link = await screen.findByRole("link", { name: "Runbook Contoso" });
+  openSearch(); const link = await screen.findByRole("link", { name: "Runbook Northern Star" });
   expect(link).toHaveAttribute("href", "/org/org-1/documents/doc-1");
   expect(mocks.query.mock.calls.every(([, params]) => params.where.organization_id === "org-1")).toBe(true);
   expect(mocks.query.mock.calls.filter(([table]) => table === "docs-passwords").every(([, params]) => !params.where.password && !params.where.value)).toBe(true);
@@ -20,7 +20,7 @@ describe("catalog search", () => {
  });
  it("allows provider global search without carrying the prior tenant filter", async () => {
   mocks.scope.mode.kind = "picker"; openSearch();
-  fireEvent.click(screen.getByRole("button", { name: "Contoso" }));
+  fireEvent.click(screen.getByRole("button", { name: "Northern Star" }));
   await waitFor(() => expect(mocks.query).toHaveBeenCalled());
   expect(mocks.query.mock.calls.every(([, params]) => params.where.organization_id === undefined)).toBe(true);
  });

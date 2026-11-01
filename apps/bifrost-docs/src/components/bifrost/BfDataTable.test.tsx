@@ -1,11 +1,32 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BfDataTable } from "./BfDataTable";
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("BfDataTable row navigation", () => {
+  it("reveals overflow guidance and keyboard access only while columns overflow", () => {
+    let width = 320;
+    let notify = () => {};
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return this.classList.contains("bds-data-table__scroller") ? width : 0; });
+    vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) { return this.classList.contains("bds-data-table__scroller") ? 700 : 0; });
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(callback: () => void) { notify = callback; }
+      observe() {}
+      disconnect() {}
+    });
+    render(<BfDataTable rows={[{ id: "record-1", name: "Firewall" }]} columns={[{ id: "name", header: "Name", accessor: "name" }]} getRowId={row => row.id} ariaLabel="Configurations" />);
+    const scroller = screen.getByRole("region", { name: "Configurations" });
+    expect(scroller.getAttribute("tabindex")).toBe("0");
+    const hint = screen.getByText("Scroll horizontally to see more columns.");
+    expect(scroller.getAttribute("aria-describedby")).toBe(hint.id);
+    width = 900;
+    act(() => notify());
+    expect(screen.queryByText("Scroll horizontally to see more columns.")).toBeNull();
+    expect(scroller.getAttribute("aria-describedby")).toBeNull();
+  });
+
   it("reserves a minimum width for every data column when dynamic field hints exceed the table width", () => {
     render(<BfDataTable
       rows={[{ id: "asset-1", name: "Core switch", type: "Network", rack: "A-01", serial: "ABC-123", owner: "Infrastructure", updated: "Today" }]}
