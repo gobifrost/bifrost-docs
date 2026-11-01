@@ -86,6 +86,15 @@ describe("Bifrost Docs write access and confirmations", () => {
     mocks.workflowQuery.mockReset().mockReturnValue({ data: undefined, loading: false, error: null, refresh: vi.fn() });
   });
 
+  it.each(["/personal", "/personal/profile", "/admin", "/admin/users"])("keeps the original settings redirect for %s", async path => {
+    mocks.viewer = { is_superuser: true, roles: [] };
+    renderApp(path);
+    expect(await screen.findByRole("heading", { name: "Settings" })).toBeVisible();
+    expect(await screen.findByRole("combobox", { name: "Bifrost organization" })).toBeVisible();
+    expect(mocks.insert).not.toHaveBeenCalled();
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
   it("guides initial migration selection without reporting a validation error", async () => {
     mocks.viewer = { is_superuser: true, roles: [] };
     mocks.workflowQuery.mockImplementation((reference: string) => ({

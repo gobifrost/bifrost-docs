@@ -120,6 +120,28 @@ describe("Audit trail presentation", () => {
     await waitFor(() => expect(mocks.query).toHaveBeenLastCalledWith("docs-audit-events", expect.objectContaining({ where: { organization_id: "org-a", event_type: { contains: "updated" } } })));
   });
 
+  it("sorts supported audit fields on the server and resets pagination without broadening scope", async () => {
+    mocks.query.mockResolvedValue({ table_id: "audit-table", documents: [record], total: 100 });
+    render(<AuditTrailPage />);
+    await screen.findByText("Draft updated");
+
+    expect(mocks.query).toHaveBeenLastCalledWith("docs-audit-events", expect.objectContaining({ where: { organization_id: "org-a" }, order_by: "occurred_at", order_dir: "desc", offset: 0 }));
+    expect(screen.getByRole("columnheader", { name: "Occurred" })).toHaveAttribute("aria-sort", "descending");
+    expect(screen.getByRole("columnheader", { name: "Actor" }).querySelector("button")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
+    await waitFor(() => expect(mocks.query).toHaveBeenLastCalledWith("docs-audit-events", expect.objectContaining({ offset: 50 })));
+
+    fireEvent.click(screen.getByRole("button", { name: "Activity" }));
+    await waitFor(() => expect(mocks.query).toHaveBeenLastCalledWith("docs-audit-events", expect.objectContaining({ where: { organization_id: "org-a" }, order_by: "event_type", order_dir: "asc", offset: 0 })));
+
+    fireEvent.click(screen.getByRole("button", { name: "Activity" }));
+    await waitFor(() => expect(mocks.query).toHaveBeenLastCalledWith("docs-audit-events", expect.objectContaining({ where: { organization_id: "org-a" }, order_by: "event_type", order_dir: "desc", offset: 0 })));
+
+    fireEvent.click(screen.getByRole("button", { name: "Occurred" }));
+    await waitFor(() => expect(mocks.query).toHaveBeenLastCalledWith("docs-audit-events", expect.objectContaining({ where: { organization_id: "org-a" }, order_by: "occurred_at", order_dir: "asc", offset: 0 })));
+  });
+
   it("distinguishes a filter with no matches from an organization with no activity", async () => {
     mocks.query.mockImplementation(async (_table: string, options: { where: Record<string, unknown> }) => ({ table_id: "audit-table", documents: options.where.event_type ? [] : [record], total: options.where.event_type ? 0 : 1 }));
     render(<AuditTrailPage />);

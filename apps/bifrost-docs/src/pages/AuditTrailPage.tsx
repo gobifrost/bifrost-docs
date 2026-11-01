@@ -6,7 +6,7 @@ import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
 import { CatalogToolbar } from "@/components/CatalogToolbar";
 import { BfButton } from "@/components/bifrost/BfButton";
 import { BfChip } from "@/components/bifrost/BfChip";
-import { BfDataTable, type BfDataColumn } from "@/components/bifrost/BfDataTable";
+import { BfDataTable, type BfDataColumn, type BfDataTableSort } from "@/components/bifrost/BfDataTable";
 import { useTableInvalidation } from "@/lib/table-realtime";
 import { useOrgNameMap } from "@/components/layout/useOrgNameMap";
 import { relatedRecordEntry } from "@/lib/catalog";
@@ -116,11 +116,12 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
   const organizationNames = useOrgNameMap();
   const auditReady = !scopeLoading && !scopeError;
   const scope = global && mode.kind !== "fixed" ? "" : organizationId;
+  const [sort, setSort] = useState<BfDataTableSort>({ columnId: "when", direction: "descending" });
   const columns: Array<BfDataColumn<Row>> = [
-    { id: "event", header: "Activity", accessor: (row) => <AuditActivity row={row} organizationName={global ? organizationLabel(row, organizationNames) : undefined} />, width: global ? "40%" : "55%" },
+    { id: "event", header: "Activity", accessor: (row) => <AuditActivity row={row} organizationName={global ? organizationLabel(row, organizationNames) : undefined} />, sortable: true, sortValue: (row) => asText(row.event_type, ""), width: global ? "40%" : "55%" },
     ...(global ? [{ id: "organization", header: "Organization", accessor: (row: Row) => organizationLabel(row, organizationNames), width: "20%", className: "audit-secondary-column" }] : []),
     { id: "actor", header: "Actor", accessor: (row) => { const { label, Icon } = actorPresentation(row); return <span className="audit-actor"><Icon size={14} aria-hidden="true" />{label}</span>; }, width: "20%", className: "audit-secondary-column" },
-    { id: "when", header: "Occurred", accessor: (row) => <time dateTime={asText(row.occurred_at, "")}>{timeLabel(row.occurred_at)}</time>, width: global ? "20%" : "25%", className: "audit-secondary-column" },
+    { id: "when", header: "Occurred", accessor: (row) => <time dateTime={asText(row.occurred_at, "")}>{timeLabel(row.occurred_at)}</time>, sortable: true, sortValue: (row) => asText(row.occurred_at, ""), width: global ? "20%" : "25%", className: "audit-secondary-column" },
   ];
   const [search, setSearch] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -148,7 +149,7 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
     }
     setState((current) => ({ ...current, loading: true, error: null }));
     tables
-      .query("docs-audit-events", { where: { ...(scope ? { organization_id: scope } : {}), ...(search.trim() ? { event_type: eventFilter(search) } : {}) }, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, order_by: "occurred_at", order_dir: "desc" })
+      .query("docs-audit-events", { where: { ...(scope ? { organization_id: scope } : {}), ...(search.trim() ? { event_type: eventFilter(search) } : {}) }, limit: PAGE_SIZE, offset: (page - 1) * PAGE_SIZE, order_by: sort.columnId === "event" ? "event_type" : "occurred_at", order_dir: sort.direction === "ascending" ? "asc" : "desc" })
       .then((result) => {
         if (!active) return;
         setTableId(typeof result.table_id === "string" ? result.table_id : null); setTableScope(scopeKey);
@@ -166,7 +167,7 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
     return () => {
       active = false;
     };
-  }, [page, scope, search, refresh, scopeKey, auditReady, scopeLoading]);
+  }, [page, scope, search, refresh, scopeKey, auditReady, scopeLoading, sort]);
   useTableInvalidation(auditReady && tableScope === scopeKey ? tableId : null, scope || null, () => setRefresh((value) => value + 1), () => { setTableId(null); setTableScope(""); setState({ rows: [], total: 0, loading: false, error: null }); });
 
   return (
@@ -191,6 +192,8 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
           loading={scopeLoading || (state.loading && !state.rows.length)}
           emptyState={search.trim() ? { title: "No matching audit events", description: "Try another event or clear the filter." } : { title: "No audit events yet", description: "Migration runs and record changes will appear here." }}
           pagination={{ page, pageSize: PAGE_SIZE, total: state.total, onPageChange: setPage }}
+          sort={sort}
+          onSortChange={(next) => { setSort(next); setPage(1); }}
         />
       )}
     </div>
