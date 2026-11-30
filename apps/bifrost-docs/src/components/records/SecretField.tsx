@@ -19,7 +19,7 @@ async function copyThenClear(value: string) {
 }
 
 /** Masked password with audited reveal, copy (clipboard cleared after 30 s) and a live one-time code. */
-export function SecretField({ passwordId, hasPassword, hasTotp, canEdit, compact = false, onChanged }: { passwordId: string; hasPassword: boolean; hasTotp: boolean; canEdit: boolean; compact?: boolean; onChanged?: () => void }) {
+export function SecretField({ passwordId, hasPassword, hasTotp, itglueOtp = false, canEdit, compact = false, onChanged }: { passwordId: string; hasPassword: boolean; hasTotp: boolean; itglueOtp?: boolean; canEdit: boolean; compact?: boolean; onChanged?: () => void }) {
   const reveal = useWorkflowMutation<{ password?: string; notes?: string; otp_code?: string; expires_in?: number }>(REVEAL_SECRET);
   const [secret, setSecret] = useState<{ password: string; notes: string } | null>(null);
   const [otp, setOtp] = useState<{ code: string; until: number } | null>(null);
@@ -78,6 +78,7 @@ export function SecretField({ passwordId, hasPassword, hasTotp, canEdit, compact
           : <button type="button" className="secret-field__button" onClick={() => void showOtp()} disabled={busy !== ""} aria-label="Show one-time code">{busy === "otp" ? <Loader2 className="spin" size={14} /> : <ShieldCheck size={14} />}<span>Show code</span></button>}
       </span>
     </div>}
+    {!hasTotp && itglueOtp && <p className="secret-field__hint">This login uses a one-time code in IT Glue, but IT Glue doesn’t export the seed. {canEdit ? "Add it with Change password when you re-enroll the authenticator." : "Ask an editor to add it."}</p>}
     {secret?.notes && <div className="secret-field__notes"><span className="secret-field__label">Notes</span><p>{secret.notes}</p></div>}
     {error && <p role="alert" className="secret-field__error">{error}</p>}
     {canEdit && !compact && <button type="button" className="secret-field__link" onClick={() => setEditing(true)}><Pencil size={13} aria-hidden="true" />{hasPassword ? "Change password" : "Set password"}</button>}

@@ -1644,7 +1644,9 @@ async def password_secret_columns(target_org_id: str, destination_id: str, hydra
     return {
         **sealed,
         "has_password": bool(payload["password"]),
-        "has_totp": bool(payload["otp_secret"]) or bool(attr(attrs, "otp_enabled", default=False)),
+        "has_totp": bool(payload["otp_secret"]),
+        # IT Glue's API never returns OTP seeds; flag logins that need re-enrollment.
+        "itglue_otp_enabled": bool(attr(attrs, "otp_enabled", default=False)),
         "has_notes": bool(payload["notes"]),
     }
 

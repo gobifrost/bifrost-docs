@@ -1405,7 +1405,7 @@ async def test_password_secret_columns_encrypt_value_notes_and_seed(monkeypatch)
     monkeypatch.setattr(migration, "load_keyring", load)
     hydrated = {"id": "7", "attributes": {"password": "s3cret", "notes": "door 4", "otp-enabled": True, "otp-secret": "GEZDGNBV"}}
     columns = await migration.password_secret_columns("org-a", "dest-1", hydrated)
-    assert columns["has_password"] and columns["has_totp"] and columns["has_notes"]
+    assert columns["has_password"] and columns["has_totp"] and columns["has_notes"] and columns["itglue_otp_enabled"]
     assert "s3cret" not in str(columns) and "door 4" not in str(columns)
     assert docs_secrets.decrypt_with(keyring, "org-a", "docs-passwords", "dest-1", columns) == {"password": "s3cret", "notes": "door 4", "otp_secret": "GEZDGNBV"}
 

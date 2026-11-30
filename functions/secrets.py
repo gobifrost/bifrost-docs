@@ -145,7 +145,7 @@ async def docs_secrets_backfill(after_id: str = "", budget_seconds: int = 240, f
                 stats["with_otp"] += int(bool(payload["otp_secret"]))
                 stats["otp_enabled_without_seed"] += int(otp_enabled and not payload["otp_secret"])
                 sealed = encrypt_with(keyring, organization_id, PASSWORDS_TABLE, str(row.id), payload)
-                await tables.update(PASSWORDS_TABLE, str(row.id), {**sealed, "has_password": bool(payload["password"]), "has_totp": bool(payload["otp_secret"]) or otp_enabled, "has_notes": bool(payload["notes"])}, scope=organization_id)
+                await tables.update(PASSWORDS_TABLE, str(row.id), {**sealed, "has_password": bool(payload["password"]), "has_totp": bool(payload["otp_secret"]), "itglue_otp_enabled": otp_enabled, "has_notes": bool(payload["notes"])}, scope=organization_id)
                 stats["encrypted"] += 1
             if len(rows) < 100:
                 return {"done": True, "next_after_id": None, **stats}

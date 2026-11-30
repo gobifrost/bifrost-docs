@@ -815,7 +815,7 @@ function FlexibleAssetSheet({ row, organizationId, canManage }: { row: Row; orga
   return <>
     {sections.filter(section => section.rows.length).map((section, index) => <PropertySection key={`${section.title}-${index}`} title={section.title} icon={index === 0 ? Layers : undefined} rows={section.rows} />)}
     {!Object.keys(traits).length && <PropertySection title="Details" icon={Layers}><p className="record-section__empty">This asset has no recorded fields.</p></PropertySection>}
-    {embedded.rows.length > 0 && <PropertySection title="Passwords" icon={KeyRound} rows={embedded.rows.map(item => ({ label: asText(item.name, "Password"), wide: true, value: <span className="record-embedded-secret">{item.username ? <span className="record-prop__mono">{String(item.username)}</span> : null}<SecretField compact passwordId={item.id} hasPassword={Boolean(item.has_password || item.secret_ciphertext)} hasTotp={Boolean(item.has_totp)} canEdit={canManage} onChanged={() => setPasswordRefresh(value => value + 1)} /></span> }))} />}
+    {embedded.rows.length > 0 && <PropertySection title="Passwords" icon={KeyRound} rows={embedded.rows.map(item => ({ label: asText(item.name, "Password"), wide: true, value: <span className="record-embedded-secret">{item.username ? <span className="record-prop__mono">{String(item.username)}</span> : null}<SecretField compact passwordId={item.id} hasPassword={Boolean(item.has_password || item.secret_ciphertext)} hasTotp={Boolean(item.has_totp)} itglueOtp={Boolean(item.itglue_otp_enabled)} canEdit={canManage} onChanged={() => setPasswordRefresh(value => value + 1)} /></span> }))} />}
     {protectedCount > 0 && !embedded.loading && embedded.rows.length === 0 && <div className="record-callout" role="note"><span><strong>{protectedCount} protected field{protectedCount === 1 ? "" : "s"} not yet available</strong>Their values arrive with the next IT Glue sync.</span></div>}
   </>;
 }
@@ -844,7 +844,7 @@ function Metadata({ entry, row, heading, canManage = false, onChanged }: { entry
       { label: "Category", value: row.category_name },
       { label: "Folder", value: <FolderReference key={`${viewerId}:${row.folder_id}:${row.organization_id}`} kind="password-folders" folderId={row.folder_id} organizationId={row.organization_id} /> },
     ]}>
-      <div className="record-secret"><span className="record-secret__label">Password</span><SecretField passwordId={row.id} hasPassword={Boolean(row.has_password || row.secret_ciphertext)} hasTotp={Boolean(row.has_totp)} canEdit={canManage} onChanged={onChanged} />{sourceHref ? <a className="record-prop__link record-secret__source" href={sourceHref} target="_blank" rel="noreferrer">Open in IT Glue<ExternalLink size={12} aria-hidden="true" /></a> : null}</div>
+      <div className="record-secret"><span className="record-secret__label">Password</span><SecretField passwordId={row.id} hasPassword={Boolean(row.has_password || row.secret_ciphertext)} hasTotp={Boolean(row.has_totp)} itglueOtp={Boolean(row.itglue_otp_enabled)} canEdit={canManage} onChanged={onChanged} />{sourceHref ? <a className="record-prop__link record-secret__source" href={sourceHref} target="_blank" rel="noreferrer">Open in IT Glue<ExternalLink size={12} aria-hidden="true" /></a> : null}</div>
     </PropertySection>
     <RecordNotes row={row} />
   </>;

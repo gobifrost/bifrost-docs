@@ -877,6 +877,10 @@ tables:
         type: string
       - name: raw
         type: json
+      - name: has_notes
+        type: bool
+      - name: itglue_otp_enabled
+        type: bool
     policies:
     - name: platform_admin_bypass
       description: Platform administrators may recover and administer Bifrost Docs data.
