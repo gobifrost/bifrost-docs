@@ -495,3 +495,18 @@ dd { margin: 7px 0 0; overflow-wrap: anywhere; }
 .editor-grid > :has(textarea) { grid-column: 1 / -1; }
 .editor-grid textarea { min-height: 120px; }
 @media (max-width: 480px) { [data-slot="dialog-title"], .bds-dialog header h3 { font-size: 20px; line-height: 1.25; } }
+
+/* Table pages follow the platform DataTable pattern: the page fills the main region,
+   headings and filters keep their height, and .docs-table-region takes what remains.
+   The table inside scrolls itself (see BfDataTable.css). Every wrapper between main and
+   the page passes the height down. On viewports too short for a usable table, the region
+   keeps a minimum height and main scrolls instead. */
+.docs-shell__main:has(.docs-page--table) { display: flex; flex-direction: column; padding-bottom: 24px; }
+.docs-shell__main :has(.docs-page--table):not(.document-workspace) { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+.document-workspace:has(.docs-page--table) { flex: 1 1 auto; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+.document-workspace:has(.docs-page--table) > .document-workspace__content { display: flex; flex-direction: column; min-height: 0; padding-bottom: 24px; }
+.docs-page.docs-page--table { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+.docs-page--table > * { flex: none; }
+.docs-page--table > .docs-table-region { display: flex; flex: 1 1 auto; flex-direction: column; gap: 12px; min-width: 0; min-height: min(22rem, 60dvh); }
+.docs-table-region > * { flex: none; }
+.docs-table-region > .bds-data-table { flex: 0 1 auto; }

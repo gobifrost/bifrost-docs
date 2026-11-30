@@ -171,7 +171,7 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
   useTableInvalidation(auditReady && tableScope === scopeKey ? tableId : null, scope || null, () => setRefresh((value) => value + 1), () => { setTableId(null); setTableScope(""); setState({ rows: [], total: 0, loading: false, error: null }); });
 
   return (
-    <div className="docs-page">
+    <div className="docs-page docs-page--table">
       <section className="page-heading">
         <div>
           <h1>{global ? "Global audit trail" : "Audit trail"}</h1>
@@ -182,7 +182,7 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
       {scopeError || state.error ? (
         <BfAlert tone="danger" title="Audit trail could not load">{scopeError || state.error?.message}<BfButton variant="secondary" onClick={() => scopeError ? retryScope() : setRefresh((value) => value + 1)}>Retry</BfButton></BfAlert>
       ) : (
-        <BfDataTable
+        <div className="docs-table-region"><BfDataTable
           rows={auditReady ? state.rows : []}
           columns={columns}
           getRowId={(row) => row.id}
@@ -194,7 +194,7 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
           pagination={{ page, pageSize: PAGE_SIZE, total: state.total, onPageChange: setPage }}
           sort={sort}
           onSortChange={(next) => { setSort(next); setPage(1); }}
-        />
+        /></div>
       )}
     </div>
   );
