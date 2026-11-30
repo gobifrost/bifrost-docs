@@ -60,19 +60,36 @@ def parse_keyring(raw: Any) -> tuple[int, dict[int, bytes]]:
     return current, keys
 
 
+# The SDK treats scope=None as "the caller's organization"; the keyring must be
+# global so every customer organization's reveal can read it.
+KEY_SCOPE = "global"
+
+
 async def load_keyring() -> tuple[int, dict[int, bytes]]:
-    return parse_keyring(await config.get(KEY_CONFIG, scope=None))
+    return parse_keyring(await config.get(KEY_CONFIG, scope=KEY_SCOPE))
 
 
 async def initialize_keyring() -> dict[str, Any]:
-    """Create the first key once; never overwrite an existing keyring."""
-    existing = await config.get(KEY_CONFIG, scope=None)
+    """Create the first key once; never overwrite an existing keyring.
+
+    A keyring stored by an earlier release under the caller's organization is
+    moved to global scope unchanged, so existing ciphertext stays readable.
+    """
+    existing = await config.get(KEY_CONFIG, scope=KEY_SCOPE)
     if existing:
         current, keys = parse_keyring(existing)
-        return {"created": False, "current_key_version": current, "key_versions": sorted(keys)}
+        return {"created": False, "moved": False, "current_key_version": current, "key_versions": sorted(keys)}
+    legacy = await config.get(KEY_CONFIG)
+    if legacy:
+        current, keys = parse_keyring(legacy)
+        await config.set(KEY_CONFIG, legacy if isinstance(legacy, str) else json.dumps(legacy), is_secret=True, scope=KEY_SCOPE)
+        if parse_keyring(await config.get(KEY_CONFIG, scope=KEY_SCOPE)) != (current, keys):
+            raise UserError("The Docs secret keyring could not be moved to global scope")
+        await config.delete(KEY_CONFIG)
+        return {"created": False, "moved": True, "current_key_version": current, "key_versions": sorted(keys)}
     keyring = {"current": 1, "keys": {"1": _b64(AESGCM.generate_key(bit_length=256))}}
-    await config.set(KEY_CONFIG, json.dumps(keyring), is_secret=True, scope=None)
-    return {"created": True, "current_key_version": 1, "key_versions": [1]}
+    await config.set(KEY_CONFIG, json.dumps(keyring), is_secret=True, scope=KEY_SCOPE)
+    return {"created": True, "moved": False, "current_key_version": 1, "key_versions": [1]}
 
 
 def encrypt_with(keyring: tuple[int, dict[int, bytes]], organization_id: str, table: str, row_id: str, payload: dict[str, Any]) -> dict[str, Any]:

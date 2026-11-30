@@ -10,13 +10,15 @@ class _Config:
     def __init__(self):
         self.values = {}
 
-    async def get(self, key, default=None, scope="unset"):
-        assert scope is None
-        return self.values.get(key, default)
+    async def get(self, key, default=None, scope="org"):
+        return self.values.get((key, scope), default)
 
-    async def set(self, key, value, is_secret=False, scope="unset"):
-        assert scope is None and is_secret is True
-        self.values[key] = value
+    async def set(self, key, value, is_secret=False, scope="org"):
+        assert is_secret is True
+        self.values[(key, scope)] = value
+
+    async def delete(self, key, scope="org"):
+        return self.values.pop((key, scope), None) is not None
 
 
 def test_keyring_is_created_once_and_round_trips_bound_ciphertext(monkeypatch):
@@ -58,3 +60,14 @@ def test_totp_matches_rfc6238_vector():
     assert docs_secrets.totp_code(seed, at=59, digits=8) == ("94287082", 1)
     code, remaining = docs_secrets.totp_code(seed.lower(), at=1111111109, digits=8)
     assert code == "07081804" and 0 < remaining <= 30
+
+
+def test_a_keyring_saved_under_the_callers_organization_moves_to_global(monkeypatch):
+    fake = _Config()
+    monkeypatch.setattr(docs_secrets, "config", fake)
+    legacy = json.dumps({"current": 1, "keys": {"1": "a2" * 0 + __import__("base64").b64encode(b"z" * 32).decode()}})
+    fake.values[(docs_secrets.KEY_CONFIG, "org")] = legacy
+    result = asyncio.run(docs_secrets.initialize_keyring())
+    assert result["moved"] is True
+    assert fake.values == {(docs_secrets.KEY_CONFIG, "global"): legacy}
+    assert asyncio.run(docs_secrets.load_keyring())[1][1] == b"z" * 32

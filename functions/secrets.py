@@ -154,4 +154,4 @@ async def docs_secrets_backfill(after_id: str = "", budget_seconds: int = 240, f
     finally:
         for client in clients.values():
             if client is not None:
-                await client.aclose()
+                await client.__aexit__(None, None, None)
