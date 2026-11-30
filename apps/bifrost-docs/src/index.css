@@ -513,3 +513,14 @@ dd { margin: 7px 0 0; overflow-wrap: anywhere; }
 .docs-table-region > .bds-data-table { flex: 0 1 auto; }
 /* The region already sizes the table to the remaining viewport; let flex, not the default cap, bound it. */
 .docs-page--table > .docs-table-region .bds-data-table__scroller { --bds-data-table-max-height: none; }
+
+/* Tailwind's preflight removes list markers; restore them for authored and migrated document content. */
+:is(.rich-content, .ProseMirror) ul { list-style-type: disc; }
+:is(.rich-content, .ProseMirror) ul ul { list-style-type: circle; }
+:is(.rich-content, .ProseMirror) ul ul ul { list-style-type: square; }
+:is(.rich-content, .ProseMirror) ol { list-style-type: decimal; }
+:is(.rich-content, .ProseMirror) ol[type="a" s] { list-style-type: lower-alpha; }
+:is(.rich-content, .ProseMirror) ol[type="A" s] { list-style-type: upper-alpha; }
+:is(.rich-content, .ProseMirror) ol[type="i" s] { list-style-type: lower-roman; }
+:is(.rich-content, .ProseMirror) ol[type="I" s] { list-style-type: upper-roman; }
+:is(.rich-content, .ProseMirror) li > p { margin-top: 0; margin-bottom: 4px; }

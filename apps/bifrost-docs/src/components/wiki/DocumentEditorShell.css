@@ -15,6 +15,8 @@
 .wiki-editor__surface .rich-toolbar { position: sticky; top: 53px; z-index: 10; margin: 0 0 8px; border: 1px solid var(--bf-line); border-radius: 10px; background: var(--bf-paper); box-shadow: 0 6px 16px -14px color-mix(in srgb, var(--bf-ink) 50%, transparent); }
 .wiki-editor__surface .ProseMirror { min-height: 50vh; padding: 8px 0 80px; color: var(--bf-ink); font-size: 15.5px; line-height: 1.72; }
 .wiki-editor__surface .ProseMirror p { margin: 0 0 14px; }
+.wiki-editor__surface .ProseMirror ul, .wiki-editor__surface .ProseMirror ol { margin: 0 0 14px; padding-left: 1.5em; }
+.wiki-editor__surface .ProseMirror li { margin: 4px 0; }
 .wiki-editor__surface .ProseMirror h1, .wiki-editor__surface .ProseMirror h2, .wiki-editor__surface .ProseMirror h3 { margin: 30px 0 10px; font-weight: 650; letter-spacing: -0.012em; }
 .wiki-editor__surface .ProseMirror h2 { padding-bottom: 6px; border-bottom: 1px solid var(--bf-line); }
 .wiki-editor__surface .ProseMirror img { max-width: 100%; border: 1px solid var(--bf-line); border-radius: 8px; }
