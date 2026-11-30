@@ -33,12 +33,26 @@ Version `0.1.0` is the migration foundation and control-plane slice. It includes
 - an agent-first native-document draft/revise/publish flow with no migration actions;
 - architecture, parity, cutover, rollback, and acceptance artifacts.
 
-An isolated debug deployment has passed synthetic API migration and browser
-attachment round trips, but this is not a production-readiness claim. A confirmed
-Bifrost core table-policy bypass currently permits an Editor to move an owned row
-across tenant organizations. Keep the app isolated until the platform authorizes
-both old and proposed rows on writes, the role matrix is rerun, and the real
-IT Glue, scale, backup-restore, and customer-acceptance gates in `docs/` are met.
+Version `0.2.0` adds the go-live review: a wiki-style Documents experience
+(tree navigator, folder index, reader with outline, in-place editor), redesigned
+record pages, and a security hardening pass. See
+[the 30 November go-live review](docs/GO_LIVE_REVIEW_20261130.md) for evidence.
+
+### Security model
+
+- Browser code reads and writes tables and files directly, so the row and file
+  policies in `.bifrost/` are the boundary for those calls. The platform checks
+  updates against both the stored row and the proposed row, so a row cannot be
+  moved into another organization.
+- Solution workflows run with Full Access and bypass those policies. Every
+  workflow therefore scopes the organization itself, and any workflow that can
+  touch a `restricted` row calls `modules/docs_access.py`, which resolves the
+  caller's `Bifrost Docs Administrator` membership from the role directory.
+- Customer Editors may write files only beneath `<org>/bifrost/` (native
+  authoring); IT Glue-owned files are migration-managed. File-grant rows are
+  created only by `docs_ensure_file_grant`.
+- Stored IT Glue payloads (`raw`) exclude embedded `_included` records, and
+  relationship payloads keep identifiers only.
 
 ## Install prerequisites
 

@@ -301,23 +301,25 @@ function RecordEditor({ entry, row, onClose, onSaved }: { entry: CatalogEntry; r
   return <BfDialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }} title={`Edit ${entry.singular.toLowerCase()}`} description={asText(row.name, "")} footer={<><BfButton variant="secondary" disabled={saving} onClick={onClose}>Cancel</BfButton><BfButton disabled={saving} icon={saving ? <Loader2 className="spin" size={15} /> : <CheckCircle2 size={15} />} onClick={save}>{saving ? "Saving" : "Save changes"}</BfButton></>}><div className="editor-form">{warning && <BfAlert tone="warning" title="Source-mapped record">{warning}</BfAlert>}<EditorFields entry={entry} values={values} organizationId={asText(row.organization_id, "")} documentId={row.id} restricted={Boolean(row.restricted)} onChange={(changes) => setValues((current) => ({ ...current, ...changes }))} onAssetValidationChange={setAssetErrors} />{error && <BfAlert tone="danger" title="Could not save">{error}</BfAlert>}</div></BfDialog>;
 }
 function CreateRecordDialog({ entry, initialAssetTypeId = "", onClose, onCreated }: { entry: CatalogEntry; initialAssetTypeId?: string; onClose: () => void; onCreated: (id: string) => void }) {
-  const target = useCreationOrganization(); const { orgId: scopedCreationOrg } = useParams<{ orgId: string }>(); const [values, setValues] = useState<EditValues>(() => ({ ...initialValues({ id: "" }), type: initialAssetTypeId })); const [error, setError] = useState(""); const [assetErrors, setAssetErrors] = useState<Record<string, string>>({}); const [saving, setSaving] = useState(false);
+  const target = useCreationOrganization(); const { orgId: scopedCreationOrg } = useParams<{ orgId: string }>(); const creationOrganizationId = scopedCreationOrg || target.organizationId; const [values, setValues] = useState<EditValues>(() => ({ ...initialValues({ id: "" }), type: initialAssetTypeId })); const [error, setError] = useState(""); const [assetErrors, setAssetErrors] = useState<Record<string, string>>({}); const [saving, setSaving] = useState(false);
   async function create() {
     if (!values.name.trim()) { setError("A name is required."); return; }
     if (entry.kind === "flexible-assets" && !values.type.trim()) { setError("A flexible asset type is required."); return; }
     if (entry.kind === "flexible-assets" && Object.keys(assetErrors).length) { setError("Complete the required asset fields before creating the record."); return; }
-    if (!target.organizationId) { setError("Choose a Bifrost organization for this record."); return; }
+    if (!creationOrganizationId) { setError("Choose a Bifrost organization for this record."); return; }
     setSaving(true); setError("");
     try {
-      const record = await tables.insert(entry.table, { organization_id: target.organizationId, source_system: "bifrost", source_id: crypto.randomUUID(), source_updated_at: new Date().toISOString(), archived: false, restricted: false, ...editablePayload(entry, values) });
+      const record = await tables.insert(entry.table, { organization_id: creationOrganizationId, source_system: "bifrost", source_id: crypto.randomUUID(), source_updated_at: new Date().toISOString(), archived: false, restricted: false, ...editablePayload(entry, values) });
       onCreated(record.id);
     } catch (createError) { setError(isDenied(createError) ? "Your Bifrost role cannot create this record type." : errorText(createError)); } finally { setSaving(false); }
   }
-  return <BfDialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }} title={`New ${entry.singular.toLowerCase()}`} description={target.selected?.name ? `Adds it to ${target.selected.name}. Attachments and related items can be added after it is created.` : "Choose the organization that should own it."} footer={<><BfButton variant="secondary" disabled={saving} onClick={onClose}>Cancel</BfButton><BfButton disabled={saving || !target.organizationId} icon={saving ? <Loader2 className="spin" size={15} /> : <Plus size={15} />} onClick={create}>{saving ? "Creating…" : `Create ${entry.singular.toLowerCase()}`}</BfButton></>}><div className="editor-form">{!scopedCreationOrg && <CreationOrganizationField target={target} />}<EditorFields entry={entry} values={values} organizationId={target.organizationId} onChange={(changes) => setValues((current) => ({ ...current, ...changes }))} onAssetValidationChange={setAssetErrors} />{error && <BfAlert tone="danger" title="Could not create">{error}</BfAlert>}</div></BfDialog>;
+  return <BfDialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }} title={`New ${entry.singular.toLowerCase()}`} description={target.selected?.name ? `Adds it to ${target.selected.name}. Attachments and related items can be added after it is created.` : "Choose the organization that should own it."} footer={<><BfButton variant="secondary" disabled={saving} onClick={onClose}>Cancel</BfButton><BfButton disabled={saving || !creationOrganizationId} icon={saving ? <Loader2 className="spin" size={15} /> : <Plus size={15} />} onClick={create}>{saving ? "Creating…" : `Create ${entry.singular.toLowerCase()}`}</BfButton></>}><div className="editor-form">{!scopedCreationOrg && <CreationOrganizationField target={target} />}<EditorFields entry={entry} values={values} organizationId={creationOrganizationId} onChange={(changes) => setValues((current) => ({ ...current, ...changes }))} onAssetValidationChange={setAssetErrors} />{error && <BfAlert tone="danger" title="Could not create">{error}</BfAlert>}</div></BfDialog>;
 }
 function NewDocument() {
   const target = useCreationOrganization();
   const { orgId } = useParams<{ orgId: string }>();
+  // An org-scoped route is authoritative; the shared selection can briefly reset during a session refresh.
+  const draftOrganizationId = orgId ? decodeURIComponent(orgId) : target.organizationId;
   const navigate = useNavigate();
   const create = useWorkflowMutation<{ document_id: string }>("functions/authoring.py::docs_create_draft");
   const updateDraft = useWorkflowMutation("functions/authoring.py::docs_update_draft");
@@ -340,27 +342,27 @@ function NewDocument() {
     const attachmentId = pendingReference.slice("bifrost-pending:".length);
     const fileName = safeAttachmentFileName(file.name);
     const location = attachmentLocation(false);
-    const path = nativeAttachmentPath(target.organizationId, documentId, attachmentId, fileName);
+    const path = nativeAttachmentPath(draftOrganizationId, documentId, attachmentId, fileName);
     let uploaded = false;
     try {
-      await ensureGrant.mutate({ organization_id: target.organizationId });
-      await files.upload(path, file, { location, scope: target.organizationId, contentType: file.type || "application/octet-stream" });
+      await ensureGrant.mutate({ organization_id: draftOrganizationId });
+      await files.upload(path, file, { location, scope: draftOrganizationId, contentType: file.type || "application/octet-stream" });
       uploaded = true;
       await registerAttachment.mutate({ parent_document_id: documentId, storage_path: path, file_name: fileName, content_type: file.type || "application/octet-stream", size_bytes: file.size });
     } catch (uploadError) {
-      if (uploaded) await files.delete(path, { location, scope: target.organizationId }).catch(() => undefined);
+      if (uploaded) await files.delete(path, { location, scope: draftOrganizationId }).catch(() => undefined);
       throw uploadError;
     }
     return { attachmentId, reference: `bifrost-attachment:${attachmentId}` };
   }
   async function saveDraft() {
     if (!title.trim() || !content.trim()) { setError("A title and content are required."); return; }
-    if (!target.organizationId) { setError("Choose a Bifrost organization for this draft."); return; }
+    if (!draftOrganizationId) { setError("Choose a Bifrost organization for this draft."); return; }
     setError("");
     let documentId = "";
     const uploadedAttachmentIds: string[] = [];
     try {
-      const result = await create.mutate({ organization_id: target.organizationId, title, content: draftContentWithoutPendingImages(content), folder_id: folderId.trim() || null });
+      const result = await create.mutate({ organization_id: draftOrganizationId, title, content: draftContentWithoutPendingImages(content), folder_id: folderId.trim() || null });
       documentId = result.document_id;
       const resolvedReferences = new Map<string, string>();
       for (const [pendingReference, file] of pendingImages.current) {
@@ -370,7 +372,7 @@ function NewDocument() {
       }
       if (resolvedReferences.size) await updateDraft.mutate({ document_id: documentId, title, content: resolvePendingImageRefs(content, resolvedReferences) });
       pendingImages.current.clear();
-      navigate(recordPath("documents", documentId, orgId ?? target.organizationId), { replace: true });
+      navigate(recordPath("documents", documentId, orgId ?? draftOrganizationId), { replace: true });
     } catch (createError) {
       await Promise.all(uploadedAttachmentIds.map((attachmentId) => deleteAttachment.mutate({ attachment_id: attachmentId }).catch(() => undefined)));
       setError(documentId ? "The draft was created without its staged images. Open it to continue editing, then try those images again." : errorText(createError));
@@ -378,10 +380,10 @@ function NewDocument() {
   }
   const creating = create.loading || updateDraft.loading || ensureGrant.loading || registerAttachment.loading;
   const dirty = Boolean(title.trim() || content.replace(/<[^>]*>/g, "").trim());
-  return <DocumentEditorShell heading="New draft" title={title} onTitleChange={setTitle} dirty={dirty} saving={creating} saveLabel="Create draft" onSave={() => void saveDraft()} onCancel={() => { const destination = catalogPath("documents", orgId ?? target.organizationId); navigate(folderId ? `${destination}${destination.includes("?") ? "&" : "?"}folder=${encodeURIComponent(folderId)}` : destination); }}
+  return <DocumentEditorShell heading="New draft" title={title} onTitleChange={setTitle} dirty={dirty} saving={creating} saveLabel="Create draft" onSave={() => void saveDraft()} onCancel={() => { const destination = catalogPath("documents", orgId ?? draftOrganizationId); navigate(folderId ? `${destination}${destination.includes("?") ? "&" : "?"}folder=${encodeURIComponent(folderId)}` : destination); }}
     notices={<>{!orgId && <CreationOrganizationField target={target} />}<p className="wiki-editor__note">Drafts stay inside {target.selected?.name || "the selected organization"} until a Bifrost Docs Administrator publishes them.</p>{error && <BfAlert tone="danger" title="Could not create draft">{error}</BfAlert>}</>}
-    properties={<DocumentFolderField organizationId={target.organizationId} value={folderId} onValueChange={setFolderId} label="Folder" />}
-    editor={<RichEditor label="Document content" value={content} onChange={setContent} onImageUpload={stageImage} organizationId={target.organizationId} placeholder="Start writing, or paste from Word…" />} />;
+    properties={<DocumentFolderField organizationId={draftOrganizationId} value={folderId} onValueChange={setFolderId} label="Folder" />}
+    editor={<RichEditor label="Document content" value={content} onChange={setContent} onImageUpload={stageImage} organizationId={draftOrganizationId} placeholder="Start writing, or paste from Word…" />} />;
 }
 
 type BulkArchiveResult = {
