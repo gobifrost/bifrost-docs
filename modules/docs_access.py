@@ -117,14 +117,12 @@ async def allowed_types(organization_id: str) -> set[str] | None:
         if len(batch) < 500:
             break
         offset += len(batch)
-    role_names = {str(_field(row.data, "principal_id")) for row in rows if _field(row.data, "principal_kind") == "role"}
-    member_of = await _member_roles(user_id, role_names) if role_names else set()
     granted: set[str] = set()
     for row in rows:
         data = row.data if isinstance(row.data, dict) else {}
         kind = data.get("principal_kind")
         principal = str(data.get("principal_id") or "")
-        if kind == "organization" or (kind == "user" and principal == user_id) or (kind == "role" and principal in member_of):
+        if kind == "organization" or (kind == "user" and principal == user_id):
             granted.add(str(data.get("type_key") or ""))
     granted.discard("")
     return granted

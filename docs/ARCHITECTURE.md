@@ -71,8 +71,9 @@ password seeds are stored here, encrypted:
 
 Mirrors IT Glue's group asset-type permissions. `docs-type-grants` rows grant record
 types (`documents`, `passwords`, `configurations`, `locations`,
-`flexible-assets:*`, or a custom asset type ID) to everyone in an organization, to a
-Bifrost role, or to one user; grants are unioned. Provider staff see every type.
+`flexible-assets:*`, or a custom asset type ID) to everyone in an organization or to
+one user; grants are unioned. (Policy claims cannot compare a row to the caller's
+role list, so role-based grants would need materialized per-user rows.) Provider staff see every type.
 Table policies enforce grants through the `docs_allowed_types` claim; workflows use
 `modules/docs_access.allowed_types`. Manage them in Settings → Access;
 `docs_seed_access_defaults` gives organizations without a default

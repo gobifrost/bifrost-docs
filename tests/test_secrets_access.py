@@ -126,4 +126,4 @@ def test_set_access_replaces_a_principals_types_and_rejects_unknown_types(monkey
     asyncio.run(access.docs_set_access("org-a", "user", "u-9", ["documents", "flexible-assets:*"], "Pat"))
     assert sorted(value["type_key"] for value in rows.values()) == ["documents", "flexible-assets:*"]
     with pytest.raises(access.UserError, match="Unknown"):
-        asyncio.run(access.docs_set_access("org-a", "role", "Client staff", ["everything"]))
+        asyncio.run(access.docs_set_access("org-a", "user", "u-9", ["everything"]))

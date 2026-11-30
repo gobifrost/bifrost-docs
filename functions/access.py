@@ -1,7 +1,7 @@
 """Record-type access for Docs (the IT Glue "asset type" group permissions equivalent).
 
 Grants are rows in ``docs-type-grants``: an organization-wide default plus
-optional grants for a Bifrost role or a single user, unioned. Provider staff see
+optional grants for individual users, unioned. Provider staff see
 every type. Table policies enforce grants through the ``docs_allowed_types``
 claim; workflows use ``modules.docs_access.allowed_types``.
 """
@@ -15,7 +15,7 @@ from bifrost import UserError, context, organizations, tables, users, workflow
 from modules.docs_access import ALL_ASSETS, CORE_TYPES, DEFAULT_CUSTOMER_TYPES, GRANTS_TABLE, allowed_types, caller_is_provider, require_docs_admin
 from modules.migration_core import stable_id
 
-PRINCIPAL_KINDS = {"organization", "role", "user"}
+PRINCIPAL_KINDS = {"organization", "user"}
 
 
 def _field(item: Any, name: str) -> Any:
@@ -84,7 +84,7 @@ async def docs_set_access(organization_id: str, principal_kind: str, principal_i
     kind = str(principal_kind or "").strip()
     principal = target if kind == "organization" else str(principal_id or "").strip()
     if not target or kind not in PRINCIPAL_KINDS or not principal:
-        raise UserError("organization_id, a principal_kind of organization/role/user, and principal_id are required")
+        raise UserError("organization_id, a principal_kind of organization or user, and principal_id are required")
     keys = sorted({str(key).strip() for key in type_keys or [] if str(key).strip()})
     invalid = [key for key in keys if not _valid_type_key(key)]
     if invalid:
