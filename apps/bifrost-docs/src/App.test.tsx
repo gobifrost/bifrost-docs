@@ -184,7 +184,7 @@ describe("Bifrost Docs write access and confirmations", () => {
   it("keeps the catalog focused on records without platform-access boilerplate or duplicate descriptions", async () => {
     renderApp("/org/org-1/documents");
     expect(await screen.findByRole("heading", { level: 1, name: "All documents" })).toBeInTheDocument();
-    expect(await screen.findByText("0 documents across 0 folders")).toBeInTheDocument();
+    expect(await screen.findByText("0 documents")).toBeInTheDocument();
     expect(screen.queryByText("Tenant access is enforced by Bifrost.")).not.toBeInTheDocument();
     expect(screen.queryByText("Source documentation imported from IT Glue.")).not.toBeInTheDocument();
     expect(screen.queryByText("Runbooks, guides, and organization documentation.")).not.toBeInTheDocument();
@@ -922,7 +922,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     renderApp("/org/org-1/documents");
 
     const tree = await screen.findByRole("complementary", { name: "Document folders" });
-    expect(await screen.findByText("1 documents across 2 folders")).toBeInTheDocument();
+    expect(await screen.findByText("1 document across 2 folders")).toBeInTheDocument();
     const subfolders = screen.getByRole("list", { name: "Folders" });
     expect(within(subfolders).getByRole("listitem")).toHaveAttribute("href", "/org/org-1/documents?folder=folder-1");
     expect(within(tree).getByRole("button", { name: /^All documents/ })).toHaveAttribute("aria-current", "true");

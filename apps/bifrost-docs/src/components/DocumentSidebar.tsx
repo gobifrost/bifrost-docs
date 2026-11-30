@@ -277,7 +277,7 @@ export function DocumentSidebar({ selectedFolderId, onSelect, canWrite = false, 
     </div>
     {rows.length > 0 && !query && <div className="wiki-tree__footer">
       <button type="button" onClick={allCollapsed ? expandAll : collapseAll}>{allCollapsed ? "Expand all" : "Collapse all"}</button>
-      <span>{rows.length} folders · {documents.length} documents</span>
+      <span>{rows.length} folder{rows.length === 1 ? "" : "s"} · {documents.length} document{documents.length === 1 ? "" : "s"}</span>
     </div>}
     {moveTarget && <MoveDialog target={moveTarget} rows={rows} onClose={() => setMoveTarget(null)} onMoveFolder={move} onMoveDocument={moveDocument} />}
   </aside>;

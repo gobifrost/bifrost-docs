@@ -32,7 +32,7 @@ export function FolderOverview({ organizationId, folderId, actions, total }: { o
     <div className="folder-overview__heading"><div>
       {loadingName ? <h1><span className="folder-overview__placeholder" aria-label="Loading folder" /></h1> : <h1>{title}</h1>}
       <p>{folderId ? `${children.length ? `${children.length} folder${children.length === 1 ? "" : "s"} · ` : ""}${typeof total === "number" ? `${total} document${total === 1 ? "" : "s"} in this folder` : ""}`
-        : index?.loaded ? `${documents.length} documents across ${folders.length} folders` : "Loading documents…"}</p>
+        : index?.loaded ? [`${documents.length.toLocaleString()} document${documents.length === 1 ? "" : "s"}`, folders.length ? `${folders.length.toLocaleString()} folder${folders.length === 1 ? "" : "s"}` : ""].filter(Boolean).join(" across ") : "Loading documents…"}</p>
     </div>{actions && <div className="folder-overview__actions">{actions}</div>}</div>
     {children.length > 0 && <div className="folder-overview__grid" role="list" aria-label={folderId ? "Subfolders" : "Folders"}>
       {children.map(folder => <Link role="listitem" key={folder.id} className="folder-card" to={`${base}?folder=${encodeURIComponent(folder.id)}`}>
