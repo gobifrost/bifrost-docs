@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { tables, useWorkflowMutation } from "bifrost";
+import { tables, useWorkflowMutation } from "@/lib/data";
 import { useTableInvalidations } from "@/lib/table-realtime";
 
 export const DOCUMENT_INDEX_WORKFLOW = "functions/catalog.py::docs_document_index";
@@ -37,6 +37,20 @@ export function normalizeIndex(response: unknown): { folders: IndexedFolder[]; d
   };
 }
 
+// The last index for this viewer and organization, kept for the tab's lifetime so a
+// reload shows the tree at once while a fresh copy loads. Cleared when access is lost.
+const SNAPSHOT_KEY = "bifrost-docs-index:";
+type IndexSnapshot = { folders: IndexedFolder[]; documents: IndexedDocument[] };
+function readSnapshot(scope: string): IndexSnapshot | null {
+  try { const raw = window.sessionStorage.getItem(SNAPSHOT_KEY + scope); return raw ? normalizeIndex(JSON.parse(raw)) : null; } catch { return null; }
+}
+function writeSnapshot(scope: string, index: IndexSnapshot) {
+  try { window.sessionStorage.setItem(SNAPSHOT_KEY + scope, JSON.stringify(index)); } catch { /* optional speed-up */ }
+}
+function dropSnapshot(scope: string) {
+  try { window.sessionStorage.removeItem(SNAPSHOT_KEY + scope); } catch { /* optional speed-up */ }
+}
+
 /** Load folder and document titles once per organization through the caller-scoped index workflow. */
 export function useDocumentIndex(organizationId: string, viewerId?: string | null): DocumentIndex {
   const workflow = useWorkflowMutation(DOCUMENT_INDEX_WORKFLOW);
@@ -44,7 +58,10 @@ export function useDocumentIndex(organizationId: string, viewerId?: string | nul
   mutate.current = workflow.mutate;
   const generation = useRef(0);
   const scope = JSON.stringify([viewerId ?? null, organizationId]);
-  const [state, setState] = useState<{ scope: string; folders: IndexedFolder[]; documents: IndexedDocument[]; loading: boolean; error: string; loaded: boolean }>(() => ({ scope, folders: [], documents: [], loading: Boolean(organizationId), error: "", loaded: false }));
+  const [state, setState] = useState<{ scope: string; folders: IndexedFolder[]; documents: IndexedDocument[]; loading: boolean; error: string; loaded: boolean }>(() => {
+    const snapshot = organizationId && viewerId ? readSnapshot(scope) : null;
+    return snapshot ? { scope, ...snapshot, loading: true, error: "", loaded: true } : { scope, folders: [], documents: [], loading: Boolean(organizationId), error: "", loaded: false };
+  });
   const [tables_, setTables] = useState<{ scope: string; ids: string[] }>({ scope: "", ids: [] });
   const [subscriptionAttempt, setSubscriptionAttempt] = useState(0);
   const resubscribe = useRef(false);
@@ -52,18 +69,23 @@ export function useDocumentIndex(organizationId: string, viewerId?: string | nul
   const load = useCallback(async () => {
     const current = ++generation.current;
     if (!organizationId) { setState({ scope, folders: [], documents: [], loading: false, error: "", loaded: false }); return; }
-    setState(previous => previous.scope === scope ? { ...previous, loading: true, error: "" } : { scope, folders: [], documents: [], loading: true, error: "", loaded: false });
+    setState(previous => {
+      if (previous.scope === scope) return { ...previous, loading: true, error: "" };
+      const snapshot = viewerId ? readSnapshot(scope) : null;
+      return snapshot ? { scope, ...snapshot, loading: true, error: "", loaded: true } : { scope, folders: [], documents: [], loading: true, error: "", loaded: false };
+    });
     try {
       const response = await mutate.current({ organization_id: organizationId });
       if (current !== generation.current) return;
       const index = normalizeIndex(response);
+      if (viewerId) writeSnapshot(scope, index);
       setState({ scope, ...index, loading: false, error: "", loaded: true });
       // Access was lost earlier and a later read succeeded: subscribe again.
       if (resubscribe.current) { resubscribe.current = false; setSubscriptionAttempt(value => value + 1); }
     } catch (failure) {
       if (current === generation.current) setState(previous => ({ ...previous, scope, loading: false, error: errorText(failure) }));
     }
-  }, [organizationId, scope]);
+  }, [organizationId, scope, viewerId]);
 
   useEffect(() => { void load(); return () => { generation.current += 1; }; }, [load]);
 
@@ -81,6 +103,7 @@ export function useDocumentIndex(organizationId: string, viewerId?: string | nul
   useTableInvalidations(tableIds, organizationId || null, () => { void load(); }, () => {
     generation.current += 1; // a refresh already in flight must not repopulate the tree
     resubscribe.current = true;
+    dropSnapshot(scope);
     setTables({ scope: "", ids: [] });
     setState({ scope, folders: [], documents: [], loading: false, error: "", loaded: false });
   });

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { Link, useLocation, useMatch, useNavigate } from "react-router-dom";
 import { Check, ChevronRight, FilePlus2, FileText, Folder, FolderInput, FolderOpen, FolderPlus, BookOpen, Lock, Pencil, RefreshCw, Search, X } from "lucide-react";
-import { tables, useWorkflowMutation } from "bifrost";
+import { tables, useWorkflowMutation } from "@/lib/data";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfActionMenu } from "@/components/bifrost/BfActionMenu";
 import { BfButton } from "@/components/bifrost/BfButton";

@@ -321,69 +321,65 @@ async def docs_update_document(
 
 @workflow(
     name="docs_bulk_archive_documents",
-    description="Archive a bounded selection of native Bifrost Docs documents without changing source-owned records.",
+    description="Archive or restore a bounded selection of Bifrost Docs documents.",
     category="Bifrost Docs",
 )
-async def docs_bulk_archive_documents(document_ids: list[str]) -> dict[str, Any]:
-    """Archive native documents after validating every selected ID and tenant boundary.
+async def docs_bulk_archive_documents(document_ids: list[str], archived: bool = True) -> dict[str, Any]:
+    """Archive (or restore) documents after validating every selected ID and tenant boundary.
 
-    IT Glue-backed documents remain source-owned before cutover, so they are
-    intentionally reported as skipped rather than locally hidden or deleted.
-    This workflow does not accept password IDs or operate on password metadata.
+    Docs replaces IT Glue, so imported documents can be archived here too. Their
+    `source_updated_at` is left alone: the incremental sync only rewrites a row
+    when IT Glue reports a newer change, so a local archive holds until then.
     """
     normalized_ids = _normalize_bulk_document_ids(document_ids)
+    target = bool(archived)
     # Complete preflight before the first write. A missing or cross-tenant ID
     # must never turn a multi-select action into a partial archive.
     selected = [await _get_document(document_id) for document_id in normalized_ids]
-    await require_editor("Archiving documents")
+    await require_editor("Archiving documents" if target else "Restoring documents")
     if any(not is_unrestricted(data) for _, data, _ in selected) and not await caller_is_docs_admin():
         raise UserError("The selection includes restricted documents, which require Bifrost Docs Administrator access")
-    archived_document_ids: list[str] = []
-    already_archived_document_ids: list[str] = []
-    skipped_source_owned_document_ids: list[str] = []
+    changed_document_ids: list[str] = []
+    unchanged_document_ids: list[str] = []
     pending_index_cleanup_document_ids: list[str] = []
 
     for document_id, data, organization_id in selected:
-        if str(data.get("source_system") or "").casefold() != _NATIVE_SOURCE_SYSTEM:
-            skipped_source_owned_document_ids.append(document_id)
+        native = str(data.get("source_system") or "").casefold() == _NATIVE_SOURCE_SYSTEM
+        currently = bool(data.get("archived")) or str(data.get("status") or "").casefold() == "archived"
+        if currently == target:
+            unchanged_document_ids.append(document_id)
             continue
-        if bool(data.get("archived")) or str(data.get("status") or "").casefold() == "archived":
-            already_archived_document_ids.append(document_id)
-            continue
-
-        await tables.update(
-            DOCUMENTS_TABLE,
-            document_id,
-            {"status": "archived", "archived": True, "source_updated_at": _now()},
-            scope=organization_id,
-        )
+        values: dict[str, Any] = {"archived": target}
+        if native:
+            values.update(status="archived" if target else "published", source_updated_at=_now())
+        await tables.update(DOCUMENTS_TABLE, document_id, values, scope=organization_id)
         try:
-            # The synchronizer removes any existing knowledge entry once the
-            # row is archived. It is safer to retain archival on cleanup
-            # failure than to restore discoverability accidentally.
+            # Archiving removes the knowledge entry; restoring adds it back.
             await sync_document_index(organization_id, document_id)
         except Exception:
             pending_index_cleanup_document_ids.append(document_id)
             await _write_audit(
                 organization_id,
-                "document.bulk_archived_index_pending",
+                "document.bulk_archived_index_pending" if target else "document.restored_index_pending",
                 document_id,
-                metadata={"reason": "knowledge_cleanup_failed"},
+                metadata={"reason": "knowledge_sync_failed"},
             )
             continue
         await _write_audit(
             organization_id,
-            "document.bulk_archived",
+            "document.bulk_archived" if target else "document.restored",
             document_id,
-            metadata={"source_system": _NATIVE_SOURCE_SYSTEM, "restricted": bool(data.get("restricted"))},
+            metadata={"source_system": str(data.get("source_system") or ""), "restricted": bool(data.get("restricted"))},
         )
-        archived_document_ids.append(document_id)
+        changed_document_ids.append(document_id)
 
     return {
         "requested_count": len(normalized_ids),
-        "archived_document_ids": archived_document_ids,
-        "already_archived_document_ids": already_archived_document_ids,
-        "skipped_source_owned_document_ids": skipped_source_owned_document_ids,
+        "archived": target,
+        "archived_document_ids": changed_document_ids if target else [],
+        "restored_document_ids": [] if target else changed_document_ids,
+        "already_archived_document_ids": unchanged_document_ids if target else [],
+        "already_active_document_ids": [] if target else unchanged_document_ids,
         "pending_index_cleanup_document_ids": pending_index_cleanup_document_ids,
     }
 

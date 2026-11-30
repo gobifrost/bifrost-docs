@@ -16,6 +16,10 @@
 .wiki-doc__meta-item svg { width: 14px; height: 14px; }
 .wiki-doc__source { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px 2px 7px; border: 1px solid var(--bf-line); border-radius: 999px; background: var(--bf-paper); color: var(--bf-ink); font-size: 12px; font-weight: 500; }
 .wiki-doc__source svg { width: 13px; height: 13px; color: var(--bf-primary); }
+a.wiki-doc__source--link { text-decoration: none; transition: border-color var(--bf-motion-feedback) var(--bf-ease-out), color var(--bf-motion-feedback) var(--bf-ease-out); }
+a.wiki-doc__source--link:hover { border-color: color-mix(in srgb, var(--bf-primary) 45%, var(--bf-line)); color: var(--bf-primary); }
+a.wiki-doc__source--link:focus-visible { outline: 2px solid var(--bf-primary); outline-offset: 2px; }
+.wiki-doc__source .wiki-doc__source-external { width: 12px; height: 12px; margin-left: 1px; color: var(--bf-muted); }
 .wiki-doc__flag { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; }
 .wiki-doc__flag svg { width: 12px; height: 12px; }
 .wiki-doc__flag--restricted { background: var(--bf-warning-soft); color: var(--bf-warning); }

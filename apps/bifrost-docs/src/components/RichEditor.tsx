@@ -8,7 +8,8 @@ import { TableRow } from "@tiptap/extension-table-row";
 import { useEditor, EditorContent, type Editor } from "@tiptap/react";
 import Image from "@tiptap/extension-image";
 import StarterKit from "@tiptap/starter-kit";
-import { files, tables } from "bifrost";
+import { files } from "bifrost";
+import { tables } from "@/lib/data";
 import {
   Bold,
   Code,

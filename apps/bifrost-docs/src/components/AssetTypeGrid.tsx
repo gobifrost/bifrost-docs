@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Layers } from "lucide-react";
-import { tables } from "bifrost";
+import { tables } from "@/lib/data";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
 import { BfAlert } from "@/components/bifrost/BfAlert";

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, Clock3, FileText, History, KeyRound, Layers, MapPin, Search, Server, type LucideIcon } from "lucide-react";
-import { tables } from "bifrost";
+import { tables } from "@/lib/data";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
 import { Skeleton } from "@/components/ui/skeleton";

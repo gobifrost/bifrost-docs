@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { ExternalLink, Layers, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { tables, useBifrostContext, useWorkflowMutation } from "bifrost";
+import { useBifrostContext } from "bifrost";
+import { tables, useWorkflowMutation } from "@/lib/data";
 import { AssetTypeEditor, assetTypeDefaults, normalizeAssetTypeFields, safeAssetTypeFields, type AssetTypeValues } from "@/components/AssetTypeEditor";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";

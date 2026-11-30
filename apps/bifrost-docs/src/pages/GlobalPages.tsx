@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { tables } from "bifrost";
+import { tables } from "@/lib/data";
 import { ArrowRight, FileText, KeyRound, Layers, MapPin, Server, type LucideIcon } from "lucide-react";
 import { CatalogToolbar } from "@/components/CatalogToolbar";
 import { BfButton } from "@/components/bifrost/BfButton";

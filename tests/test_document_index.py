@@ -8,6 +8,12 @@ import yaml
 from functions import catalog
 
 
+def _matches(actual, expected):
+    if isinstance(expected, dict) and set(expected) == {"ne"}:
+        return actual != expected["ne"]
+    return actual == expected
+
+
 class _Tables:
     def __init__(self, rows: dict[str, list[dict]]) -> None:
         self.rows = rows
@@ -17,7 +23,7 @@ class _Tables:
         self.calls.append((table, dict(where or {})))
         matching = [
             row for row in self.rows.get(table, [])
-            if all(row["data"].get(key) == value for key, value in (where or {}).items())
+            if all(_matches(row["data"].get(key), value) for key, value in (where or {}).items())
         ]
         page = matching[offset:offset + limit]
         return SimpleNamespace(

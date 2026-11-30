@@ -14,6 +14,11 @@ describe("imported document cleanup", () => {
     expect(html).toBe('<p style="text-align: center"><b>Title</b></p>');
   });
 
+  it("keeps leading images; a bare image is content, not a blank block", () => {
+    const { html } = run('\n<img data-bifrost-attachment="a1" alt="Network_Rack.jpg">\n<img data-bifrost-attachment="b2" alt="Switch.jpg">\n', "Network photos");
+    expect(html.match(/<img/g)).toHaveLength(2);
+  });
+
   it("drops a leading block that repeats the document title", () => {
     const { html } = run("<p><br></p><p><font size=6>Configuring a SonicWall for 8×8</font></p><p>Body</p>", "Configuring a SonicWall for 8x8");
     expect(html).toBe("<p>Body</p>");

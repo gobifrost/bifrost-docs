@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { tables, useWorkflowMutation } from "bifrost";
+import { tables, useWorkflowMutation } from "@/lib/data";
 import { Check, Loader2, Plus, Trash2, UserRound, Users } from "lucide-react";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";

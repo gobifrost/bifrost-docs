@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { tables } from "bifrost";
+import { tables } from "@/lib/data";
 import { catalogEntry, isCatalogKind, type CatalogKind } from "@/lib/catalog";
 import { type DocsOrganization, useDocsOrganizations } from "./useDocsOrganizations";
 

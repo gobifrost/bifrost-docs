@@ -1,3 +1,4 @@
+import { clearDataCache } from "@/lib/data";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -18,8 +19,9 @@ vi.mock("bifrost", () => ({
 vi.mock("@/lib/table-realtime", () => ({
   useTableInvalidations: (ids: string[], scope: string | null, invalidate: () => void, accessLost: () => void) => {
     mocks.realtime(ids, scope);
-    mocks.invalidate = invalidate;
-    mocks.accessLost = accessLost;
+    // The real hook drops cached reads before calling back on a live change or access loss.
+    mocks.invalidate = () => { clearDataCache(); invalidate(); };
+    mocks.accessLost = () => { clearDataCache(); accessLost(); };
   },
 }));
 
@@ -119,6 +121,21 @@ describe("useDocumentIndex", () => {
     await act(async () => finish({ folders: [], documents: [{ id: "d2", name: "Firewall", folder_id: "" }] }));
     expect(result.current.documents.map(document => document.name)).toEqual(["Firewall"]);
     expect(result.current.loading).toBe(false);
+  });
+
+  it("shows this tab's last index at once on remount while a fresh copy loads", async () => {
+    respond();
+    const first = renderHook(() => useDocumentIndex("org-1", "viewer-1"));
+    await waitFor(() => expect(first.result.current.loaded).toBe(true));
+    first.unmount();
+    clearDataCache();
+    mocks.mutate.mockImplementation(() => new Promise(() => {}));
+    const { result } = renderHook(() => useDocumentIndex("org-1", "viewer-1"));
+    expect(result.current.loaded).toBe(true);
+    expect(result.current.loading).toBe(true);
+    expect(result.current.documents.map(document => document.name)).toEqual(["Wi-Fi"]);
+    const other = renderHook(() => useDocumentIndex("org-1", "viewer-2"));
+    expect(other.result.current.documents).toEqual([]);
   });
 
   it("surfaces a failure and recovers through reload", async () => {

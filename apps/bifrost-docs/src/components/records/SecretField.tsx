@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useWorkflowMutation } from "bifrost";
+import { useWorkflowMutation } from "@/lib/data";
 import { Check, Copy, Eye, EyeOff, KeyRound, Loader2, Pencil, ShieldCheck, Timer } from "lucide-react";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";

@@ -346,7 +346,7 @@ workflows:
     path: functions/document_mutations.py
     function_name: docs_bulk_archive_documents
     type: workflow
-    description: "Archive a bounded selection of native Bifrost Docs documents without changing source-owned records."
+    description: "Archive or restore a bounded selection of Bifrost Docs documents."
     category: Bifrost Docs
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]

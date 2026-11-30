@@ -1,3 +1,4 @@
+import { clearDataCache } from "@/lib/data";
 import "@testing-library/jest-dom/vitest";
 import { createElement, Fragment } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -31,8 +32,9 @@ vi.mock("@/components/layout/useDocsOrganizations", () => ({
 
 vi.mock("@/lib/table-realtime", () => ({
   useTableInvalidations: (_ids: string[], _scope: string | null, invalidate: () => void, accessLost: () => void) => {
-    mocks.invalidate = invalidate;
-    mocks.accessLost = accessLost;
+    // The real hook drops cached reads before calling back on a live change or access loss.
+    mocks.invalidate = () => { clearDataCache(); invalidate(); };
+    mocks.accessLost = () => { clearDataCache(); accessLost(); };
   },
 }));
 

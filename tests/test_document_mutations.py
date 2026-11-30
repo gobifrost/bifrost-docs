@@ -446,7 +446,7 @@ def test_delete_index_failure_reports_a_retry_safe_error_without_deleting_rows(m
     assert deleted_rows == []
 
 
-def test_bulk_archive_archives_only_native_rows_and_reports_source_owned_rows(monkeypatch) -> None:
+def test_bulk_archive_archives_native_and_imported_rows_and_restores_them(monkeypatch) -> None:
     rows = {
         "native-document": {
             "organization_id": "customer-a",
@@ -507,22 +507,30 @@ def test_bulk_archive_archives_only_native_rows_and_reports_source_owned_rows(mo
 
     assert result == {
         "requested_count": 3,
-        "archived_document_ids": ["native-document"],
+        "archived": True,
+        "archived_document_ids": ["native-document", "source-document"],
+        "restored_document_ids": [],
         "already_archived_document_ids": ["already-archived"],
-        "skipped_source_owned_document_ids": ["source-document"],
+        "already_active_document_ids": [],
         "pending_index_cleanup_document_ids": [],
     }
-    assert len(updates) == 1
-    assert updates[0][0:2] == (document_mutations.DOCUMENTS_TABLE, "native-document")
-    assert updates[0][2]["status"] == "archived"
-    assert updates[0][2]["archived"] is True
-    assert updates[0][2]["source_updated_at"]
-    assert updates[0][3] == {"scope": "customer-a"}
-    assert indexed == [("customer-a", "native-document")]
-    assert len(audits) == 1
-    assert audits[0]["event_type"] == "document.bulk_archived"
-    assert audits[0]["metadata"] == {"source_system": "bifrost", "restricted": False}
-    assert rows["source-document"]["archived"] is False
+    native, imported = updates[0], updates[1]
+    assert native[1] == "native-document" and native[2]["status"] == "archived" and native[2]["archived"] is True and native[2]["source_updated_at"]
+    assert native[3] == {"scope": "customer-a"}
+    # Imported rows keep IT Glue's timestamp so the incremental sync does not undo the archive.
+    assert imported[1] == "source-document" and imported[2] == {"archived": True}
+    assert indexed == [("customer-a", "native-document"), ("customer-a", "source-document")]
+    assert [audit["event_type"] for audit in audits] == ["document.bulk_archived", "document.bulk_archived"]
+    assert audits[1]["metadata"] == {"source_system": "itglue", "restricted": False}
+
+    updates.clear()
+    audits.clear()
+    indexed.clear()
+    restored = asyncio.run(document_mutations.docs_bulk_archive_documents(["native-document", "source-document"], archived=False))
+    assert restored["restored_document_ids"] == ["native-document", "source-document"]
+    assert rows["native-document"]["status"] == "published" and rows["native-document"]["archived"] is False
+    assert rows["source-document"]["archived"] is False and "status" not in updates[1][2]
+    assert [audit["event_type"] for audit in audits] == ["document.restored", "document.restored"]
 
 
 def test_bulk_archive_rejects_another_tenant_before_archiving_any_selection(monkeypatch) -> None:

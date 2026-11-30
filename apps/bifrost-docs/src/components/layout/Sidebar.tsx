@@ -17,7 +17,7 @@ import {
   Server,
   X,
 } from "lucide-react";
-import { tables } from "bifrost";
+import { tables } from "@/lib/data";
 import { cn } from "@/lib/ds-utils";
 import { enabledRecordWhere, isCatalogKind } from "@/lib/catalog";
 import { canSeeType, useMyAccess } from "@/lib/docs-settings";
@@ -47,7 +47,7 @@ const CORE_TABLES: Array<{ kind: string; table: string }> = [
   { kind: "configurations", table: "docs-configurations" },
 ];
 
-function useCoreCounts(organizationId: string) {
+function useCoreCounts(organizationId: string, ready = true) {
   const [counts, setCounts] = useState<SidebarCounts>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -59,6 +59,7 @@ function useCoreCounts(organizationId: string) {
   useEffect(() => { setCounts({}); setTableIds([]); setTableScope(""); setSnapshotScope(""); setLoading(true); setError(""); }, [scope]);
   useEffect(() => {
     let active = true;
+    if (!ready) return; // an empty organization means "global" only once the caller's scope is known
     setLoading(true); setError("");
     loadTableCountsSnapshot(
       tables.query as TableQuery,
@@ -71,12 +72,12 @@ function useCoreCounts(organizationId: string) {
     return () => {
       active = false;
     };
-  }, [organizationId, refresh, scope]);
+  }, [organizationId, refresh, scope, ready]);
   useTableInvalidations(tableScope === scope ? tableIds : [], organizationId || null, () => setRefresh((value) => value + 1), () => { setCounts({}); setTableIds([]); setTableScope(""); setSnapshotScope(""); setLoading(false); setError(""); });
   return { counts, loading, error, hasSnapshot: snapshotScope === scope, retry: () => setRefresh((value) => value + 1) };
 }
 
-function useAssetTypes(organizationId: string) {
+function useAssetTypes(organizationId: string, ready = true) {
   const [types, setTypes] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -89,6 +90,7 @@ function useAssetTypes(organizationId: string) {
   useEffect(() => {
     let active = true;
     let tableId: string | null = null;
+    if (!ready) return;
     setLoading(true); setError("");
     loadGlobalAssetTypeGroups(tables.query as TableQuery, organizationId, {
       isCurrent: () => active,
@@ -104,7 +106,7 @@ function useAssetTypes(organizationId: string) {
       if (active) { setTypes([]); setTableIds([]); setTableScope(""); setSnapshotScope(""); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
     });
     return () => { active = false; };
-  }, [organizationId, refresh, scope]);
+  }, [organizationId, refresh, scope, ready]);
   useTableInvalidations(tableScope === scope ? tableIds : [], organizationId || null, () => setRefresh((value) => value + 1), () => { setTypes([]); setTableIds([]); setTableScope(""); setSnapshotScope(""); setLoading(false); setError(""); });
   return { types, loading, error, hasSnapshot: snapshotScope === scope, retry: () => setRefresh((value) => value + 1) };
 }
@@ -208,7 +210,7 @@ export function Sidebar({
   isAdmin: boolean;
   onSearchClick: () => void;
 }) {
-  const { organizationId } = useDocsOrganizations();
+  const { organizationId, settled } = useDocsOrganizations();
   const { pathname, search } = useLocation();
   const catalogKind = new URLSearchParams(search).get("type");
   const documentCatalog = /^(?:\/org\/[^/]+)?\/browse$/.test(pathname) && (!isCatalogKind(catalogKind) || catalogKind === "documents");
@@ -224,8 +226,8 @@ export function Sidebar({
     return () => media.removeEventListener("change", update);
   }, [setIsMobileMenuOpen]);
   const href = (kind: string) => organizationId ? `/org/${organizationId}/${kind === "flexible-assets" ? "assets" : kind}` : `/global/${kind}`;
-  const { counts, hasSnapshot: hasCountsSnapshot, error: countsError, retry: retryCounts } = useCoreCounts(organizationId);
-  const { types, hasSnapshot: hasTypesSnapshot, error: typesError, retry: retryTypes } = useAssetTypes(organizationId);
+  const { counts, hasSnapshot: hasCountsSnapshot, error: countsError, retry: retryCounts } = useCoreCounts(organizationId, settled);
+  const { types, hasSnapshot: hasTypesSnapshot, error: typesError, retry: retryTypes } = useAssetTypes(organizationId, settled);
   const closeMobileMenu = () => setIsMobileMenuOpen(false);
   const access = useMyAccess(organizationId);
   const visibleTypes = types.filter((item) => canSeeType(access, "flexible-assets", item.id));

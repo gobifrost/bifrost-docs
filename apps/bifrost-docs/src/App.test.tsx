@@ -304,7 +304,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     await waitFor(() => expect(mocks.subscribe).toHaveBeenCalledWith("configuration-table", expect.anything(), expect.any(Function), expect.any(Function)));
     mocks.get.mockResolvedValue({ id: "config-1", table_id: "configuration-table", data: { name: "Native firewall", source_system: "bifrost", organization_id: "org-1", is_enabled: false } });
     const onEvent = mocks.subscribe.mock.calls.find(([table]) => table === "configuration-table")![2];
-    act(() => onEvent({ type: "subscribed" }));
+    act(() => onEvent({ type: "document_change" }));
     await screen.findByRole("button", { name: "Enable configuration" });
     const confirmation = screen.getByRole("dialog", { name: "Disable configuration?" });
     fireEvent.click(within(confirmation).getByRole("button", { name: "Disable record" }));
@@ -320,7 +320,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     await waitFor(() => expect(mocks.subscribe).toHaveBeenCalledWith("configuration-table", expect.anything(), expect.any(Function), expect.any(Function)));
     mocks.get.mockImplementation(() => new Promise(() => {}));
     const onEvent = mocks.subscribe.mock.calls.find(([table]) => table === "configuration-table")![2];
-    act(() => onEvent({ type: "subscribed" }));
+    act(() => onEvent({ type: "document_change" }));
     await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2));
     expect(screen.getByRole("dialog", { name: "Disable configuration?" })).toBeInTheDocument();
     expect(action).toBeEnabled();
@@ -416,7 +416,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     const attachments = await findPanel("Attachments");
     const reader = readerRegion();
     const onEvent = mocks.subscribe.mock.calls.find(([table]) => table === "documents-canonical-uuid")![2];
-    act(() => onEvent({ type: "subscribed" }));
+    act(() => onEvent({ type: "document_change" }));
     await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(2));
 
     expect(screen.getByRole("heading", { level: 1, name: "Draft runbook" })).toBeVisible();
@@ -870,9 +870,15 @@ describe("Bifrost Docs write access and confirmations", () => {
     renderApp("/org/org-1/documents/new");
     await screen.findByRole("combobox", { name: "Folder" });
     await waitFor(() => expect(events).toHaveLength(2));
+    const folderReads = () => mocks.query.mock.calls.filter(([table]) => table === "docs-document-folders").length;
+    const before = folderReads();
+    // The acknowledgement reuses the fresh rows; a real change refreshes them.
     events[0]({ type: "subscribed" });
+    await new Promise(resolve => setTimeout(resolve, 300));
+    expect(folderReads()).toBe(before);
+    events[0]({ type: "document_change" });
 
-    await waitFor(() => expect(mocks.query.mock.calls.filter(([table]) => table === "docs-document-folders")).toHaveLength(3));
+    await waitFor(() => expect(folderReads()).toBeGreaterThan(before));
     expect(mocks.subscribe).toHaveBeenCalledTimes(2);
     expect(mocks.unsubscribe).not.toHaveBeenCalled();
   });
@@ -1034,8 +1040,8 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(screen.queryByRole("table", { name: "Custom assets" })).not.toBeInTheDocument();
   });
 
-  it("confirms a selected document archive before invoking the native-only bulk workflow", async () => {
-    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Administrator"] };
+  it("confirms a selected document archive, including imported documents, before invoking the bulk workflow", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
     mocks.query.mockImplementation(async (table: string) => table === "docs-documents"
       ? { documents: [
         { id: "native-document", data: { name: "Native runbook", source_system: "bifrost", archived: false } },
@@ -1047,16 +1053,16 @@ describe("Bifrost Docs write access and confirmations", () => {
     await screen.findByText("Native runbook");
     fireEvent.click(screen.getByRole("checkbox", { name: "Select row native-document" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "Select row source-document" }));
-    expect(screen.getByRole("button", { name: "Archive selected" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("checkbox", { name: "Select row source-document" }));
+    expect(screen.queryByRole("button", { name: "Restore selected" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Archive selected" }));
 
     const confirmation = await screen.findByRole("dialog", { name: "Archive selected documents?" });
+    expect(confirmation).toHaveTextContent("if one changes in IT Glue, the next sync applies IT Glue's archive state");
     expect(mocks.mutate).not.toHaveBeenCalled();
-    fireEvent.click(within(confirmation).getByRole("button", { name: "Archive 1 document" }));
+    fireEvent.click(within(confirmation).getByRole("button", { name: "Archive 2 documents" }));
     expect(mocks.mutate).toHaveBeenCalledWith(
       "functions/document_mutations.py::docs_bulk_archive_documents",
-      { document_ids: ["native-document"] },
+      { document_ids: ["native-document", "source-document"], archived: true },
     );
   });
 

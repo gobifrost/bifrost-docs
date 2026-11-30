@@ -34,8 +34,10 @@ function unwrap(element: Element) {
   parent.removeChild(element);
 }
 
+const MEDIA = "img,table,hr,iframe,video";
+/** No text and no media, counting the element itself (a bare <img> is content). */
 function isBlank(element: Element) {
-  return !element.querySelector("img,table,hr,iframe,video") && !(element.textContent ?? "").replace(/[ \s]/g, "");
+  return !element.matches(MEDIA) && !element.querySelector(MEDIA) && !(element.textContent ?? "").replace(/[\u00a0\s]/g, "");
 }
 
 function autolink(root: ParentNode, doc: Document) {

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from typing import Any
 from urllib.parse import quote
 
@@ -178,17 +180,18 @@ def _text(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-async def _index_rows(table_name: str, organization_id: str) -> list[Any]:
+async def _index_rows(table_name: str, organization_id: str, extra_where: dict[str, Any] | None = None) -> list[Any]:
     rows: list[Any] = []
     offset = 0
     while True:
         page = await tables.query(
             table_name,
-            where={"organization_id": organization_id},
+            where={"organization_id": organization_id, **(extra_where or {})},
             order_by="name",
             order_dir="asc",
             limit=_INDEX_PAGE_SIZE,
             offset=offset,
+            skip_count=True,
         )
         batch = list(page.documents or [])
         rows.extend(batch)
@@ -224,8 +227,11 @@ async def docs_document_index(organization_id: str | None = None) -> dict[str, A
     include_restricted = await caller_is_docs_admin()
     if not type_allowed(await allowed_types(target_org_id), "documents"):
         return {"organization_id": target_org_id, "folders": [], "documents": []}
-    folder_rows = await _index_rows("docs-document-folders", target_org_id)
-    document_rows = await _index_rows("docs-documents", target_org_id)
+    # Both reads are independent; archived documents never leave the database.
+    folder_rows, document_rows = await asyncio.gather(
+        _index_rows("docs-document-folders", target_org_id),
+        _index_rows("docs-documents", target_org_id, {"archived": {"ne": True}}),
+    )
     folders = []
     for row in folder_rows:
         data = _row_data(row)

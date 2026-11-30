@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { tables } from "bifrost";
+import { tables } from "@/lib/data";
 import { Bot, ChevronDown, User, Workflow } from "lucide-react";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";

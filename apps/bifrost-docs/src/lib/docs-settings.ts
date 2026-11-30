@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { tables, useWorkflowMutation } from "bifrost";
+import { tables, useWorkflowMutation } from "@/lib/data";
 
 export const SETTINGS_TABLE = "docs-settings";
 export const SETTINGS_ID = "settings";
