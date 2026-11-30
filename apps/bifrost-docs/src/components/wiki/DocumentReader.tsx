@@ -88,18 +88,16 @@ export function DocumentReaderLayout({ topbar, header, notices, body, outline, s
   const { ref, wide } = useWideLayout();
   return <div ref={ref} className={`wiki-doc${wide ? " is-wide" : ""}`}>
     <div className="wiki-doc__topbar">{topbar}</div>
+    {/* Supporting panels keep one DOM position so resizing never remounts them (uploads, pickers). */}
     <div className="wiki-doc__grid">
-      <article className="wiki-doc__article" aria-label="Document content">
+      <article key="article" className="wiki-doc__article" aria-label="Document content">
         <header className="wiki-doc__header">{header}</header>
         {notices}
         {!wide && outline.length > 2 && <DocumentOutline headings={outline} variant="inline" />}
         <div className="wiki-doc__body">{body}</div>
-        {!wide && <div className="wiki-doc__appendix">{supporting}</div>}
       </article>
-      {wide && <aside className="wiki-doc__rail" aria-label="Document details">
-        <DocumentOutline headings={outline} />
-        {supporting}
-      </aside>}
+      {wide ? <nav key="outline" className="wiki-doc__outline-slot" aria-label="Outline"><DocumentOutline headings={outline} /></nav> : null}
+      <aside key="supporting" className="wiki-doc__support" aria-label="Document details">{supporting}</aside>
     </div>
   </div>;
 }

@@ -35,12 +35,15 @@ describe("Sidebar realtime data", () => {
     mocks.query.mockImplementation(async (table: string, options: { where?: Record<string, unknown>; limit: number }) => {
       if (!countTables.includes(table)) return response(table);
       const rows = [
-        { id: "active", data: { organization_id: "org-a", is_enabled: true } },
-        { id: "legacy", data: { organization_id: "org-a" } },
-        { id: "disabled", data: { organization_id: "org-a", is_enabled: false } },
-        { id: "other", data: { organization_id: "org-b", is_enabled: true } },
+        { id: "active", data: { organization_id: "org-a", is_enabled: true } as Record<string, unknown> },
+        { id: "legacy", data: { organization_id: "org-a" } as Record<string, unknown> },
+        { id: "disabled", data: { organization_id: "org-a", is_enabled: false } as Record<string, unknown> },
+        { id: "other", data: { organization_id: "org-b", is_enabled: true } as Record<string, unknown> },
+        // Archived documents stay out of the Documents count; other tables have no archived column.
+        ...(table === "docs-documents" ? [{ id: "archived", data: { organization_id: "org-a", is_enabled: true, archived: true } as Record<string, unknown> }] : []),
       ].filter(row => (!options.where?.organization_id || row.data.organization_id === options.where.organization_id)
-        && ((options.where?.is_enabled as { ne?: boolean })?.ne !== false || row.data.is_enabled !== false));
+        && ((options.where?.is_enabled as { ne?: boolean })?.ne !== false || row.data.is_enabled !== false)
+        && ((options.where?.archived as { ne?: boolean })?.ne !== true || row.data.archived !== true));
       return { table_id: `${table}-uuid`, documents: rows.slice(0, options.limit), total: rows.length };
     });
     mocks.subscribe.mockReturnValue(vi.fn());
@@ -52,9 +55,13 @@ describe("Sidebar realtime data", () => {
         await waitFor(() => expect(screen.getByRole("link", { name }).querySelector(".tabular-nums")).toHaveTextContent(String(expected)));
         expect(screen.getByRole("link", { name }).querySelector(".tabular-nums")).toHaveAttribute("title", `${expected} enabled records`);
       }
-      for (const [, options] of mocks.query.mock.calls.filter(([table]) => countTables.includes(table))) {
+      for (const [table, options] of mocks.query.mock.calls.filter(([table]) => countTables.includes(table))) {
         expect(options.limit).toBe(1);
-        expect(options.where).toEqual({ is_enabled: { ne: false }, ...(organizationId ? { organization_id: organizationId } : {}) });
+        expect(options.where).toEqual({
+          is_enabled: { ne: false },
+          ...(organizationId ? { organization_id: organizationId } : {}),
+          ...(table === "docs-documents" ? { archived: { ne: true } } : {}),
+        });
       }
     } finally { Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia }); }
   });

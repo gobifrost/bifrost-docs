@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,6 +10,11 @@ vi.mock("@/components/layout/useOrgNameMap", () => ({ useOrgNameMap: () => ({ "o
 vi.mock("@/components/bifrost/BfDataTable", () => ({ BfDataTable: ({ rows, caption }: { rows: Array<{ id: string }>; caption: string }) => <div aria-label="results">{caption}:{rows.map((row) => row.id).join(",")}</div> }));
 
 import { GlobalKindPage, GlobalPage } from "./GlobalPages";
+
+/** Count shown on a core tile or a typed count-list row, found by its visible name. */
+function countOf(name: string) {
+  return screen.getByRole("link", { name: new RegExp(name) }).querySelector(".home-tile__count, .count-list__count");
+}
 
 const importedA = { id: "destination-a", data: { name: "Endpoints", source_system: "itglue", source_id: "source-type-7", organization_id: "org-a", fields: [] } };
 const importedB = { id: "destination-b", data: { name: "Endpoints", source_system: "itglue", source_id: "source-type-7", organization_id: "org-b", fields: [] } };
@@ -51,7 +56,7 @@ describe("Global pages", () => {
     });
     render(<MemoryRouter><GlobalPage /></MemoryRouter>);
     for (const name of ["Passwords", "Locations", "Documents", "Firewall", "Endpoints"]) {
-      await waitFor(() => expect(screen.getByRole("link", { name: new RegExp(name) }).querySelector(".tabular-nums")).toHaveTextContent(`${expected} enabled`));
+      await waitFor(() => expect(countOf(name)).toHaveTextContent(new RegExp(`^${expected}$`)));
     }
     for (const [table, options] of mocks.query.mock.calls.filter(([table]) => tables.includes(table))) {
       expect(options.limit).toBe(1);
@@ -88,25 +93,57 @@ describe("Global pages", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
     expect(search).toHaveValue("");
   });
-  it("preserves the original descriptive card hierarchy with truthful password scope", async () => {
+  it("presents core record tiles that link to each global listing", async () => {
     render(<MemoryRouter><GlobalPage /></MemoryRouter>);
 
-    expect(await screen.findByRole("link", { name: /Endpoints/ })).toHaveTextContent("Custom asset items");
-    expect(screen.getByRole("link", { name: /Firewall/ })).toHaveTextContent("Configuration items");
-    expect(screen.getByRole("link", { name: /Passwords/ })).toHaveTextContent("Metadata across organizations; values stay in IT Glue");
-    expect(screen.getByRole("link", { name: /Locations/ })).toHaveTextContent("Physical and virtual locations");
-    expect(screen.getByRole("link", { name: /Documents/ })).toHaveTextContent("Documentation across organizations");
+    expect(screen.getByRole("heading", { level: 1, name: "Global view" })).toBeInTheDocument();
+    const tiles = screen.getByRole("navigation", { name: "Core records" });
+    await waitFor(() => expect(within(tiles).getAllByRole("link").map(link => [link.querySelector(".home-tile__label")?.textContent, link.getAttribute("href"), link.querySelector(".home-tile__count")?.textContent])).toEqual([
+      ["Passwords", "/global/passwords", "2"],
+      ["Locations", "/global/locations", "2"],
+      ["Documents", "/global/documents", "2"],
+    ]));
+    expect(screen.getByRole("link", { name: "All configurations" })).toHaveAttribute("href", "/global/configurations");
   });
 
-  it("renders the original typed sections and a single global card for two imported copies", async () => {
+  it("shows a dash instead of zero when core counts cannot load", async () => {
+    mocks.query.mockImplementation(async (table: string) => { if (table === "docs-passwords") throw new Error("Counts unavailable"); return response(table); });
     render(<MemoryRouter><GlobalPage /></MemoryRouter>);
 
-    expect(await screen.findByRole("heading", { name: "Core assets" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Configurations" })).toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Custom assets" })).toBeInTheDocument();
+    expect(await screen.findByText("Counts unavailable")).toBeInTheDocument();
+    expect(countOf("Documents")).toHaveTextContent("—");
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+
+  it("renders typed count lists and a single global entry for two imported copies", async () => {
+    render(<MemoryRouter><GlobalPage /></MemoryRouter>);
+
+    expect(screen.getByRole("heading", { level: 2, name: "Configurations by type" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 2, name: "Custom assets by type" })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("link", { name: /Endpoints/ })).toHaveAttribute("href", "/global/assets/destination-a"));
+    expect(screen.getAllByRole("link", { name: /Endpoints/ })).toHaveLength(1);
     expect(screen.getByRole("link", { name: /Firewall/ })).toHaveAttribute("href", "/global/configurations?type=Firewall");
-    expect(screen.getByRole("link", { name: /Endpoints/ })).toHaveTextContent("7");
+    expect(countOf("Endpoints")).toHaveTextContent("7");
+  });
+
+  it("sorts types by count and tucks empty types behind a toggle", async () => {
+    mocks.query.mockImplementation(async (table: string, options: { where?: Record<string, unknown> }) => {
+      if (table === "docs-configuration-types") return { table_id: "configuration-types-uuid", documents: ["Firewall", "Switch", "Printer"].map(name => ({ id: name, data: { name } })), total: 3 };
+      if (table === "docs-configurations") {
+        const totals: Record<string, number> = { Firewall: 3, Switch: 9, Printer: 0 };
+        return { table_id: "configurations-uuid", documents: [], total: totals[String(options.where?.configuration_type_name)] ?? 0 };
+      }
+      return response(table);
+    });
+    render(<MemoryRouter><GlobalPage /></MemoryRouter>);
+
+    const panel = (await screen.findByRole("link", { name: /Switch/ })).closest("section")!;
+    expect(within(panel).getAllByRole("link").filter(link => link.closest(".count-list")).map(link => link.querySelector(".count-list__name")?.textContent)).toEqual(["Switch", "Firewall"]);
+    expect(within(panel).queryByRole("link", { name: /Printer/ })).not.toBeInTheDocument();
+    fireEvent.click(within(panel).getByRole("button", { name: "Show 1 empty type" }));
+    expect(within(panel).getByRole("link", { name: /Printer/ })).toHaveClass("is-empty");
+    fireEvent.click(within(panel).getByRole("button", { name: "Hide empty types" }));
+    expect(within(panel).queryByRole("link", { name: /Printer/ })).not.toBeInTheDocument();
   });
 
   it("loads typed configuration totals without downloading every configuration record", async () => {

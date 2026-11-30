@@ -15,6 +15,7 @@ import { useOrgNameMap } from "@/components/layout/useOrgNameMap";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
 import { loadTableCountsSnapshot, queryAllPages, type TableQuery } from "@/lib/table-query";
 import { useTableInvalidation, useTableInvalidations } from "@/lib/table-realtime";
+import "./HomePages.css";
 
 type Row = Record<string, unknown> & { id: string };
 type TypeCard = GlobalAssetTypeGroup & { count: number };
@@ -211,18 +212,46 @@ function GlobalCard({ to, title, description, icon: Icon, count, loading, unavai
   );
 }
 
+function CountList({ items, loading, unavailable, empty, icon: Icon }: { items: Array<{ key: string; name: string; count: number; to: string }>; loading: boolean; unavailable: boolean; empty: string; icon: LucideIcon }) {
+  const [showEmpty, setShowEmpty] = useState(false);
+  if (loading) return <div className="count-list">{[0, 1, 2, 3, 4, 5].map(key => <Skeleton key={key} className="h-11" />)}</div>;
+  if (!items.length) return <p className="home-empty">{empty}</p>;
+  const sorted = [...items].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  const filled = sorted.filter(item => item.count > 0); const zero = sorted.filter(item => item.count === 0);
+  const max = Math.max(1, ...filled.map(item => item.count));
+  const shown = showEmpty ? sorted : filled;
+  return <>
+    <ul className="count-list">{shown.map(item => <li key={item.key}><Link to={item.to} className={item.count ? undefined : "is-empty"}>
+      <Icon size={15} aria-hidden="true" /><span className="count-list__name" title={item.name}>{item.name}</span>
+      <span className="count-list__bar" aria-hidden="true"><span style={{ width: `${Math.max(4, (item.count / max) * 100)}%` }} /></span>
+      <span className="count-list__count">{unavailable ? "—" : item.count.toLocaleString()}</span>
+    </Link></li>)}</ul>
+    {zero.length > 0 && <button type="button" className="count-list__toggle" onClick={() => setShowEmpty(value => !value)}>{showEmpty ? "Hide empty types" : `Show ${zero.length} empty type${zero.length === 1 ? "" : "s"}`}</button>}
+  </>;
+}
+
 export function GlobalPage() {
   const { organizationId } = useDocsOrganizations();
   const core = useGlobalCounts(organizationId);
   const typed = useGlobalTypedCards(organizationId);
   const error = core.error || typed.error;
   return (
-    <div className="docs-page">
-      <section className="page-heading"><div><p className="section-kicker">Cross-organization</p><h1>Global view</h1><p>Every organization in your Bifrost scope, side by side.</p></div></section>
+    <div className="docs-page home-page">
+      <header className="home-hero"><div><p className="home-hero__kicker">Cross-organization</p><h1>Global view</h1><p>Totals across every organization you can see.</p></div></header>
       {error && <BfAlert tone="danger" title="Global records could not load">{error}<span className="mt-2 block"><BfButton variant="secondary" onClick={() => { core.retry(); typed.retry(); }}>Retry</BfButton></span></BfAlert>}
-      <section aria-labelledby="global-core-heading"><h2 id="global-core-heading" className="mb-4 text-lg font-semibold">Core assets</h2><div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">{PRIMARY_GLOBAL_KINDS.map((kind) => { const entry = catalogEntry(kind); return <GlobalCard key={kind} to={`/global/${kind}`} title={kind === "passwords" ? "Passwords" : entry.label} icon={CORE_CARD_DETAILS[kind].icon} description={CORE_CARD_DETAILS[kind].description} count={core.totals[kind]} loading={core.loading} unavailable={Boolean(core.error)} />; })}</div></section>
-      <section aria-labelledby="global-configurations-heading" className="mt-8"><h2 id="global-configurations-heading" className="mb-4 text-lg font-semibold">Configurations</h2>{typed.loading ? <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3"><Skeleton className="h-28" /><Skeleton className="h-28" /><Skeleton className="h-28" /></div> : typed.configurationTypes.length === 0 ? <p className="text-sm text-muted-foreground">No configuration types are available in this scope.</p> : <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">{typed.configurationTypes.map((type) => <GlobalCard key={type.name} to={`/global/configurations?type=${encodeURIComponent(type.name)}`} title={type.name} icon={Server} description="Configuration items" count={type.count} loading={false} unavailable={Boolean(typed.error)} />)}</div>}</section>
-      <section aria-labelledby="global-custom-assets-heading" className="mt-8"><h2 id="global-custom-assets-heading" className="mb-4 text-lg font-semibold">Custom assets</h2>{typed.loading ? <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3"><Skeleton className="h-28" /><Skeleton className="h-28" /><Skeleton className="h-28" /></div> : typed.assetTypes.length === 0 ? <p className="text-sm text-muted-foreground">No custom asset types are available in this scope.</p> : <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">{typed.assetTypes.map((type) => <GlobalCard key={type.id} to={`/global/assets/${type.id}`} title={type.name} icon={Layers} description="Custom asset items" count={type.count} loading={false} unavailable={Boolean(typed.error)} />)}</div>}</section>
+      <nav className="home-tiles" aria-label="Core records">{PRIMARY_GLOBAL_KINDS.map((kind) => { const entry = catalogEntry(kind); const Icon = CORE_CARD_DETAILS[kind].icon; const count = core.totals[kind]; return <Link key={kind} to={`/global/${kind}`} className="home-tile">
+        <span className="home-tile__icon"><Icon size={18} aria-hidden="true" /></span>
+        <span className="home-tile__count">{core.loading && count === undefined ? <span className="home-tile__placeholder" aria-label="Loading" /> : core.error ? "—" : (count ?? 0).toLocaleString()}</span>
+        <span className="home-tile__label">{entry.label}<ArrowRight size={14} aria-hidden="true" /></span>
+      </Link>; })}</nav>
+      <div className="home-columns">
+        <section className="home-panel" aria-labelledby="global-configurations-heading"><header><h2 id="global-configurations-heading"><Server size={15} aria-hidden="true" />Configurations by type</h2><Link to="/global/configurations">All configurations</Link></header>
+          <CountList icon={Server} loading={typed.loading} unavailable={Boolean(typed.error)} empty="No configuration types are available in this scope." items={typed.configurationTypes.map(type => ({ key: type.name, name: type.name, count: type.count, to: `/global/configurations?type=${encodeURIComponent(type.name)}` }))} />
+        </section>
+        <section className="home-panel" aria-labelledby="global-custom-assets-heading"><header><h2 id="global-custom-assets-heading"><Layers size={15} aria-hidden="true" />Custom assets by type</h2></header>
+          <CountList icon={Layers} loading={typed.loading} unavailable={Boolean(typed.error)} empty="No custom asset types are available in this scope." items={typed.assetTypes.map(type => ({ key: type.id, name: type.name, count: type.count, to: `/global/assets/${type.id}` }))} />
+        </section>
+      </div>
     </div>
   );
 }

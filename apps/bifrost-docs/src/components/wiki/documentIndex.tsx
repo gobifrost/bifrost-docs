@@ -45,7 +45,7 @@ export function useDocumentIndex(organizationId: string, viewerId?: string | nul
   const generation = useRef(0);
   const scope = JSON.stringify([viewerId ?? null, organizationId]);
   const [state, setState] = useState<{ scope: string; folders: IndexedFolder[]; documents: IndexedDocument[]; loading: boolean; error: string; loaded: boolean }>(() => ({ scope, folders: [], documents: [], loading: Boolean(organizationId), error: "", loaded: false }));
-  const [tableIds, setTableIds] = useState<string[]>([]);
+  const [tables_, setTables] = useState<{ scope: string; ids: string[] }>({ scope: "", ids: [] });
 
   const load = useCallback(async () => {
     const current = ++generation.current;
@@ -65,15 +65,20 @@ export function useDocumentIndex(organizationId: string, viewerId?: string | nul
 
   // Resolve the table identities once so live changes refresh the tree.
   useEffect(() => {
-    setTableIds([]);
     if (!organizationId) return;
     let active = true;
     Promise.all(["docs-document-folders", "docs-documents"].map(table => tables.query(table, { where: { organization_id: organizationId }, limit: 1, offset: 0 })
       .then(result => typeof result?.table_id === "string" ? result.table_id : null).catch(() => null)))
-      .then(ids => { if (active) setTableIds(ids.filter((id): id is string => Boolean(id))); });
+      .then(ids => { if (active) setTables({ scope, ids: ids.filter((id): id is string => Boolean(id)) }); });
     return () => { active = false; };
   }, [organizationId, scope]);
-  useTableInvalidations(tableIds, organizationId || null, () => { void load(); }, () => { setTableIds([]); setState({ scope, folders: [], documents: [], loading: false, error: "", loaded: false }); });
+  // Subscriptions belong to one caller/organization scope; never reuse a previous scope's tables.
+  const tableIds = tables_.scope === scope ? tables_.ids : [];
+  useTableInvalidations(tableIds, organizationId || null, () => { void load(); }, () => {
+    generation.current += 1; // a refresh already in flight must not repopulate the tree
+    setTables({ scope: "", ids: [] });
+    setState({ scope, folders: [], documents: [], loading: false, error: "", loaded: false });
+  });
 
   const current = state.scope === scope ? state : { folders: [], documents: [], loading: Boolean(organizationId), error: "", loaded: false };
   return useMemo(() => ({ organizationId, folders: current.folders, documents: current.documents, loading: current.loading, error: current.error, loaded: current.loaded, reload: load }), [organizationId, current.folders, current.documents, current.loading, current.error, current.loaded, load]);

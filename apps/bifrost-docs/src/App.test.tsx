@@ -167,16 +167,16 @@ describe("Bifrost Docs write access and confirmations", () => {
 
   it("opts out of the optional deployed app-logo request when no Docs logo is configured", async () => {
     renderApp("/");
-    await screen.findByRole("heading", { name: "Dashboard" });
+    await screen.findByRole("heading", { level: 1, name: /^Welcome back/ });
     expect(document.querySelector("header[data-logo]")).toHaveAttribute("data-logo", "none");
     expect(document.querySelectorAll("header[data-logo]")).toHaveLength(1);
   });
 
   it("opens organization documentation from a named card without displaying its internal identifier", async () => {
     renderApp("/organizations");
-    const card = await screen.findByRole("button", { name: /^Northern Star/ });
+    const card = await screen.findByRole("button", { name: "Northern Star" });
     expect(card).not.toHaveTextContent("org-1");
-    expect(card).toHaveTextContent("Open documentation");
+    expect(card).toHaveTextContent("Northern Star");
     fireEvent.click(card);
     await screen.findByRole("heading", { name: "Northern Star" });
   });
@@ -212,13 +212,13 @@ describe("Bifrost Docs write access and confirmations", () => {
     await screen.findByRole("heading", { name: "Edge firewall" });
     expect(screen.queryByText(/Your edits remain available until/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    expect(within(screen.getByRole("dialog", { name: "Edit Configuration" })).getByText(/Your edits remain available until/)).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog", { name: "Edit configuration" })).getByText(/Your edits remain available until/)).toBeInTheDocument();
   });
 
   it.each([
     ["configurations", "configuration", "docs-configurations"],
     ["locations", "location", "docs-locations"],
-    ["flexible-assets", "flexible asset", "docs-flexible-assets"],
+    ["flexible-assets", "custom asset", "docs-flexible-assets"],
   ])("changes %s enabled state from its detail with explicit record scope", async (kind, singular, table) => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
     mocks.get.mockResolvedValue({ id: "record-1", data: { name: "Native record", source_system: "bifrost", organization_id: "org-1", is_enabled: true, restricted: false } });
@@ -329,24 +329,39 @@ describe("Bifrost Docs write access and confirmations", () => {
   it("keeps imported record details focused on the record and its source link", async () => {
     mocks.viewer = { is_superuser: true, roles: [] };
     mocks.get.mockResolvedValue({ id: "config-1", data: { name: "Edge firewall", source_system: "itglue", source_id: "source-42", source_url: "https://example.invalid/configuration", organization_id: "org-1" } });
-    renderApp("/org/org-1/configurations/config-1");
-    await screen.findByRole("heading", { name: "Edge firewall" });
-    expect(screen.queryByText("IT Glue source")).not.toBeInTheDocument();
-    expect(screen.queryByText("Source provenance")).not.toBeInTheDocument();
-    expect(screen.queryByText(/Bifrost record config-1/)).not.toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Open source" })).toHaveAttribute("href", "https://example.invalid/configuration");
-    expect(screen.getByText("No related items yet.")).toBeInTheDocument();
+    const open = vi.spyOn(window, "open").mockImplementation(() => null);
+    try {
+      renderApp("/org/org-1/configurations/config-1");
+      await screen.findByRole("heading", { level: 1, name: "Edge firewall" });
+      expect(screen.queryByText("IT Glue source")).not.toBeInTheDocument();
+      expect(screen.queryByText("Source provenance")).not.toBeInTheDocument();
+      expect(screen.queryByText(/Bifrost record config-1/)).not.toBeInTheDocument();
+      expect(screen.queryByText("source-42")).not.toBeInTheDocument();
+      expect(document.querySelector(".wiki-doc__source")).toHaveTextContent("IT Glue");
+      const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
+      expect(within(crumbs).getByRole("link", { name: "Configurations" })).toBeInTheDocument();
+      expect(within(crumbs).getByText("Edge firewall")).toHaveAttribute("aria-current", "page");
+      fireEvent.click(screen.getByRole("button", { name: "More configuration actions" }));
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Open in IT Glue" }));
+      expect(open).toHaveBeenCalledWith("https://example.invalid/configuration", "_blank", "noopener,noreferrer");
+      expect(screen.getByText("No related items yet.")).toBeInTheDocument();
+    } finally { open.mockRestore(); }
   });
 
   it("describes a native record deletion without an unrelated source-sync warning", async () => {
     mocks.viewer = { is_superuser: true, roles: [] };
     mocks.get.mockResolvedValue({ id: "config-1", data: { name: "Native firewall", source_system: "bifrost", organization_id: "org-1" } });
     renderApp("/org/org-1/configurations/config-1");
-    await screen.findByRole("heading", { name: "Native firewall" });
-    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    await screen.findByRole("heading", { level: 1, name: "Native firewall" });
+    fireEvent.click(screen.getByRole("button", { name: "More configuration actions" }));
+    expect(screen.queryByRole("menuitem", { name: "Open in IT Glue" })).not.toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete configuration" }));
     const dialog = screen.getByRole("dialog", { name: "Delete Configuration?" });
     expect(within(dialog).getByText("This removes the record from Bifrost Docs.")).toBeInTheDocument();
     expect(within(dialog).queryByText(/IT Glue/)).not.toBeInTheDocument();
+    expect(mocks.delete).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete record" }));
+    await waitFor(() => expect(mocks.delete).toHaveBeenCalledWith("docs-configurations", "config-1"));
   });
 
   it.each(["/org/org-1/documents/document-1", "/org/org-1/documents/new"])("preserves document navigation while working at %s", async (path) => {
@@ -458,7 +473,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     const title = screen.getByRole("textbox", { name: "Title" });
     expect(title).toHaveValue("Original runbook");
-    expect(screen.queryByRole("dialog", { name: "Edit Document" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { name: "Edit document" })).not.toBeInTheDocument();
     expect(screen.queryByRole("heading", { level: 1, name: "Original runbook" })).not.toBeInTheDocument();
     fireEvent.change(title, { target: { value: "Unsaved local draft" } });
     expect(screen.getByRole("toolbar", { name: "Editing" })).toHaveTextContent("Unsaved changes");
@@ -544,21 +559,22 @@ describe("Bifrost Docs write access and confirmations", () => {
     const article = screen.getByRole("article", { name: "Document content" });
 
     // jsdom reports no width, so the reader falls back to the 1024px window: narrow.
+    const support = () => screen.getByRole("complementary", { name: "Document details" });
     expect(screen.getAllByRole("heading", { level: 2, name: "Attachments" })).toHaveLength(1);
-    expect(within(article).getByRole("heading", { level: 2, name: "Attachments" })).toBeInTheDocument();
-    expect(within(article).getByRole("heading", { level: 2, name: "Related items" })).toBeInTheDocument();
-    expect(screen.queryByRole("complementary", { name: "Document details" })).not.toBeInTheDocument();
+    expect(support().closest(".wiki-doc.is-wide")).toBeNull();
+    expect(within(support()).getByRole("heading", { level: 2, name: "Attachments" })).toBeInTheDocument();
+    expect(within(support()).getByRole("heading", { level: 2, name: "Related items" })).toBeInTheDocument();
+    expect(within(article).queryByRole("heading", { level: 2, name: "Attachments" })).not.toBeInTheDocument();
+    const panel = support();
 
     resize(1200);
-    const rail = screen.getByRole("complementary", { name: "Document details" });
+    expect(support()).toBe(panel); // same element: resizing never remounts supporting panels
+    expect(support().closest(".wiki-doc.is-wide")).not.toBeNull();
     expect(screen.getAllByRole("heading", { level: 2, name: "Attachments" })).toHaveLength(1);
-    expect(within(rail).getByRole("heading", { level: 2, name: "Attachments" })).toBeInTheDocument();
-    expect(within(rail).getByRole("heading", { level: 2, name: "Related items" })).toBeInTheDocument();
-    expect(within(article).queryByRole("heading", { level: 2, name: "Attachments" })).not.toBeInTheDocument();
 
     resize(700);
-    expect(screen.queryByRole("complementary", { name: "Document details" })).not.toBeInTheDocument();
-    expect(within(screen.getByRole("article", { name: "Document content" })).getByRole("heading", { level: 2, name: "Attachments" })).toBeInTheDocument();
+    expect(support()).toBe(panel);
+    expect(support().closest(".wiki-doc.is-wide")).toBeNull();
   });
 
   it("keeps embedded image registry entries out of the file attachment list", async () => {
@@ -706,8 +722,9 @@ describe("Bifrost Docs write access and confirmations", () => {
     await screen.findByRole("heading", { level: 2, name: "Install agent" });
     expect(screen.queryByText("On this page")).not.toBeInTheDocument();
     resize(1200);
-    const rail = screen.getByRole("complementary", { name: "Document details" });
-    const outline = within(rail).getByRole("navigation", { name: "Document sections" });
+    const outline = screen.getByRole("navigation", { name: "Document sections" });
+    const rail = outline.closest(".wiki-doc__outline-slot") as HTMLElement;
+    expect(rail).not.toBeNull();
     expect(within(outline).getAllByRole("link").map(link => link.getAttribute("href"))).toEqual(["#section-install-agent", "#section-verify"]);
     expect(within(outline).getByRole("link", { name: "Install agent" })).toHaveAttribute("aria-current", "location");
     expect(within(rail).getByText("On this page")).toBeInTheDocument();
@@ -803,7 +820,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(mocks.query).toHaveBeenCalledWith("docs-document-folders", expect.objectContaining({ where: expect.objectContaining({ organization_id: "org-1" }) }));
   });
 
-  // PRODUCT BUG (reported): NewDocument's cancel builds `${catalogPath(...)}?folder=…`, but catalogPath already
+  // Regression (fixed): NewDocument's cancel builds `${catalogPath(...)}?folder=…`, but catalogPath already
   // ends in `?type=documents`, so the URL gets a second "?" and the folder is dropped on return.
   it("starts a new draft in the folder named by ?folder= and returns there on a clean cancel", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
@@ -860,7 +877,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(mocks.unsubscribe).not.toHaveBeenCalled();
   });
 
-  // PRODUCT BUG (reported): useDocumentIndex keeps its table ids in unscoped state and clears them in an
+  // Regression (fixed): useDocumentIndex keeps its table ids in unscoped state and clears them in an
   // effect, so the first render after an organization change subscribes the new scope with the old table id.
   it("clears a prior organization table ID before the replacement scope snapshot resolves", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
@@ -887,12 +904,13 @@ describe("Bifrost Docs write access and confirmations", () => {
     await waitFor(() => expect(mocks.subscribe).toHaveBeenCalledWith("folders-canonical-uuid", { eq: [{ row: "organization_id" }, "org-b"] }, expect.any(Function), expect.any(Function)));
   });
 
-  it("renders the original dashboard guidance before any recent visits", async () => {
+  it("renders the staff dashboard launcher before any recent visits", async () => {
     renderApp("/");
-    await screen.findByRole("heading", { name: "Dashboard" });
+    await screen.findByRole("heading", { level: 1, name: /^Welcome back/ });
     const main = screen.getByRole("main");
-    expect(within(main).getByText("Welcome to Bifrost Docs.")).toBeInTheDocument();
-    expect(within(main).getByRole("link", { name: "Browse organizations" })).toBeInTheDocument();
+    expect(within(main).getByRole("button", { name: /Search all documentation/ })).toBeInTheDocument();
+    expect(within(main).queryByRole("heading", { name: "Jump back in" })).not.toBeInTheDocument();
+    expect(await within(main).findByRole("button", { name: "Northern Star" })).toBeInTheDocument();
     expect(within(main).queryByText("Total documents")).not.toBeInTheDocument();
   });
 
@@ -962,7 +980,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     fireEvent.change(screen.getByLabelText("IP address"), { target: { value: "10.0.0.1" } });
     fireEvent.change(screen.getByLabelText("MAC address"), { target: { value: "00:11:22:33:44:55" } });
     fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "Perimeter device" } });
-    fireEvent.click(screen.getByRole("button", { name: "Create record" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create configuration" }));
 
     await waitFor(() => expect(mocks.insert).toHaveBeenCalledWith(
       "docs-configurations",
@@ -991,7 +1009,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     await screen.findByText("Active Directory");
     expect(screen.getAllByRole("button", { name: /Active Directory/ })).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: /Active Directory/ }));
-    await screen.findByRole("table", { name: "Global Flexible assets" });
+    await screen.findByRole("table", { name: "Global Custom assets" });
     await waitFor(() => {
       expect(mocks.query).toHaveBeenCalledWith(
         "docs-flexible-assets",
@@ -1008,12 +1026,12 @@ describe("Bifrost Docs write access and confirmations", () => {
     });
     renderApp("/browse?type=flexible-assets");
     await screen.findByRole("button", { name: /Endpoints/ });
-    fireEvent.change(screen.getByLabelText("Search flexible assets"), { target: { value: "Router" } });
-    const results = await screen.findByRole("table", { name: "Flexible assets" });
+    fireEvent.change(screen.getByLabelText("Search custom assets"), { target: { value: "Router" } });
+    const results = await screen.findByRole("table", { name: "Custom assets" });
     expect(within(results).getByText("Matching Router")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
     await screen.findByRole("button", { name: /Endpoints/ });
-    expect(screen.queryByRole("table", { name: "Flexible assets" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("table", { name: "Custom assets" })).not.toBeInTheDocument();
   });
 
   it("confirms a selected document archive before invoking the native-only bulk workflow", async () => {
@@ -1137,7 +1155,7 @@ describe("Bifrost Docs write access and confirmations", () => {
 
   it.each(["passwords", "flexible-asset-types"])("does not reinterpret %s lifecycle through the disabled filter", async kind => {
     renderApp(`/org/org-1/${kind}?showDisabled=1`);
-    await screen.findByRole("heading", { name: kind === "passwords" ? "Password metadata" : "Flexible asset types" });
+    await screen.findByRole("heading", { name: kind === "passwords" ? "Passwords" : "Flexible asset types" });
     expect(screen.queryByRole("switch", { name: "Show disabled" })).not.toBeInTheDocument();
     const listingCalls = mocks.query.mock.calls.filter(([table, options]) => table === `docs-${kind}` && options.limit === 25);
     expect(listingCalls.length).toBeGreaterThan(0);
@@ -1203,7 +1221,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(mocks.mutate).toHaveBeenCalledWith("functions/authoring.py::docs_publish_draft", { document_id: "document-1", confirmed: true });
   });
 
-  // PRODUCT BUG (reported): DocumentReaderLayout renders `supporting` in the appendix or the rail, so a width
+  // Regression (fixed): DocumentReaderLayout renders `supporting` in the appendix or the rail, so a width
   // change across 940px remounts Attachments/RelatedItems and drops their local state (the old DocumentTools
   // lifted that state above the layout).
   it("retains a selected attachment when the reader moves supporting panels between appendix and rail", async () => {
@@ -1216,14 +1234,13 @@ describe("Bifrost Docs write access and confirmations", () => {
     fireEvent.change(screen.getByLabelText("Choose attachment"), { target: { files: [file] } });
     expect(screen.getByRole("button", { name: "Drop a file or browse" })).toHaveTextContent(file.name);
     resize(800);
-    expect(within(screen.getByRole("article", { name: "Document content" })).getByRole("button", { name: "Drop a file or browse" })).toHaveTextContent(file.name);
+    expect(within(screen.getByRole("complementary", { name: "Document details" })).getByRole("button", { name: "Drop a file or browse" })).toHaveTextContent(file.name);
     resize(1200);
     expect(screen.getByRole("button", { name: "Drop a file or browse" })).toHaveTextContent(file.name);
     expect(screen.getByRole("button", { name: "Upload attachment" })).toBeEnabled();
     expect(mocks.upload).not.toHaveBeenCalled();
   });
 
-  // PRODUCT BUG (reported): same remount; the busy upload button and staged file are lost mid-upload.
   it("keeps an upload busy across layout transitions and completes it once", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
     let finishGrant!: () => void;
@@ -1247,7 +1264,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(mocks.upload).toHaveBeenCalledTimes(1);
   });
 
-  // PRODUCT BUG (reported): same remount; an open "Add related item" picker and its query are discarded.
+  // Regression (fixed): same remount; an open "Add related item" picker and its query are discarded.
   it("preserves the relationship picker and query when the reader moves between appendix and rail", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
     const resize = readerResize();
@@ -1425,8 +1442,8 @@ describe("Bifrost Docs write access and confirmations", () => {
       : { documents: [], total: 0 });
     mocks.get.mockResolvedValue({ id: "type-1", data: { organization_id: "org-1", fields: [{ key: "hostname", name: "Hostname", type: "text" }] } });
     renderApp("/org/org-1/assets");
-    fireEvent.click(await screen.findByRole("button", { name: "New flexible asset" }));
-    const dialog = await screen.findByRole("dialog", { name: "Create Flexible asset" });
+    fireEvent.click(await screen.findByRole("button", { name: "New custom asset" }));
+    const dialog = await screen.findByRole("dialog", { name: "New custom asset" });
     const picker = within(dialog).getByRole("combobox", { name: "Asset type" });
     expect(within(dialog).queryByLabelText("Flexible asset type ID")).not.toBeInTheDocument();
     await waitFor(() => expect(picker).toBeEnabled());
@@ -1434,7 +1451,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     fireEvent.click(await screen.findByRole("option", { name: "Network devices" }));
     fireEvent.change(within(dialog).getByLabelText("Name"), { target: { value: "Edge router" } });
     fireEvent.change(await within(dialog).findByLabelText("Hostname"), { target: { value: "edge-01" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create record" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create custom asset" }));
     await waitFor(() => expect(mocks.insert).toHaveBeenCalledWith("docs-flexible-assets", expect.objectContaining({ organization_id: "org-1", flexible_asset_type_id: "type-1", traits: { hostname: "edge-01" } })));
     expect(mocks.query).toHaveBeenCalledWith("docs-flexible-asset-types", expect.objectContaining({ where: { organization_id: "org-1" } }));
   });
@@ -1488,7 +1505,10 @@ describe("Bifrost Docs write access and confirmations", () => {
       ? { id: "asset-1", data: { name: "Directory", organization_id: "org-1", flexible_asset_type_id: "type-1", traits: { servers: { type: "Configurations", values: [{ id: 12, name: "Domain controller" }, { id: 13, name: "Backup server" }] } } } }
       : { id: "type-1", data: { name: "Active Directory" } });
     renderApp("/org/org-1/assets/type-1/asset-1");
-    expect(await screen.findByText("Domain controller, Backup server", { exact: true })).toBeVisible();
+    // Linked traits resolve to the migrated records' stable ids and become links.
+    const controller = await screen.findByRole("link", { name: "Domain controller" });
+    expect(controller.getAttribute("href")).toMatch(/^\/org\/org-1\/configurations\/[0-9a-f-]{36}$/);
+    expect(screen.getByRole("link", { name: "Backup server" })).toBeVisible();
     expect(screen.queryByText(/"resource-url"|"values":/)).not.toBeInTheDocument();
   });
 
@@ -1616,8 +1636,12 @@ describe("Bifrost Docs write access and confirmations", () => {
   it("renders the organization directory", async () => {
     renderApp("/organizations");
 
-    await screen.findByRole("heading", { name: "Organizations" });
-    expect(screen.getByPlaceholderText("Search organizations...")).toBeInTheDocument();
+    await screen.findByRole("heading", { level: 1, name: "Organizations" });
+    const search = screen.getByRole("searchbox", { name: "Search organizations" });
+    expect(await screen.findByRole("button", { name: "Northern Star" })).toBeInTheDocument();
+    fireEvent.change(search, { target: { value: "zzz" } });
+    expect(screen.getByText("No organizations match “zzz”.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Northern Star" })).not.toBeInTheDocument();
   });
 
   it("renders settings sections for administrators", async () => {

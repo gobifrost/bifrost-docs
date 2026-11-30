@@ -4,7 +4,10 @@
 .wiki-doc__actions { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; margin-left: auto; }
 .wiki-doc__actions .bds-button { min-height: 32px; }
 .wiki-doc__grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 48px; align-items: start; }
-.wiki-doc.is-wide .wiki-doc__grid { grid-template-columns: minmax(0, var(--wiki-measure)) minmax(200px, 240px); justify-content: space-between; }
+.wiki-doc.is-wide .wiki-doc__grid { grid-template-columns: minmax(0, var(--wiki-measure)) minmax(200px, 240px); grid-template-rows: auto 1fr; justify-content: space-between; row-gap: 28px; }
+.wiki-doc.is-wide .wiki-doc__article { grid-column: 1; grid-row: 1 / span 2; }
+.wiki-doc__outline-slot { grid-column: 2; grid-row: 1; position: sticky; top: 24px; z-index: 1; max-height: calc(60dvh); overflow-y: auto; scrollbar-width: thin; }
+.wiki-doc.is-wide .wiki-doc__support { grid-column: 2; grid-row: 2; align-self: start; margin: 0; padding: 0; border: 0; }
 .wiki-doc__article { min-width: 0; max-width: var(--wiki-measure); }
 .wiki-doc__header { display: grid; gap: 12px; margin-bottom: 28px; }
 .wiki-doc__title { margin: 0; color: var(--bf-ink); font-family: var(--bf-font-display); font-size: clamp(26px, 2.4vw, 34px); font-weight: 650; line-height: 1.18; letter-spacing: -0.022em; overflow-wrap: anywhere; }
@@ -30,7 +33,6 @@
 .wiki-crumbs svg { flex: 0 0 auto; }
 
 /* Rail */
-.wiki-doc__rail { position: sticky; top: 24px; display: grid; gap: 28px; max-height: calc(100dvh - 57px - 48px); overflow-y: auto; overscroll-behavior: contain; padding-bottom: 24px; scrollbar-width: thin; }
 .wiki-rail__label { margin: 0 0 10px; color: var(--bf-muted); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
 .wiki-outline ul { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; border-left: 1px solid var(--bf-line); }
 .wiki-outline li[data-depth="1"] a { padding-left: 24px; }
@@ -45,14 +47,12 @@
 .wiki-outline--inline nav { padding: 0 14px 12px; }
 
 /* Supporting sections (attachments, related) share one quiet treatment. */
-.wiki-doc__rail .utility-card, .wiki-doc__appendix .utility-card { padding: 0; border: 0; background: transparent; box-shadow: none; }
-.wiki-doc__rail .utility-card__heading h2, .wiki-doc__appendix .utility-card__heading h2 { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--bf-muted); font-family: var(--bf-font-sans); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
-.wiki-doc__rail .utility-card__heading h2 svg, .wiki-doc__appendix .utility-card__heading h2 svg { width: 13px; height: 13px; }
-.wiki-doc__rail .utility-card__heading, .wiki-doc__appendix .utility-card__heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; margin-bottom: 8px; }
-.wiki-doc__rail .utility-card__actions .bds-button, .wiki-doc__appendix .utility-card__actions .bds-button { width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; }
-.wiki-doc__rail .muted, .wiki-doc__appendix .muted { margin: 0; color: var(--bf-muted); font-size: 12.5px; }
-.wiki-doc__appendix { display: grid; gap: 28px; margin-top: 48px; padding-top: 24px; border-top: 1px solid var(--bf-line); }
-@media (min-width: 640px) { .wiki-doc__appendix { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.wiki-doc__support .utility-card, .wiki-doc__support .utility-card { padding: 0; border: 0; background: transparent; box-shadow: none; }
+.wiki-doc__support .utility-card__heading h2, .wiki-doc__support .utility-card__heading h2 { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--bf-muted); font-family: var(--bf-font-sans); font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; }
+.wiki-doc__support .utility-card__heading h2 svg, .wiki-doc__support .utility-card__heading h2 svg { width: 13px; height: 13px; }
+.wiki-doc__support .utility-card__heading, .wiki-doc__support .utility-card__heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 28px; margin-bottom: 8px; }
+.wiki-doc__support .utility-card__actions .bds-button, .wiki-doc__support .utility-card__actions .bds-button { width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0; }
+.wiki-doc__support .muted, .wiki-doc__support .muted { margin: 0; color: var(--bf-muted); font-size: 12.5px; }
 
 /* Article typography */
 .wiki-doc__body { color: var(--bf-ink); font-size: 15.5px; line-height: 1.72; overflow-wrap: break-word; }
@@ -92,22 +92,27 @@
   .wiki-doc__header { margin-bottom: 20px; }
 }
 @media print {
-  .docs-shell__sidebar, .docs-shell__header, .document-workspace__navigation, .document-workspace__browse, .wiki-doc__topbar, .wiki-doc__rail, .wiki-doc__appendix { display: none !important; }
+  .docs-shell__sidebar, .docs-shell__header, .document-workspace__navigation, .document-workspace__browse, .wiki-doc__topbar, .wiki-doc__rail, .wiki-doc__support { display: none !important; }
   .document-workspace.has-navigation { grid-template-columns: 1fr; }
 }
 
 /* Related items and attachments inside the reader */
-.wiki-doc__rail .related-items li, .wiki-doc__appendix .related-items li { position: relative; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; align-items: start; padding: 8px 0; border-top: 0; }
-.wiki-doc__rail .related-items li + li, .wiki-doc__appendix .related-items li + li { border-top: 1px solid var(--bf-line); }
-.wiki-doc__rail .related-items li > svg, .wiki-doc__appendix .related-items li > svg { width: 15px; height: 15px; margin-top: 3px; color: var(--bf-muted); }
-.wiki-doc__rail .related-items li strong, .wiki-doc__appendix .related-items li strong { white-space: normal; font-size: 13px; font-weight: 500; line-height: 1.4; }
-.wiki-doc__rail .related-item__name, .wiki-doc__appendix .related-item__name { display: inline; min-height: 0; line-height: inherit; white-space: normal; color: var(--bf-primary); font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
-.wiki-doc__rail .related-items li small, .wiki-doc__appendix .related-items li small { font-size: 11.5px; }
-.wiki-doc__rail .related-items li > .bds-button, .wiki-doc__appendix .related-items li > .bds-button { position: absolute; top: 4px; width: 26px; min-width: 26px; height: 26px; min-height: 26px; padding: 0; opacity: 0; background: var(--bf-canvas); }
-.wiki-doc__rail .related-items li > .bds-button:nth-last-child(2), .wiki-doc__appendix .related-items li > .bds-button:nth-last-child(2) { right: 28px; }
-.wiki-doc__rail .related-items li > .bds-button:last-child, .wiki-doc__appendix .related-items li > .bds-button:last-child { right: 0; }
-.wiki-doc__rail .related-items li:hover > .bds-button, .wiki-doc__rail .related-items li:focus-within > .bds-button, .wiki-doc__appendix .related-items li:hover > .bds-button, .wiki-doc__appendix .related-items li:focus-within > .bds-button { opacity: 1; }
-@media (hover: none) { .wiki-doc__rail .related-items li > .bds-button, .wiki-doc__appendix .related-items li > .bds-button { opacity: 1; } }
-.wiki-doc__rail .related-items ul, .wiki-doc__appendix .related-items ul, .wiki-doc__rail .attachments ul, .wiki-doc__appendix .attachments ul { max-height: none; gap: 0; }
-.wiki-doc__rail .attachment-drop-zone, .wiki-doc__appendix .attachment-drop-zone { min-height: 40px; margin-bottom: 8px; font-size: 12.5px; }
+.wiki-doc__support .related-items li, .wiki-doc__support .related-items li { position: relative; grid-template-columns: 16px minmax(0, 1fr); gap: 8px; align-items: start; padding: 8px 0; border-top: 0; }
+.wiki-doc__support .related-items li + li, .wiki-doc__support .related-items li + li { border-top: 1px solid var(--bf-line); }
+.wiki-doc__support .related-items li > svg, .wiki-doc__support .related-items li > svg { width: 15px; height: 15px; margin-top: 3px; color: var(--bf-muted); }
+.wiki-doc__support .related-items li strong, .wiki-doc__support .related-items li strong { white-space: normal; font-size: 13px; font-weight: 500; line-height: 1.4; }
+.wiki-doc__support .related-item__name, .wiki-doc__support .related-item__name { display: inline; min-height: 0; line-height: inherit; white-space: normal; color: var(--bf-primary); font-size: 13px; font-weight: 500; overflow-wrap: anywhere; }
+.wiki-doc__support .related-items li small, .wiki-doc__support .related-items li small { font-size: 11.5px; }
+.wiki-doc__support .related-items li > .bds-button, .wiki-doc__support .related-items li > .bds-button { position: absolute; top: 4px; width: 26px; min-width: 26px; height: 26px; min-height: 26px; padding: 0; opacity: 0; background: var(--bf-canvas); }
+.wiki-doc__support .related-items li > .bds-button:nth-last-child(2), .wiki-doc__support .related-items li > .bds-button:nth-last-child(2) { right: 28px; }
+.wiki-doc__support .related-items li > .bds-button:last-child, .wiki-doc__support .related-items li > .bds-button:last-child { right: 0; }
+.wiki-doc__support .related-items li:hover > .bds-button, .wiki-doc__support .related-items li:focus-within > .bds-button, .wiki-doc__support .related-items li:hover > .bds-button, .wiki-doc__support .related-items li:focus-within > .bds-button { opacity: 1; }
+@media (hover: none) { .wiki-doc__support .related-items li > .bds-button, .wiki-doc__support .related-items li > .bds-button { opacity: 1; } }
+.wiki-doc__support .related-items ul, .wiki-doc__support .related-items ul, .wiki-doc__support .attachments ul, .wiki-doc__support .attachments ul { max-height: none; gap: 0; }
+.wiki-doc__support .attachment-drop-zone, .wiki-doc__support .attachment-drop-zone { min-height: 40px; margin-bottom: 8px; font-size: 12.5px; }
 .wiki-doc__copied { color: var(--bf-success); font-size: 12px; font-weight: 500; }
+
+/* Supporting panels: rail on wide layouts, appendix below the article otherwise. */
+.wiki-doc__support, .record-sheet__rail { display: grid; gap: 28px; align-content: start; min-width: 0; }
+.wiki-doc:not(.is-wide) .wiki-doc__support { margin-top: 8px; padding-top: 24px; border-top: 1px solid var(--bf-line); }
+@media (min-width: 640px) { .wiki-doc:not(.is-wide) .wiki-doc__support, .record-sheet:not(.is-wide) .record-sheet__rail { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

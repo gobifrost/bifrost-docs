@@ -92,8 +92,8 @@ export function RecordLayout({ topbar, header, notices, children, supporting }: 
     <header className="record-sheet__header">{header}</header>
     {notices}
     <div className="record-sheet__grid">
-      <div className="record-sheet__main">{children}{!wide && <div className="wiki-doc__appendix">{supporting}</div>}</div>
-      {wide && <aside className="wiki-doc__rail record-sheet__rail" aria-label="Record details">{supporting}</aside>}
+      <div key="main" className="record-sheet__main">{children}</div>
+      <aside key="supporting" className="wiki-doc__support record-sheet__rail" aria-label="Record details">{supporting}</aside>
     </div>
   </div>;
 }

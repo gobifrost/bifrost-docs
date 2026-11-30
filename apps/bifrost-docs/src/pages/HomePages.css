@@ -61,3 +61,15 @@
 .home-recent-strip small { overflow: hidden; color: var(--bf-muted); font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 640px) { .org-directory__grid, .home-recent-strip { grid-template-columns: minmax(0, 1fr); } }
 .home-page > * { min-width: 0; }
+.count-list { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.count-list a { display: grid; grid-template-columns: 16px minmax(0, 1fr) minmax(60px, 30%) 52px; align-items: center; gap: 10px; min-height: 38px; padding: 4px 6px; border-radius: 6px; color: var(--bf-ink); text-decoration: none; }
+.count-list a:hover { background: var(--bf-cool); }
+.count-list a:focus-visible { outline: 2px solid var(--bf-primary); outline-offset: -2px; }
+.count-list a > svg { color: var(--bf-muted); }
+.count-list a.is-empty { color: var(--bf-muted); }
+.count-list__name { overflow: hidden; font-size: 13.5px; text-overflow: ellipsis; white-space: nowrap; }
+.count-list__bar { height: 6px; border-radius: 999px; background: var(--bf-cool); overflow: hidden; }
+.count-list__bar span { display: block; height: 100%; border-radius: inherit; background: color-mix(in srgb, var(--bf-primary) 70%, transparent); }
+.count-list__count { font-size: 13px; font-variant-numeric: tabular-nums; text-align: right; }
+.count-list__toggle { margin-top: 8px; padding: 4px 6px; border: 0; background: transparent; color: var(--bf-primary); font: inherit; font-size: 12.5px; cursor: pointer; }
+@media (max-width: 480px) { .count-list a { grid-template-columns: 16px minmax(0, 1fr) 44px; } .count-list__bar { display: none; } }

@@ -492,3 +492,6 @@ dd { margin: 7px 0 0; overflow-wrap: anywhere; }
   .rich-toolbar-button { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
   .rich-toolbar .bds-action-menu__trigger { min-height: 44px; }
 }
+.editor-grid > :has(textarea) { grid-column: 1 / -1; }
+.editor-grid textarea { min-height: 120px; }
+@media (max-width: 480px) { [data-slot="dialog-title"], .bds-dialog header h3 { font-size: 20px; line-height: 1.25; } }
