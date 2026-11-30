@@ -4,10 +4,10 @@
 .wiki-doc__actions { display: flex; flex: 0 0 auto; align-items: center; gap: 6px; margin-left: auto; }
 .wiki-doc__actions .bds-button { min-height: 32px; }
 .wiki-doc__grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 48px; align-items: start; }
-.wiki-doc.is-wide .wiki-doc__grid { grid-template-columns: minmax(0, var(--wiki-measure)) minmax(200px, 240px); grid-template-rows: auto 1fr; justify-content: space-between; row-gap: 28px; }
+.wiki-doc.is-wide .wiki-doc__grid { grid-template-columns: minmax(0, var(--wiki-measure)) minmax(200px, 240px); grid-template-rows: auto 1fr; /* support first, then the sticky outline, so nothing scrolls beneath it */ justify-content: space-between; row-gap: 28px; }
 .wiki-doc.is-wide .wiki-doc__article { grid-column: 1; grid-row: 1 / span 2; }
-.wiki-doc__outline-slot { grid-column: 2; grid-row: 1; position: sticky; top: 24px; z-index: 1; max-height: calc(60dvh); overflow-y: auto; scrollbar-width: thin; }
-.wiki-doc.is-wide .wiki-doc__support { grid-column: 2; grid-row: 2; align-self: start; margin: 0; padding: 0; border: 0; }
+.wiki-doc__outline-slot { grid-column: 2; grid-row: 2; align-self: start; position: sticky; top: 24px; z-index: 1; max-height: calc(60dvh); overflow-y: auto; scrollbar-width: thin; }
+.wiki-doc.is-wide .wiki-doc__support { grid-column: 2; grid-row: 1; align-self: start; margin: 0; padding: 0; border: 0; }
 .wiki-doc__article { min-width: 0; max-width: var(--wiki-measure); }
 .wiki-doc__header { display: grid; gap: 12px; margin-bottom: 28px; }
 .wiki-doc__title { margin: 0; color: var(--bf-ink); font-family: var(--bf-font-display); font-size: clamp(26px, 2.4vw, 34px); font-weight: 650; line-height: 1.18; letter-spacing: -0.022em; overflow-wrap: anywhere; }
