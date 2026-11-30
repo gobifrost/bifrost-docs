@@ -501,7 +501,7 @@ async def _transfer_member(run_id: str, generation: str, group: dict[str, Any], 
             and not prior.get("integrity_error") and re.fullmatch(r"[0-9a-f]{64}", str(prior.get("sha256") or ""))
             and await files.exists(path, location=location, scope=target)):
         return False, 0
-    await tables.upsert(FILE_ORG_GRANTS_TABLE, stable_id(target, "file-org-grant", target), {"organization_id": target, "path_prefix": target})
+    await tables.upsert(FILE_ORG_GRANTS_TABLE, stable_id(target, "file-org-grant", target), {"organization_id": target, "path_prefix": target, "write_prefix": f"{target}/bifrost"})
     signed = await files.get_signed_url(path, method="PUT", content_type=mime, location=location, scope=target)
     url = _absolute_platform_url(signed["url"])
     source = await asyncio.to_thread(archive.open, member, "r", password)

@@ -86,7 +86,7 @@ export function normalizeDocumentHtml(root: DocumentFragment | HTMLElement, titl
     for (const child of Array.from(root.children)) {
       if (isBlank(child)) { child.remove(); continue; }
       const text = normalizeText(child.textContent ?? "");
-      if (text === wanted && !child.querySelector("img,table")) child.remove();
+      if (text === wanted && !child.querySelector("img,table,a,video,iframe") && !child.id) child.remove();
       break;
     }
   }
@@ -110,10 +110,14 @@ export function normalizeDocumentHtml(root: DocumentFragment | HTMLElement, titl
   root.querySelectorAll<HTMLElement>("h1, h2, h3").forEach((heading, index) => {
     const text = (heading.textContent ?? "").replace(/\s+/g, " ").trim();
     if (!text) return;
-    const base = `section-${slug(text)}`;
-    const count = seen.get(base) ?? 0; seen.set(base, count + 1);
-    const id = count ? `${base}-${count + 1}` : base;
-    heading.id = id;
+    // Keep authored anchors so imported in-document links still resolve.
+    let id = heading.id;
+    if (!id) {
+      const base = `section-${slug(text)}`;
+      const count = seen.get(base) ?? 0; seen.set(base, count + 1);
+      id = count ? `${base}-${count + 1}` : base;
+      heading.id = id;
+    }
     headings.push({ id, level: Number(heading.tagName[1]) || index, text: text.slice(0, 140) });
   });
   return headings;

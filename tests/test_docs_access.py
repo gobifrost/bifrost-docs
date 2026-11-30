@@ -38,7 +38,7 @@ def test_editor_is_not_a_docs_administrator(monkeypatch):
 
 
 def test_platform_admin_needs_no_role_lookup(monkeypatch):
-    _ctx(monkeypatch, user="u-9", original_platform=True)
+    _ctx(monkeypatch, user="u-9", original="u-9", original_platform=True)
     fake = _Roles({})
     monkeypatch.setattr(docs_access, "roles", fake)
     assert asyncio.run(docs_access.caller_is_docs_admin()) is True
@@ -53,3 +53,26 @@ def test_missing_role_fails_closed(monkeypatch):
             return []
     monkeypatch.setattr(docs_access, "roles", NoRoles())
     assert asyncio.run(docs_access.caller_is_docs_admin()) is False
+
+
+def test_run_as_identity_does_not_lend_its_authority(monkeypatch):
+    # The acting identity is a platform admin and a Docs Administrator; the original caller is neither.
+    _ctx(monkeypatch, user="service-admin", original="u-editor", platform=True, original_platform=False)
+    monkeypatch.setattr(docs_access, "roles", _Roles({"r-admin": ["service-admin"], "r-editor": ["u-editor"]}))
+    assert asyncio.run(docs_access.caller_is_docs_admin()) is False
+    assert asyncio.run(docs_access.caller_can_edit()) is True
+
+
+def test_reader_cannot_edit(monkeypatch):
+    _ctx(monkeypatch, user="u-reader")
+    monkeypatch.setattr(docs_access, "roles", _Roles({"r-admin": [], "r-editor": []}))
+    with pytest.raises(docs_access.UserError, match="Editor"):
+        asyncio.run(docs_access.require_editor("Creating a draft"))
+
+
+def test_unclassified_rows_are_treated_as_restricted(monkeypatch):
+    _ctx(monkeypatch, user="u-editor")
+    monkeypatch.setattr(docs_access, "roles", _Roles({"r-admin": [], "r-editor": ["u-editor"]}))
+    with pytest.raises(docs_access.UserError):
+        asyncio.run(docs_access.require_unrestricted_or_admin({}))
+    asyncio.run(docs_access.require_unrestricted_or_admin({"restricted": False}))

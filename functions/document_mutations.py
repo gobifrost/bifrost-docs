@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from bifrost import UserError, context, files, tables, workflow
-from modules.docs_access import require_unrestricted_or_admin
+from modules.docs_access import caller_is_docs_admin, is_unrestricted, require_editor, require_unrestricted_or_admin
 
 from functions.attachments import validate_owned_attachment_storage_path
 from functions.indexing import delete_document_index, sync_document_index
@@ -153,6 +153,24 @@ def _safe_attachment_path(
         return None
 
 
+async def _has_restricted_attachment(organization_id: str, document_id: str) -> bool:
+    offset = 0
+    while True:
+        page = await tables.query(
+            ATTACHMENTS_TABLE,
+            where={"organization_id": organization_id, "parent_type": "documents", "parent_id": document_id},
+            limit=200,
+            offset=offset,
+            scope=organization_id,
+        )
+        rows = list(page.documents or [])
+        if any(not is_unrestricted(_data(row)) for row in rows):
+            return True
+        if len(rows) < 200:
+            return False
+        offset += len(rows)
+
+
 async def _delete_attachments(organization_id: str, document_id: str) -> int:
     deleted = 0
     while True:
@@ -248,6 +266,7 @@ async def docs_update_document(
 ) -> dict[str, str]:
     """Update presentation fields only, preserving native or IT Glue provenance."""
     doc_id, existing, organization_id = await _get_document(document_id)
+    await require_editor("Editing a document")
     await require_unrestricted_or_admin(existing, "This document")
     changes: dict[str, Any] = {}
     if title is not None:
@@ -316,6 +335,9 @@ async def docs_bulk_archive_documents(document_ids: list[str]) -> dict[str, Any]
     # Complete preflight before the first write. A missing or cross-tenant ID
     # must never turn a multi-select action into a partial archive.
     selected = [await _get_document(document_id) for document_id in normalized_ids]
+    await require_editor("Archiving documents")
+    if any(not is_unrestricted(data) for _, data, _ in selected) and not await caller_is_docs_admin():
+        raise UserError("The selection includes restricted documents, which require Bifrost Docs Administrator access")
     archived_document_ids: list[str] = []
     already_archived_document_ids: list[str] = []
     skipped_source_owned_document_ids: list[str] = []
@@ -374,7 +396,10 @@ async def docs_bulk_archive_documents(document_ids: list[str]) -> dict[str, Any]
 async def docs_delete_document(document_id: str) -> dict[str, str]:
     """Remove a document's index, attachments, relationships, row, and audit event."""
     doc_id, existing, organization_id = await _get_document(document_id)
+    await require_editor("Deleting a document")
     await require_unrestricted_or_admin(existing, "This document")
+    if not await caller_is_docs_admin() and await _has_restricted_attachment(organization_id, doc_id):
+        raise UserError("This document has restricted attachments, which require Bifrost Docs Administrator access")
     try:
         await delete_document_index(organization_id, doc_id)
         attachment_count = await _delete_attachments(organization_id, doc_id)

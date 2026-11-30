@@ -618,6 +618,7 @@ def test_editor_may_still_change_an_unrestricted_document(monkeypatch) -> None:
 
     async def allowed():
         await docs_access.require_unrestricted_or_admin({"restricted": False})
-        await docs_access.require_unrestricted_or_admin({})
 
     asyncio.run(allowed())
+    with pytest.raises(docs_access.UserError):
+        asyncio.run(docs_access.require_unrestricted_or_admin({}))

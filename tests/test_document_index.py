@@ -45,10 +45,10 @@ def _fixture() -> _Tables:
     return _Tables({
         "docs-document-folders": [
             {"id": "f1", "data": {"organization_id": "org-a", "name": "Network", "parent_id": "", "source_system": "itglue", "restricted": False, "raw": {"huge": "x" * 1000}}},
-            {"id": "f2", "data": {"organization_id": "org-b", "name": "Other tenant", "parent_id": ""}},
+            {"id": "f2", "data": {"organization_id": "org-b", "name": "Other tenant", "parent_id": "", "restricted": False}},
         ],
         "docs-documents": [
-            {"id": "d1", "updated_at": "2026-11-01T00:00:00Z", "data": {"organization_id": "org-a", "name": "Firewall", "folder_id": "f1", "source_system": "itglue", "content": "<p>body</p>", "rendered_content": "<p>body</p>", "raw": {"secret": "no"}, "source_updated_at": "2026-10-01T00:00:00Z"}},
+            {"id": "d1", "updated_at": "2026-11-01T00:00:00Z", "data": {"organization_id": "org-a", "name": "Firewall", "folder_id": "f1", "source_system": "itglue", "restricted": False, "content": "<p>body</p>", "rendered_content": "<p>body</p>", "raw": {"secret": "no"}, "source_updated_at": "2026-10-01T00:00:00Z"}},
             {"id": "d2", "data": {"organization_id": "org-a", "name": "Old", "folder_id": "", "archived": True}},
             {"id": "d3", "data": {"organization_id": "org-a", "name": "Draft", "folder_id": "", "source_system": "bifrost", "status": "draft", "restricted": True}},
         ],
@@ -114,3 +114,10 @@ def test_restricted_titles_appear_only_for_docs_administrators(monkeypatch) -> N
     result = asyncio.run(catalog.docs_document_index())
     assert [document["id"] for document in result["documents"]] == ["d1", "d3"]
     assert result["documents"][1]["restricted"] is True
+
+
+def test_unclassified_rows_are_hidden_from_non_admins(monkeypatch) -> None:
+    fake = _Tables({"docs-document-folders": [], "docs-documents": [{"id": "x", "data": {"organization_id": "org-a", "name": "No flag", "folder_id": ""}}]})
+    monkeypatch.setattr(catalog, "context", _context("org-a", provider=False))
+    monkeypatch.setattr(catalog, "tables", fake)
+    assert asyncio.run(catalog.docs_document_index())["documents"] == []

@@ -61,12 +61,14 @@ const traitKinds: Record<string, { resource: string; route: string }> = {
 export function LinkedTraitValue({ value, organizationId }: { value: { type?: unknown; values?: unknown }; organizationId: string }) {
   const kind = traitKinds[String(value.type ?? "").toLowerCase().replace(/[^a-z]/g, "")];
   const items = Array.isArray(value.values) ? value.values.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object") : [];
-  const [ids, setIds] = useState<Record<string, string>>({});
+  const [resolved, setIds] = useState<{ key: string; ids: Record<string, string> }>({ key: "", ids: {} });
+  const resolveKey = `${organizationId}:${kind?.resource ?? ""}`;
+  const ids = resolved.key === resolveKey ? resolved.ids : {};
   useEffect(() => {
     if (!kind || !organizationId || !crypto?.subtle) return;
     let active = true;
     Promise.all(items.map(async item => [String(item.id), await stableId(organizationId, kind.resource, String(item.id))] as const))
-      .then(pairs => { if (active) setIds(Object.fromEntries(pairs)); }).catch(() => undefined);
+      .then(pairs => { if (active) setIds({ key: resolveKey, ids: Object.fromEntries(pairs) }); }).catch(() => undefined);
     return () => { active = false; };
   }, [kind?.resource, organizationId, JSON.stringify(items.map(item => item.id))]);
   if (!items.length) return <span className="record-prop__empty">Not set</span>;

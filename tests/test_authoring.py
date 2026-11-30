@@ -75,7 +75,7 @@ def test_create_draft_writes_a_native_scoped_draft_and_audit_event(monkeypatch) 
         )
     )
 
-    assert result == {"document_id": "native-doc-1", "organization_id": "customer-a", "status": "draft"}
+    assert result == {"document_id": "native-doc-1", "organization_id": "customer-a", "status": "draft", "restricted": False}
     document = tables.rows["native-doc-1"]
     assert document["source_system"] == "bifrost"
     assert document["source_id"] == "native-doc-1"
@@ -396,3 +396,27 @@ def test_folder_only_draft_update_preserves_body_and_ticket_citations(monkeypatc
     asyncio.run(authoring.docs_update_draft("doc-1", folder_id="folder-1"))
     assert tables.rows["doc-1"] == {**original, "folder_id": "folder-1", "source_updated_at": tables.rows["doc-1"]["source_updated_at"]}
     assert set(tables.updates[-1][2]) == {"folder_id", "source_updated_at"}
+
+
+def test_agent_reader_cannot_create_or_publish(monkeypatch, docs_roles) -> None:
+    # Agent tool calls are authorized by the agent ACL, so the tool must check roles itself.
+    docs_roles.members = {"role-admin": set(), "role-editor": set()}
+    tables = _Tables()
+    _set_context(monkeypatch, org_id="provider", provider=True)
+    monkeypatch.setattr(authoring, "tables", tables)
+    with pytest.raises(authoring.UserError, match="Editor"):
+        asyncio.run(authoring.docs_create_draft(organization_id="customer-a", title="VPN recovery", content="Use the managed VPN client to reconnect."))
+    with pytest.raises(authoring.UserError, match="Administrator"):
+        asyncio.run(authoring.docs_publish_draft(document_id="doc-1", confirmed=True))
+    assert tables.inserts == []
+
+
+def test_editor_cannot_create_a_draft_in_a_restricted_folder(monkeypatch, docs_roles) -> None:
+    docs_roles.members = {"role-admin": set(), "role-editor": {"user-1"}}
+    tables = _Tables()
+    tables.rows["folder-r"] = {"organization_id": "customer-a", "restricted": True}
+    _set_context(monkeypatch, org_id="provider", provider=True)
+    monkeypatch.setattr(authoring, "tables", tables)
+    with pytest.raises(authoring.UserError, match="restricted folder"):
+        asyncio.run(authoring.docs_create_draft(organization_id="customer-a", title="VPN recovery", content="Use the managed VPN client to reconnect.", folder_id="folder-r"))
+    assert not any(table == authoring.DOCUMENTS_TABLE for table, *_ in tables.inserts)

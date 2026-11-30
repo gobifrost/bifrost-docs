@@ -46,4 +46,10 @@ describe("imported document cleanup", () => {
     expect(html).toContain('style="background-color: #ffff00"');
     expect(html).not.toContain("#ffffff");
   });
+
+  it("keeps authored heading anchors and linked title blocks", () => {
+    const { headings } = run('<h2 id="install">Install</h2>');
+    expect(headings[0].id).toBe("install");
+    expect(run('<p><a href="https://x.test">Runbook</a></p><p>Body</p>', "Runbook").html).toContain("https://x.test");
+  });
 });

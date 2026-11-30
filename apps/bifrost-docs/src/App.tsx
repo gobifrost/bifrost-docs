@@ -321,7 +321,7 @@ function NewDocument() {
   // An org-scoped route is authoritative; the shared selection can briefly reset during a session refresh.
   const draftOrganizationId = orgId ? decodeURIComponent(orgId) : target.organizationId;
   const navigate = useNavigate();
-  const create = useWorkflowMutation<{ document_id: string }>("functions/authoring.py::docs_create_draft");
+  const create = useWorkflowMutation<{ document_id: string; restricted?: boolean }>("functions/authoring.py::docs_create_draft");
   const updateDraft = useWorkflowMutation("functions/authoring.py::docs_update_draft");
   const ensureGrant = useWorkflowMutation(attachmentWorkflowRefs.ensureGrant);
   const registerAttachment = useWorkflowMutation(attachmentWorkflowRefs.register);
@@ -338,10 +338,11 @@ function NewDocument() {
     pendingImages.current.set(reference, file);
     return reference;
   }
-  async function uploadStagedImage(documentId: string, pendingReference: string, file: File) {
+  async function uploadStagedImage(documentId: string, pendingReference: string, file: File, restricted: boolean) {
     const attachmentId = pendingReference.slice("bifrost-pending:".length);
     const fileName = safeAttachmentFileName(file.name);
-    const location = attachmentLocation(false);
+    // The server decides restriction (inherited from the folder); never guess it client-side.
+    const location = attachmentLocation(restricted);
     const path = nativeAttachmentPath(draftOrganizationId, documentId, attachmentId, fileName);
     let uploaded = false;
     try {
@@ -366,7 +367,7 @@ function NewDocument() {
       documentId = result.document_id;
       const resolvedReferences = new Map<string, string>();
       for (const [pendingReference, file] of pendingImages.current) {
-        const upload = await uploadStagedImage(documentId, pendingReference, file);
+        const upload = await uploadStagedImage(documentId, pendingReference, file, result.restricted !== false);
         uploadedAttachmentIds.push(upload.attachmentId);
         resolvedReferences.set(pendingReference, upload.reference);
       }
@@ -379,7 +380,7 @@ function NewDocument() {
     }
   }
   const creating = create.loading || updateDraft.loading || ensureGrant.loading || registerAttachment.loading;
-  const dirty = Boolean(title.trim() || content.replace(/<[^>]*>/g, "").trim());
+  const dirty = Boolean(title.trim() || content.replace(/<[^>]*>/g, "").trim() || /<img\b/i.test(content) || folderId !== (searchParams.get("folder") ?? ""));
   return <DocumentEditorShell heading="New draft" title={title} onTitleChange={setTitle} dirty={dirty} saving={creating} saveLabel="Create draft" onSave={() => void saveDraft()} onCancel={() => { const destination = catalogPath("documents", orgId ?? draftOrganizationId); navigate(folderId ? `${destination}${destination.includes("?") ? "&" : "?"}folder=${encodeURIComponent(folderId)}` : destination); }}
     notices={<>{!orgId && <CreationOrganizationField target={target} />}<p className="wiki-editor__note">Drafts stay inside {target.selected?.name || "the selected organization"} until a Bifrost Docs Administrator publishes them.</p>{error && <BfAlert tone="danger" title="Could not create draft">{error}</BfAlert>}</>}
     properties={<DocumentFolderField organizationId={draftOrganizationId} value={folderId} onValueChange={setFolderId} label="Folder" />}

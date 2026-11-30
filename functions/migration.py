@@ -1021,7 +1021,7 @@ async def _resolve_organization_mappings(
         await tables.upsert(
             FILE_ORG_GRANTS_TABLE,
             stable_id(target_id, "file-org-grant", target_id),
-            {"organization_id": target_id, "path_prefix": target_id},
+            {"organization_id": target_id, "path_prefix": target_id, "write_prefix": f"{target_id}/bifrost"},
         )
         resolved.append((source_id, target_id))
     if target_filter - seen_targets:

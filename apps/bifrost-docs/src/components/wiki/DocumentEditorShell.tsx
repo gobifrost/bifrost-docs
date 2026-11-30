@@ -14,11 +14,33 @@ export function DocumentEditorShell({ heading, title, onTitleChange, properties,
   const save = useRef(onSave); save.current = onSave;
   const cancelRequested = () => { if (dirty) setConfirmDiscard(true); else onCancel(); };
   const cancelRef = useRef(cancelRequested); cancelRef.current = cancelRequested;
+  const savingRef = useRef(saving); savingRef.current = saving;
+  const DISCARD = "Discard your unsaved changes to this document?";
+
+  // In-app links do not fire beforeunload; confirm before leaving with unsaved edits.
+  useEffect(() => {
+    if (!dirty) return;
+    const onClick = (event: MouseEvent) => {
+      if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const anchor = (event.target instanceof Element ? event.target.closest("a[href]") : null) as HTMLAnchorElement | null;
+      if (!anchor || anchor.target === "_blank" || anchor.closest(".wiki-editor")) return;
+      if (!window.confirm(DISCARD)) { event.preventDefault(); event.stopPropagation(); }
+    };
+    // Back/forward: hold a same-URL history entry so the first Back can be confirmed.
+    history.pushState({ ...(history.state ?? {}), wikiEditorGuard: true }, "", window.location.href);
+    const onPop = () => {
+      if (window.confirm(DISCARD)) { window.removeEventListener("popstate", onPop); history.back(); }
+      else history.pushState({ ...(history.state ?? {}), wikiEditorGuard: true }, "", window.location.href);
+    };
+    document.addEventListener("click", onClick, true);
+    window.addEventListener("popstate", onPop);
+    return () => { document.removeEventListener("click", onClick, true); window.removeEventListener("popstate", onPop); };
+  }, [dirty]);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s") { event.preventDefault(); if (!saving) save.current(); }
-      else if (event.key === "Escape" && !document.querySelector("dialog[open], [role='dialog']")) { cancelRef.current(); }
+      else if (event.key === "Escape" && !savingRef.current && !document.querySelector("dialog[open], [role='dialog']")) { cancelRef.current(); }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);

@@ -7,7 +7,7 @@ from urllib.parse import quote
 
 from bifrost import UserError, context, organizations, tables, tool, workflow
 
-from modules.docs_access import caller_is_docs_admin
+from modules.docs_access import caller_is_docs_admin, is_unrestricted
 
 
 def _caller_org_id() -> str | None:
@@ -221,7 +221,7 @@ async def docs_document_index(organization_id: str | None = None) -> dict[str, A
     folders = []
     for row in folder_rows:
         data = _row_data(row)
-        if data.get("organization_id") != target_org_id or (data.get("restricted") is True and not include_restricted):
+        if data.get("organization_id") != target_org_id or (not include_restricted and not is_unrestricted(data)):
             continue
         folders.append({
             "id": str(row.id),
@@ -235,7 +235,7 @@ async def docs_document_index(organization_id: str | None = None) -> dict[str, A
         data = _row_data(row)
         if data.get("organization_id") != target_org_id or data.get("archived") is True:
             continue
-        if data.get("restricted") is True and not include_restricted:
+        if not include_restricted and not is_unrestricted(data):
             continue
         documents.append({
             "id": str(row.id),

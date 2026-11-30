@@ -83,7 +83,7 @@ async def test_integration_mapping_is_only_organization_authority(monkeypatch) -
     assert source_map["source_organization_id"] == "itglue-42"
     assert source_map["organization_id"] == "bifrost-1"
     assert grant_id == stable_id("bifrost-1", "file-org-grant", "bifrost-1")
-    assert grant == {"organization_id": "bifrost-1", "path_prefix": "bifrost-1"}
+    assert grant == {"organization_id": "bifrost-1", "path_prefix": "bifrost-1", "write_prefix": "bifrost-1/bifrost"}
 
 
 @pytest.mark.asyncio

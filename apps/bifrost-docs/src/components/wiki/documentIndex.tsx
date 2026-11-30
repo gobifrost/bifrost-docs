@@ -46,6 +46,8 @@ export function useDocumentIndex(organizationId: string, viewerId?: string | nul
   const scope = JSON.stringify([viewerId ?? null, organizationId]);
   const [state, setState] = useState<{ scope: string; folders: IndexedFolder[]; documents: IndexedDocument[]; loading: boolean; error: string; loaded: boolean }>(() => ({ scope, folders: [], documents: [], loading: Boolean(organizationId), error: "", loaded: false }));
   const [tables_, setTables] = useState<{ scope: string; ids: string[] }>({ scope: "", ids: [] });
+  const [subscriptionAttempt, setSubscriptionAttempt] = useState(0);
+  const resubscribe = useRef(false);
 
   const load = useCallback(async () => {
     const current = ++generation.current;
@@ -56,6 +58,8 @@ export function useDocumentIndex(organizationId: string, viewerId?: string | nul
       if (current !== generation.current) return;
       const index = normalizeIndex(response);
       setState({ scope, ...index, loading: false, error: "", loaded: true });
+      // Access was lost earlier and a later read succeeded: subscribe again.
+      if (resubscribe.current) { resubscribe.current = false; setSubscriptionAttempt(value => value + 1); }
     } catch (failure) {
       if (current === generation.current) setState(previous => ({ ...previous, scope, loading: false, error: errorText(failure) }));
     }
@@ -71,11 +75,12 @@ export function useDocumentIndex(organizationId: string, viewerId?: string | nul
       .then(result => typeof result?.table_id === "string" ? result.table_id : null).catch(() => null)))
       .then(ids => { if (active) setTables({ scope, ids: ids.filter((id): id is string => Boolean(id)) }); });
     return () => { active = false; };
-  }, [organizationId, scope]);
+  }, [organizationId, scope, subscriptionAttempt]);
   // Subscriptions belong to one caller/organization scope; never reuse a previous scope's tables.
   const tableIds = tables_.scope === scope ? tables_.ids : [];
   useTableInvalidations(tableIds, organizationId || null, () => { void load(); }, () => {
     generation.current += 1; // a refresh already in flight must not repopulate the tree
+    resubscribe.current = true;
     setTables({ scope: "", ids: [] });
     setState({ scope, folders: [], documents: [], loading: false, error: "", loaded: false });
   });

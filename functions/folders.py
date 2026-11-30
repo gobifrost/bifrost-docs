@@ -7,7 +7,7 @@ from typing import Any
 
 from bifrost import UserError, context, tables, workflow
 
-from modules.docs_access import require_unrestricted_or_admin
+from modules.docs_access import caller_is_docs_admin, is_unrestricted, require_editor, require_unrestricted_or_admin
 
 
 FOLDERS_TABLE = "docs-document-folders"
@@ -158,6 +158,7 @@ async def _write_audit(
 async def docs_move_document_folder(folder_id: str, parent_id: str | None = None) -> dict[str, Any]:
     """Move a local folder copy without changing ownership or restriction fields."""
     normalized_folder_id, folder, organization_id = await _get_folder(folder_id)
+    await require_editor("Moving a folder")
     await require_unrestricted_or_admin(folder, "This folder")
     normalized_parent_id = _normalize_id(parent_id, "parent_id")
     target_is_restricted = False
@@ -175,6 +176,8 @@ async def docs_move_document_folder(folder_id: str, parent_id: str | None = None
     subtree_ids = _subtree_ids(folders, normalized_folder_id)
     if normalized_parent_id in subtree_ids:
         raise UserError("A document folder cannot be moved into itself or a descendant")
+    if any(not is_unrestricted(folders[child_id]) for child_id in subtree_ids if child_id != normalized_folder_id) and not await caller_is_docs_admin():
+        raise UserError("This folder contains restricted folders; moving it requires Bifrost Docs Administrator access")
     if target_is_restricted:
         raise UserError(
             "Moving a folder into a restricted folder requires a restriction promotion workflow"

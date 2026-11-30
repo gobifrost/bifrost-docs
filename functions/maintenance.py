@@ -47,6 +47,10 @@ def compact_raw(table: str, raw: Any) -> Any:
 async def docs_compact_stored_sources(table: str | None = None, after_id: str = "", budget_seconds: int = 240, dry_run: bool = False) -> dict[str, Any]:
     """Process tables in order from a cursor until the time budget ends; call again with the returned cursor."""
     _require_operator()
+    if not dry_run:
+        active = await tables.query("docs-migration-runs", where={"status": {"in": ["queued", "running"]}}, limit=1)
+        if list(active.documents or []):
+            raise UserError("A migration run is active; compact stored sources after it finishes")
     if table is not None and table not in COMPACTABLE_TABLES:
         raise UserError("Unsupported table")
     deadline = time.monotonic() + max(10, min(int(budget_seconds), 1500))
