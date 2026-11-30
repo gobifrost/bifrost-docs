@@ -78,7 +78,7 @@ export function SecretField({ passwordId, hasPassword, hasTotp, itglueOtp = fals
           : <button type="button" className="secret-field__button" onClick={() => void showOtp()} disabled={busy !== ""} aria-label="Show one-time code">{busy === "otp" ? <Loader2 className="spin" size={14} /> : <ShieldCheck size={14} />}<span>Show code</span></button>}
       </span>
     </div>}
-    {!hasTotp && itglueOtp && <p className="secret-field__hint">This login uses a one-time code in IT Glue, but IT Glue doesn’t export the seed. {canEdit ? "Add it with Change password when you re-enroll the authenticator." : "Ask an editor to add it."}</p>}
+    {!hasTotp && itglueOtp && <p className="secret-field__hint">This login uses a one-time code in IT Glue that hasn’t been imported yet. {canEdit ? "A Docs administrator can import it from an IT Glue export, or add the seed with Change password." : "Ask a Docs administrator to import it."}</p>}
     {secret?.notes && <div className="secret-field__notes"><span className="secret-field__label">Notes</span><p>{secret.notes}</p></div>}
     {error && <p role="alert" className="secret-field__error">{error}</p>}
     {canEdit && !compact && <button type="button" className="secret-field__link" onClick={() => setEditing(true)}><Pencil size={13} aria-hidden="true" />{hasPassword ? "Change password" : "Set password"}</button>}

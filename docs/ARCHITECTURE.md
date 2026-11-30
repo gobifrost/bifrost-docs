@@ -55,11 +55,17 @@ password seeds are stored here, encrypted:
 - `docs_secrets_initialize` generates a 256-bit data key once and stores it in the
   `bifrost_docs_secret_keyring` secret config (global scope). The keyring is
   versioned for rotation. Browsers never receive it.
-- The migration requests `show_password` and encrypts value, notes and seed with
+- The migration requests `show_password` and encrypts value and notes with
   AES-256-GCM before the row is written; the ciphertext is bound to organization,
   table and row ID. Plaintext never enters `raw`, fingerprints, logs, the
   knowledge index or the agent. `docs_secrets_backfill` encrypts rows imported
   before secrets were stored.
+- IT Glue's API never returns OTP seeds (`/passwords/{id}/otp` gives only the current
+  code), so rows only carry `itglue_otp_enabled`. `docs_import_otp_seeds` (provider
+  Docs Administrator, one organization per call) creates a zip-password-protected,
+  passwords-scoped IT Glue export, reads only `passwords.csv` (`otp_secret` column)
+  over HTTP ranges, seals each seed into the row's ciphertext, audits
+  `secret.otp_imported`, and deletes the export. Rerun it after a sync adds OTP logins.
 - `docs_reveal_secret` (any Docs role) checks organization, restriction and the
   Passwords type grant, records an audit event, and returns the value or the
   current TOTP code (never the seed). Editors change secrets with
@@ -146,8 +152,8 @@ The system remains correct if a worker stops between any two resources.
 2. Migrate folder/reference structures.
 3. Migrate locations and configurations, including interfaces.
 4. Migrate documents, sections, and flexible assets.
-5. Migrate password metadata and the IT Glue source-page link; never migrate values
-   or TOTP secrets.
+5. Migrate passwords with encrypted values and notes; import OTP seeds from an
+   IT Glue export (`docs_import_otp_seeds`).
 6. Stream document images and attachments.
 7. Rebuild related-item relationships.
 8. Reconcile source enumeration against destination rows and file metadata.

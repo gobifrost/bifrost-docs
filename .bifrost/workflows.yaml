@@ -197,6 +197,17 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
     timeout_seconds: 60
+  91fead18-eea8-556a-8b2b-da536328f6ab:
+    id: 91fead18-eea8-556a-8b2b-da536328f6ab
+    name: docs_import_otp_seeds
+    path: functions/secrets.py
+    function_name: docs_import_otp_seeds
+    type: workflow
+    description: "Import one-time password seeds for one organization from an encrypted IT Glue export."
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
   e8f353f7-e9e6-51a1-b7b4-6a934b172e9c:
     id: e8f353f7-e9e6-51a1-b7b4-6a934b172e9c
     name: docs_secrets_backfill

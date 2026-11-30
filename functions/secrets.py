@@ -2,12 +2,21 @@
 
 from __future__ import annotations
 
+import asyncio
+import csv
+import io
+import base64
+import os
+import re
 import time
+import zipfile
 from datetime import datetime, timezone
+from pathlib import PurePosixPath
 from typing import Any
 
 from bifrost import UserError, context, integrations, tables, workflow
 
+from functions.export_recovery import _open_archive, _source_api
 from modules.docs_access import caller_is_provider, require_docs_admin, require_editor, require_type, require_unrestricted_or_admin
 from modules.docs_secrets import decrypt_with, encrypt_with, initialize_keyring, load_keyring, totp_code
 from modules.itglue_api import ITGlueClient, ITGlueError, attributes
@@ -155,3 +164,113 @@ async def docs_secrets_backfill(after_id: str = "", budget_seconds: int = 240, f
         for client in clients.values():
             if client is not None:
                 await client.__aexit__(None, None, None)
+
+
+# IT Glue's API never returns OTP seeds (`/passwords/{id}/otp` gives only the
+# current code); its account export does, in passwords.csv's `otp_secret` column.
+EXPORT_POLL_SECONDS = 5
+EXPORT_WAIT_SECONDS = 900
+MAX_PASSWORDS_CSV_BYTES = 64 * 1024 * 1024
+
+
+def normalize_otp_seed(value: str) -> str:
+    seed = "".join(str(value or "").split()).upper().rstrip("=")
+    if len(seed) < 16 or not re.fullmatch(r"[A-Z2-7]+", seed):
+        raise ValueError("not a base32 seed")
+    totp_code(seed)
+    return seed
+
+
+def read_export_otp_seeds(archive: zipfile.ZipFile, password: bytes, wanted: set[str]) -> dict[str, str]:
+    """Return {IT Glue password ID: seed} for the wanted IDs from passwords.csv."""
+    members = [member for member in archive.infolist() if PurePosixPath(member.filename).name.lower() == "passwords.csv"]
+    if len(members) != 1:
+        raise UserError("The IT Glue export has no single passwords.csv")
+    if members[0].file_size > MAX_PASSWORDS_CSV_BYTES:
+        raise UserError("The IT Glue export's passwords.csv is too large")
+    with archive.open(members[0], pwd=password) as source:
+        text = io.TextIOWrapper(source, encoding="utf-8-sig", newline="")
+        seeds: dict[str, str] = {}
+        for record in csv.DictReader(text):
+            source_id = str(record.get("id") or "").strip()
+            if source_id in wanted and (record.get("otp_secret") or "").strip():
+                try:
+                    seeds[source_id] = normalize_otp_seed(record["otp_secret"])
+                except ValueError:
+                    continue
+        return seeds
+
+
+@workflow(name="docs_import_otp_seeds", description="Import one-time password seeds for one organization from an encrypted IT Glue export.", category="Bifrost Docs Migration")
+async def docs_import_otp_seeds(organization_id: str, force: bool = False) -> dict[str, Any]:
+    """Create a scoped, password-protected IT Glue export, read only passwords.csv
+    over HTTP ranges, seal each seed into its password's ciphertext, then delete
+    the export. Seeds are never returned, logged or written to disk."""
+    await require_docs_admin()
+    if not caller_is_provider():
+        raise UserError("Importing one-time password seeds requires a provider Docs Administrator")
+    org = str(organization_id or "").strip()
+    if not org:
+        raise UserError("organization_id is required")
+    targets: dict[str, Any] = {}
+    offset = 0
+    while True:
+        page = await tables.query(PASSWORDS_TABLE, where={"organization_id": org, "source_system": "itglue"}, limit=500, offset=offset)
+        for row in page.documents:
+            data = _data(row)
+            if data.get("source_id") and (force or (data.get("itglue_otp_enabled") and not data.get("has_totp"))):
+                targets[str(data["source_id"])] = row
+        if len(page.documents) < 500:
+            break
+        offset += 500
+    stats = {"organization_id": org, "candidates": len(targets), "imported": 0, "not_in_export": 0, "export_seconds": 0}
+    if not targets:
+        return stats
+    connection = await integrations.get("IT Glue", scope=org)
+    if connection is None or not connection.config.get("api_key") or not getattr(connection, "entity_id", None):
+        raise UserError("This organization has no IT Glue mapping")
+    zip_password = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
+    created = await _source_api(connection, "POST", "/exports", {"data": {"type": "exports", "attributes": {
+        "organization-id": int(connection.entity_id), "zip-password": zip_password, "include-logs": False,
+        "include-passwords": True, "core-assets-types": ["passwords"], "all-flexible-assets": False, "flexible-assets-types": [],
+    }}})
+    export_id = str((created.get("data") or {}).get("id") or "")
+    if not export_id:
+        raise UserError("IT Glue did not return an export ID")
+    started = time.monotonic()
+    try:
+        url = ""
+        while time.monotonic() - started < EXPORT_WAIT_SECONDS:
+            attrs = attributes((await _source_api(connection, "GET", f"/exports/{export_id}")).get("data") or {})
+            url = str(attrs.get("download_url") or "")
+            if url:
+                break
+            await asyncio.sleep(EXPORT_POLL_SECONDS)
+        if not url:
+            raise UserError("The IT Glue export did not finish in time; run the import again")
+        stats["export_seconds"] = int(time.monotonic() - started)
+
+        def read() -> dict[str, str]:
+            reader, archive = _open_archive(url, connection)
+            try:
+                return read_export_otp_seeds(archive, zip_password.encode(), set(targets))
+            finally:
+                archive.close()
+                reader.close()
+        seeds = await asyncio.to_thread(read)
+    finally:
+        await _source_api(connection, "DELETE", f"/exports/{export_id}")
+    keyring = await load_keyring()
+    for source_id, row in targets.items():
+        seed = seeds.get(source_id)
+        if not seed:
+            stats["not_in_export"] += 1
+            continue
+        data = _data(row)
+        payload = decrypt_with(keyring, org, PASSWORDS_TABLE, str(row.id), data)
+        payload["otp_secret"] = seed
+        sealed = encrypt_with(keyring, org, PASSWORDS_TABLE, str(row.id), payload)
+        await tables.update(PASSWORDS_TABLE, str(row.id), {**sealed, "has_totp": True, "itglue_otp_enabled": True}, scope=org)
+        await _audit(org, "secret.otp_imported", str(row.id), f"Imported the one-time password seed for {data.get('name') or 'a password'} from an IT Glue export")
+        stats["imported"] += 1
+    return stats
