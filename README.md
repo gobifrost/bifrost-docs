@@ -97,8 +97,9 @@ The agent creates and revises native Bifrost document drafts first. Publishing n
 explicit confirmation and a provider or platform `Bifrost Docs Administrator`.
 Publishing a Contoso, Inc. document makes it available to Contoso staff only, not customer
 users. A future global library is a separate product/authorization decision; it is
-not implied by provider publication. Password values remain excluded from import,
-storage, agent context, and app display.
+not implied by provider publication. Password values are stored only encrypted and
+never enter agent context, logs, or the knowledge index; people reveal them through
+the audited reveal workflow.
 
 ## Development
 
