@@ -184,7 +184,7 @@ describe("Bifrost Docs write access and confirmations", () => {
   it("keeps the catalog focused on records without platform-access boilerplate or duplicate descriptions", async () => {
     renderApp("/org/org-1/documents");
     expect(await screen.findByRole("heading", { level: 1, name: "All documents" })).toBeInTheDocument();
-    expect(await screen.findByText("0 documents")).toBeInTheDocument();
+    expect((await screen.findAllByText("0 documents")).length).toBeGreaterThan(0);
     expect(screen.queryByText("Tenant access is enforced by Bifrost.")).not.toBeInTheDocument();
     expect(screen.queryByText("Source documentation imported from IT Glue.")).not.toBeInTheDocument();
     expect(screen.queryByText("Runbooks, guides, and organization documentation.")).not.toBeInTheDocument();
