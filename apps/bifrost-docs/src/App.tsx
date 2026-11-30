@@ -212,7 +212,7 @@ function kindIcon(kind: CatalogKind) { return kind === "documents" ? FileText : 
 
 type EditValues = { name: string; content: string; folderId: string; hostname: string; serial: string; assetTag: string; manufacturer: string; model: string; ipAddress: string; macAddress: string; notes: string; type: string; status: string; address1: string; address2: string; city: string; region: string; postal: string; country: string; phone: string; traits: string; parentId: string; icon: string; fields: string };
 function initialValues(row: Row): EditValues {
-  return { name: asText(row.name, ""), content: asText(row.content, asText(row.rendered_content, "")), folderId: asText(row.folder_id, ""), hostname: asText(row.hostname, ""), serial: asText(row.serial_number, ""), assetTag: asText(row.asset_tag, ""), manufacturer: asText(row.manufacturer_name ?? row.manufacturer, ""), model: asText(row.model_name ?? row.model, ""), ipAddress: asText(row.ip_address ?? row.primary_ip, ""), macAddress: asText(row.mac_address, ""), notes: asText(row.notes, ""), type: asText(row.configuration_type_name ?? row.flexible_asset_type_id, ""), status: asText(row.configuration_status_name, ""), address1: asText(row.address_1, ""), address2: asText(row.address_2, ""), city: asText(row.city, ""), region: asText(row.region, ""), postal: asText(row.postal_code, ""), country: asText(row.country, ""), phone: asText(row.phone, ""), traits: row.traits && typeof row.traits === "object" ? JSON.stringify(row.traits, null, 2) : "", parentId: asText(row.parent_id, ""), icon: asText(row.icon, ""), fields: row.fields && typeof row.fields === "object" ? JSON.stringify(row.fields, null, 2) : "" };
+  return { name: asText(row.name, ""), content: asText(row.content, ""), folderId: asText(row.folder_id, ""), hostname: asText(row.hostname, ""), serial: asText(row.serial_number, ""), assetTag: asText(row.asset_tag, ""), manufacturer: asText(row.manufacturer_name ?? row.manufacturer, ""), model: asText(row.model_name ?? row.model, ""), ipAddress: asText(row.ip_address ?? row.primary_ip, ""), macAddress: asText(row.mac_address, ""), notes: asText(row.notes, ""), type: asText(row.configuration_type_name ?? row.flexible_asset_type_id, ""), status: asText(row.configuration_status_name, ""), address1: asText(row.address_1, ""), address2: asText(row.address_2, ""), city: asText(row.city, ""), region: asText(row.region, ""), postal: asText(row.postal_code, ""), country: asText(row.country, ""), phone: asText(row.phone, ""), traits: row.traits && typeof row.traits === "object" ? JSON.stringify(row.traits, null, 2) : "", parentId: asText(row.parent_id, ""), icon: asText(row.icon, ""), fields: row.fields && typeof row.fields === "object" ? JSON.stringify(row.fields, null, 2) : "" };
 }
 function editablePayload(entry: CatalogEntry, values: EditValues) {
   if (entry.kind === "documents") return documentUpdatePayload({ title: values.name, content: values.content, folderId: values.folderId });
@@ -270,7 +270,7 @@ function EditorFields({ entry, values, organizationId, documentId, restricted, o
 }
 function DocumentEditMode({ row, onClose, onSaved }: { row: Row; onClose: () => void; onSaved: () => void }) {
   const organizationId = asText(row.organization_id, "");
-  const initial = useMemo(() => ({ title: asText(row.name, ""), content: asText(row.content, asText(row.rendered_content, "")), folderId: asText(row.folder_id, "") }), [row]);
+  const initial = useMemo(() => ({ title: asText(row.name, ""), content: asText(row.content, ""), folderId: asText(row.folder_id, "") }), [row]);
   const [values, setValues] = useState(initial); const [error, setError] = useState(""); const [saving, setSaving] = useState(false);
   const updateDraft = useWorkflowMutation("functions/authoring.py::docs_update_draft");
   const updateDocument = useWorkflowMutation(documentMutationRefs.update);
@@ -867,7 +867,7 @@ function Metadata({ entry, row, heading, canManage = false, onChanged }: { entry
   const { settings: docsSettings } = useDocsSettings();
   const { viewerId } = useDocsOrganizations();
   if (entry.kind === "documents") {
-    const content = asText(row.rendered_content, asText(row.content, ""));
+    const content = asText(row.content, "");
     return <article className="document-content" aria-label="Document content">{heading}{!content ? <p className="muted">No document content was returned by the source.</p> : looksLikeHtml(content) ? <RichContent html={content} organizationId={asText(row.organization_id, "")} /> : <DocumentBody content={content} />}</article>;
   }
   const organizationId = asText(row.organization_id, "");
@@ -1108,7 +1108,7 @@ function ResourceDetail({ kind, isAdmin, canWrite }: { kind: CatalogKind; isAdmi
     supporting={<><Attachments presentation="panel" record={record.row} parentType={attachmentParentTypes[kind] ?? "documents"} canAttach={Boolean(attachmentParentTypes[kind])} canManage={canWrite} isAdmin={isAdmin} /><RelatedItems presentation="panel" parentId={record.row.id} parentOrganizationId={parentOrganizationId} sourceType={kind.replace(/-/g, "_")} canManage={canManageRecord} /></>}
   ><Metadata entry={entry} row={record.row} canManage={canManageRecord} onChanged={() => setRefreshKey(value => value + 1)} /></RecordLayout>;
   const documentName = asText(record.row.name, "Untitled document");
-  const documentContent = kind === "documents" ? asText(record.row.rendered_content, asText(record.row.content, "")) : "";
+  const documentContent = kind === "documents" ? asText(record.row.content, "") : "";
   const imported = String(record.row.source_system) !== "bifrost";
   const documentMenu = [
     { value: "copy", label: copied ? "Link copied" : "Copy link", icon: <Copy size={14} /> },

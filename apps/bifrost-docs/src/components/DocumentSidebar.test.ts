@@ -5,7 +5,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildFolderTree, canMoveFolder, DocumentSidebar } from "./DocumentSidebar";
-import { DOCUMENT_INDEX_WORKFLOW, DocumentIndexProvider, useDocumentIndex } from "./wiki/documentIndex";
+import { DocumentIndexProvider, useDocumentIndex } from "./wiki/documentIndex";
+import { DOCUMENT_INDEX_READ as DOCUMENT_INDEX_WORKFLOW } from "@/test-index";
 
 type IndexBody = { folders: Array<Record<string, unknown>>; documents: Array<Record<string, unknown>> };
 
@@ -19,8 +20,8 @@ const mocks = vi.hoisted(() => ({
   organization: { organizationId: "org-acme", selected: { id: "org-acme", name: "Acme" } as { id: string; name: string } | null, viewerId: "viewer-1" as string | null },
 }));
 
-vi.mock("bifrost", () => ({
-  tables: { query: mocks.query, insert: mocks.insert, update: mocks.update },
+vi.mock("bifrost", async () => ({
+  tables: { query: (await import("@/test-index")).withIndexReads((...args) => mocks.query(...args), organizationId => mocks.mutate("test:document-index", { organization_id: organizationId })), insert: mocks.insert, update: mocks.update },
   useWorkflowMutation: (reference: string) => ({
     mutate: (values: unknown) => mocks.mutate(reference, values),
   }),
@@ -138,15 +139,15 @@ describe("document folder tree helpers", () => {
 });
 
 describe("DocumentSidebar document navigation", () => {
-  it("loads the tree from the caller-scoped index workflow and filters by document title", async () => {
+  it("loads the tree from the document tables and filters by document title", async () => {
     mockIndex();
     renderSidebar();
 
     expect(await screen.findByRole("button", { name: "Network runbook" })).toBeInTheDocument();
     expect(indexCalls()).toEqual([[DOCUMENT_INDEX_WORKFLOW, { organization_id: "org-acme" }]]);
-    // Tables are only probed for a realtime table id, never paged for tree rows.
-    expect(mocks.query).toHaveBeenCalledWith("docs-documents", expect.objectContaining({ where: { organization_id: "org-acme" }, limit: 1 }));
-    expect(mocks.query.mock.calls.every(([, params]) => params.limit === 1)).toBe(true);
+    // One load reads each table once, a full page at a time.
+    expect(mocks.query).toHaveBeenCalledWith("docs-documents", expect.objectContaining({ where: { organization_id: "org-acme", archived: { ne: true } }, limit: 1000, skip_count: true }));
+    expect(mocks.query.mock.calls.filter(([table]) => table === "docs-documents")).toHaveLength(1);
 
     fireEvent.change(screen.getByLabelText("Filter documents"), { target: { value: "audit" } });
 
@@ -407,7 +408,8 @@ describe("DocumentSidebar document navigation", () => {
     ));
     await waitFor(() => expect(indexCalls()).toHaveLength(2));
     expect(screen.queryByRole("dialog", { name: "Move document" })).not.toBeInTheDocument();
-    expect(mocks.query.mock.calls.every(([, params]) => params.limit === 1)).toBe(true);
+    // Only the tree's own table reads; the document body is never loaded separately.
+    expect(mocks.query.mock.calls.every(([, params]) => params.skip_count === true && params.limit === 1000)).toBe(true);
   });
 
   it("moves a published document through the document update workflow and to the top level", async () => {

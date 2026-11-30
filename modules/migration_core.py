@@ -117,6 +117,27 @@ def canonical_source_fingerprint(source: Any) -> str:
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def _sections_without_images(value: Any) -> Any:
+    """Section list without ``document_images``, whose signed links change on every fetch."""
+    if not isinstance(value, list):
+        return value
+    sections: list[Any] = []
+    for section in value:
+        if not isinstance(section, Mapping):
+            sections.append(section)
+            continue
+        section_copy = dict(section)
+        section_attrs = section_copy.get("attributes")
+        if isinstance(section_attrs, Mapping):
+            section_copy["attributes"] = {
+                str(attr_key): attr_value
+                for attr_key, attr_value in section_attrs.items()
+                if str(attr_key).replace("-", "_") != "document_images"
+            }
+        sections.append(section_copy)
+    return sections
+
+
 def hydrated_document_content_fingerprint(source: Any) -> str:
     """Fingerprint document-owned source fields, excluding separately synced files.
 
@@ -134,24 +155,18 @@ def hydrated_document_content_fingerprint(source: Any) -> str:
         normalized = str(key).replace("-", "_")
         if normalized == "_included":
             continue
-        if normalized != "_sections" or not isinstance(value, list):
+        if normalized == "_sections":
+            projection[str(key)] = _sections_without_images(value)
+        elif normalized == "attributes" and isinstance(value, Mapping):
+            projection[str(key)] = {
+                str(attr_key): (
+                    _sections_without_images(attr_value)
+                    if str(attr_key).replace("-", "_") == "sections" else attr_value
+                )
+                for attr_key, attr_value in value.items()
+            }
+        else:
             projection[str(key)] = value
-            continue
-        sections: list[Any] = []
-        for section in value:
-            if not isinstance(section, Mapping):
-                sections.append(section)
-                continue
-            section_copy = dict(section)
-            section_attrs = section_copy.get("attributes")
-            if isinstance(section_attrs, Mapping):
-                section_copy["attributes"] = {
-                    str(attr_key): attr_value
-                    for attr_key, attr_value in section_attrs.items()
-                    if str(attr_key).replace("-", "_") != "document_images"
-                }
-            sections.append(section_copy)
-        projection[str(key)] = sections
     return canonical_source_fingerprint(projection)
 
 
@@ -319,16 +334,37 @@ _RELATIONSHIP_RAW_ATTRIBUTES = {
 }
 
 
+# Bulky source fields with a single home elsewhere: section and body HTML live in
+# the row's ``content`` column, flexible-asset field definitions in ``fields``,
+# and image ``*-src`` values are signed links that expire within hours.
+_HEAVY_SOURCE_KEYS = {"_included", "_sections", "_fields"}
+_HEAVY_SOURCE_ATTRIBUTES = {"sections", "content", "rendered_content", "thumbnail_src", "slim_src"}
+
+
 def stored_source_projection(source: Any, scrubber: Any) -> Any:
-    """Persisted source payload without embedded ``_included`` records.
+    """Persisted source metadata: identity, scalar attributes and relationships.
 
     ``_included`` can carry related password/contact records (with notes and
-    usernames) that the parent row's readers must not receive. Fingerprints and
-    presentation recovery never read it from storage.
+    usernames) that the parent row's readers must not receive. Body HTML,
+    sections, field definitions and expiring image links are dropped because
+    each has a canonical column (or none worth keeping); change detection uses
+    the ``source_content_fingerprint`` column instead of re-reading them.
     """
     if not isinstance(source, Mapping):
         return scrubber(source)
-    return scrubber({key: value for key, value in source.items() if str(key) != "_included"})
+    kept = {key: value for key, value in source.items() if str(key) not in _HEAVY_SOURCE_KEYS}
+    attrs = kept.get("attributes")
+    if isinstance(attrs, Mapping):
+        kept["attributes"] = {
+            key: value for key, value in attrs.items()
+            if str(key).replace("-", "_") not in _HEAVY_SOURCE_ATTRIBUTES
+        }
+    return scrubber(kept)
+
+
+def presentation_fingerprint(content: Any) -> str:
+    """Hash of the document body the sync last wrote; a mismatch means a local edit."""
+    return hashlib.sha256(str(content or "").encode("utf-8")).hexdigest()
 
 
 def relationship_source_projection(item: Any, scrubber: Any) -> Any:

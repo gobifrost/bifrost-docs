@@ -2,7 +2,8 @@ import { clearDataCache } from "@/lib/data";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DOCUMENT_INDEX_WORKFLOW, folderTrail, normalizeIndex, useDocumentIndex, type IndexedFolder } from "./documentIndex";
+import { DOCUMENT_INDEX_READ, withIndexReads } from "@/test-index";
+import { folderTrail, normalizeIndex, useDocumentIndex, type IndexedFolder } from "./documentIndex";
 
 const mocks = vi.hoisted(() => ({
   mutate: vi.fn(),
@@ -12,8 +13,8 @@ const mocks = vi.hoisted(() => ({
   realtime: vi.fn(),
 }));
 
-vi.mock("bifrost", () => ({
-  tables: { query: mocks.query },
+vi.mock("bifrost", async () => ({
+  tables: { query: (await import("@/test-index")).withIndexReads((...args) => mocks.query(...args), organizationId => mocks.mutate("test:document-index", { organization_id: organizationId })) },
   useWorkflowMutation: (reference: string) => ({ mutate: (values: unknown) => mocks.mutate(reference, values) }),
 }));
 vi.mock("@/lib/table-realtime", () => ({
@@ -85,19 +86,29 @@ describe("useDocumentIndex", () => {
     mocks.mutate.mockImplementation(async () => body);
   }
 
-  it("loads once per organization through the index workflow and subscribes to both tables", async () => {
+  it("loads once per organization from both tables and subscribes to them", async () => {
     respond();
     const { result } = renderHook(() => useDocumentIndex("org-1", "viewer-1"));
     expect(result.current.loading).toBe(true);
     await waitFor(() => expect(result.current.loaded).toBe(true));
 
     expect(mocks.mutate).toHaveBeenCalledTimes(1);
-    expect(mocks.mutate).toHaveBeenCalledWith(DOCUMENT_INDEX_WORKFLOW, { organization_id: "org-1" });
+    expect(mocks.mutate).toHaveBeenCalledWith(DOCUMENT_INDEX_READ, { organization_id: "org-1" });
     expect(result.current.folders.map(folder => folder.name)).toEqual(["Runbooks"]);
     expect(result.current.documents.map(document => document.folderId)).toEqual(["f1"]);
-    expect(mocks.query).toHaveBeenCalledWith("docs-document-folders", { where: { organization_id: "org-1" }, limit: 1, offset: 0 });
-    expect(mocks.query).toHaveBeenCalledWith("docs-documents", { where: { organization_id: "org-1" }, limit: 1, offset: 0 });
     await waitFor(() => expect(mocks.realtime).toHaveBeenLastCalledWith(["docs-document-folders-id", "docs-documents-id"], "org-1"));
+  });
+
+  it("drops archived and other-organization rows the table returned and keeps the source update time", async () => {
+    respond({ folders: [], documents: [
+      { id: "d1", name: "Wi-Fi", updated_at: "2026-11-01T00:00:00Z" },
+      { id: "d2", name: "Old", archived: true },
+      { id: "d3", name: "Elsewhere", organization_id: "org-2" },
+    ] });
+    const { result } = renderHook(() => useDocumentIndex("org-1", "viewer-1"));
+    await waitFor(() => expect(result.current.loaded).toBe(true));
+    expect(result.current.documents).toEqual([expect.objectContaining({ id: "d1", updatedAt: "2026-11-01T00:00:00Z" })]);
+    expect(mocks.query).toHaveBeenCalledWith("docs-documents", expect.objectContaining({ where: { organization_id: "org-1", archived: { ne: true } } }));
   });
 
   it("stays idle without an organization", () => {

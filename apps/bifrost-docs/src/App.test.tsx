@@ -20,20 +20,17 @@ const mocks = vi.hoisted(() => ({
   index: vi.fn(),
 }));
 
-vi.mock("bifrost", () => ({
+vi.mock("bifrost", async () => ({
   BifrostHeader: ({ title, action, logo }: { title: string; action: React.ReactNode; logo?: string | null }) => <header data-logo={logo === null ? "none" : "default"}><h1>{title}</h1>{action}</header>,
   FileAccessDeniedError: class FileAccessDeniedError extends Error {},
   FilePolicyError: class FilePolicyError extends Error {},
   TableAccessDeniedError: class TableAccessDeniedError extends Error {},
   files: { download: mocks.download, upload: mocks.upload, delete: vi.fn() },
-  tables: { query: mocks.query, get: mocks.get, insert: mocks.insert, update: mocks.update, delete: mocks.delete, subscribe: mocks.subscribe },
+  tables: { query: (await import("@/test-index")).withIndexReads((...args) => mocks.query(...args), organizationId => mocks.index({ organization_id: organizationId })), get: mocks.get, insert: mocks.insert, update: mocks.update, delete: mocks.delete, subscribe: mocks.subscribe },
   useBifrostContext: () => ({ authedFetch: vi.fn().mockResolvedValue({ ok: true, json: async () => mocks.viewer }) }),
   useWorkflowMutation: (reference: string) => ({ loading: false, mutate: reference === "functions/catalog.py::docs_list_organizations"
     ? async () => ({ caller_mode: "picker", own_organization_id: null, organizations: [{ id: "org-1", name: "Northern Star" }] })
-    // The caller-scoped title index is a read; keep it apart from write workflows asserted below.
-    : reference === "functions/catalog.py::docs_document_index"
-      ? (values: unknown) => mocks.index(values)
-      : (values: unknown) => mocks.mutate(reference, values) }),
+    : (values: unknown) => mocks.mutate(reference, values) }),
   useWorkflowQuery: (reference: string, params: unknown) => mocks.workflowQuery(reference, params),
 }));
 
@@ -1503,7 +1500,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(within(tree).getByRole("button", { name: /^All documents/ })).not.toHaveAttribute("aria-current");
     fireEvent.click(within(tree).getByRole("button", { name: "Collapse Runbooks" }));
     expect(within(tree).queryByRole("button", { name: "Draft runbook" })).not.toBeInTheDocument();
-    expect(mocks.query.mock.calls.filter(([table]) => table === "docs-documents" || table === "docs-document-folders").every(([, options]) => options.limit === 1 || options.limit === 100)).toBe(true);
+    expect(mocks.query.mock.calls.filter(([table]) => table === "docs-documents" || table === "docs-document-folders").every(([, options]) => options.limit === 1 || options.limit === 100 || options.skip_count === true)).toBe(true);
   });
 
   it("renders imported asset references as readable names rather than source JSON", async () => {

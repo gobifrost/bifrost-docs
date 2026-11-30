@@ -18,7 +18,6 @@ const tableIds = new Map<string, string>(); // table UUID -> table name, learned
 
 /** Workflows that only read. Their results are cached and invalidated with these tables. */
 const READ_WORKFLOWS: Record<string, string[]> = {
-  "functions/catalog.py::docs_document_index": ["docs-documents", "docs-document-folders"],
   "functions/catalog.py::docs_list_organizations": [],
   "functions/access.py::docs_my_access": ["docs-type-grants"],
 };

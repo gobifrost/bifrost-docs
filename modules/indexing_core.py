@@ -182,7 +182,7 @@ def project_document(
     if _contains_sensitive_data(data):
         return IndexDecision(None, "sensitive_data")
 
-    content = str(data.get("rendered_content") or data.get("content") or "").strip()
+    content = str(data.get("content") or "").strip()
     if not content:
         return IndexDecision(None, "missing_content")
     title = str(data.get("name") or "Untitled document").strip() or "Untitled document"

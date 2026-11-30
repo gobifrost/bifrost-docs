@@ -99,7 +99,7 @@ async def docs_search_catalog(
         raise UserError("organization_id is required for provider-wide searches")
 
     specs = (
-        ("document", "docs-documents", "name", "rendered_content"),
+        ("document", "docs-documents", "name", "content"),
         ("configuration", "docs-configurations", "name", "hostname"),
         ("location", "docs-locations", "name", "city"),
         ("flexible_asset", "docs-flexible-assets", "name", None),
@@ -146,7 +146,7 @@ async def docs_search_catalog(
                 data = _row_data(row)
                 if resource_type == "flexible_asset" and not type_allowed(granted, "flexible-assets", str(data.get("flexible_asset_type_id") or "")):
                     continue
-                content = str(data.get("rendered_content") or data.get("content") or "")
+                content = str(data.get("content") or "")
                 results.append(
                     {
                         "resource_type": resource_type,

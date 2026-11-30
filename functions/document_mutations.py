@@ -273,7 +273,7 @@ async def docs_update_document(
         changes["name"] = _require_text(title, "title", _MAX_TITLE_CHARS)
     if content is not None:
         safe_content = _require_text(content, "content", _MAX_CONTENT_CHARS, allow_empty=True)
-        changes.update(content=safe_content, rendered_content=safe_content)
+        changes["content"] = safe_content
     if folder_id != _FOLDER_UNSET:
         safe_folder_id, folder_restricted = await _validate_folder(organization_id, folder_id)
         current_folder_id = str(existing.get("folder_id") or "").strip() or None

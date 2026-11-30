@@ -97,7 +97,10 @@ function useOrganizationState(viewer?: DocsOrganizationViewer | null) {
   const mode = organizationTargetMode(fixedId);
   const canPick = !fixedId && directory?.caller_mode === "picker";
   const routeId = /^\/org\/([^/]+)/.exec(pathname)?.[1];
-  const organizationId = fixedId || (canPick ? (routeId ? decodeURIComponent(routeId) : pathname.startsWith("/global") ? "" : selection) : "");
+  // Until the caller's mode is known, an organization route is used as given so its pages
+  // start loading at once; table policies, not this list, decide what any read returns.
+  const modePending = !hostScope && directory === null && !error;
+  const organizationId = fixedId || (canPick ? (routeId ? decodeURIComponent(routeId) : pathname.startsWith("/global") ? "" : selection) : modePending && routeId ? decodeURIComponent(routeId) : "");
   const availableOrganizations = useMemo(
     () => hostScope ? [{ id: hostScope, name: "Your organization" }] : directory?.organizations ?? [],
     [hostScope, directory],

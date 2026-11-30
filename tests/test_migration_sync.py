@@ -9,6 +9,7 @@ from modules.itglue_api import ITGlueError, ITGluePage
 from modules.migration_core import (
     RESOURCE_SPECS,
     canonical_source_fingerprint,
+    hydrated_document_content_fingerprint,
     migration_cursor_key,
     source_map_id,
     stable_id,
@@ -632,9 +633,9 @@ async def test_unchanged_document_hydrates_and_syncs_changed_attachments_without
         "source_id": "doc-1",
         "name": "Locally edited title",
         "content": "Locally edited body",
-        "rendered_content": "Locally edited body",
         "restricted": False,
         "raw": prior_source,
+        "source_content_fingerprint": hydrated_document_content_fingerprint(prior_source),
     }
     upserts: list[tuple[str, str, dict]] = []
     transferred: list[str] = []
@@ -903,9 +904,9 @@ async def test_unchanged_document_parent_watermark_still_overwrites_when_section
         "source_id": "doc-1",
         "name": "Locally edited title",
         "content": "Locally edited body",
-        "rendered_content": "Locally edited body",
         "restricted": False,
         "raw": prior_source,
+        "source_content_fingerprint": hydrated_document_content_fingerprint(prior_source),
     }
     upserts: list[tuple[str, str, dict]] = []
     hydrated_calls = 0

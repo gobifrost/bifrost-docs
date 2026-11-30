@@ -27,6 +27,7 @@ from modules.migration_core import (
     flexible_asset_cursor_key,
     hydrated_document_content_fingerprint,
     migration_item_id,
+    presentation_fingerprint,
     migration_cursor_key,
     project_flexible_asset_traits,
     redact_named_fields,
@@ -1603,26 +1604,16 @@ async def _backfill_document_image_references(
     images: list[dict[str, Any]],
 ) -> None:
     """Repair legacy source image links only if a local user has not edited the presentation."""
-    raw_source = destination_data.get("raw")
-    if not isinstance(raw_source, Mapping):
+    written = destination_data.get("presentation_fingerprint")
+    if not written or presentation_fingerprint(destination_data.get("content")) != written:
         return
-    raw_content, raw_rendered = _document_source_presentation(raw_source)
-    stored_presentation = (destination_data.get("content"), destination_data.get("rendered_content"))
-    managed_baseline = (
-        normalize_document_image_references(raw_content, images, target_org_id),
-        normalize_document_image_references(raw_rendered, images, target_org_id),
-    )
-    if stored_presentation not in ((raw_content, raw_rendered), managed_baseline):
-        return
-    content, rendered = _document_presentation(hydrated, target_org_id, images)
-    updates = {
-        key: value for key, value in {
-            "content": content,
-            "rendered_content": rendered,
-        }.items() if destination_data.get(key) != value
-    }
-    if updates:
-        await tables.update("docs-documents", destination_id, updates)
+    content, _ = _document_presentation(hydrated, target_org_id, images)
+    if content != destination_data.get("content"):
+        await tables.update(
+            "docs-documents",
+            destination_id,
+            {"content": content, "presentation_fingerprint": presentation_fingerprint(content)},
+        )
 
 
 _KEYRING: Any = None
@@ -1710,13 +1701,15 @@ def _domain_row(
             archived=bool(attr(attrs, "archived", default=False)),
         )
     elif spec.name == "documents":
-        content, rendered_content = _document_presentation(source, target_org_id, images)
+        content, _ = _document_presentation(source, target_org_id, images)
         base.update(
             name=attr(attrs, "name"), source_url=attr(attrs, "resource_url"),
             folder_id=_destination_folder_id(
                 target_org_id, "document_folders", attr(attrs, "document_folder_id", "folder_id")
             ),
-            content=content, rendered_content=rendered_content,
+            content=content,
+            source_content_fingerprint=hydrated_document_content_fingerprint(source),
+            presentation_fingerprint=presentation_fingerprint(content),
             archived=bool(attr(attrs, "archived", default=False)),
             restricted=_source_restricted(attrs),
             restriction_inferred=False,
@@ -1985,7 +1978,7 @@ async def _transfer_file(
             "sha256": sha256,
             "quarantined": False,
             "integrity_error": None,
-            "raw": scrub_secrets(item),
+            "raw": stored_source_projection(item, scrub_secrets),
         },
     )
 
@@ -2432,19 +2425,15 @@ async def _process_resource(
         # The document list watermark does not cover IT Glue attachments,
         # images, or sections. Hydrate documents even when the parent is
         # unchanged, then compare only document-owned source presentation with
-        # the last redacted source projection stored in ``raw``. File-only
+        # the source fingerprint stored with the row. File-only
         # changes reconcile their children without clobbering local edits.
         hydrated, included, images = await _hydrate_resource(
             client, spec, source, source_org_id=source_org_id
         )
         hydrated = dict(hydrated)
         hydrated["_included"] = included
-        prior_source = destination_data.get("raw")
-        if (
-            isinstance(prior_source, Mapping)
-            and hydrated_document_content_fingerprint(hydrated)
-            == hydrated_document_content_fingerprint(prior_source)
-        ):
+        prior_fingerprint = destination_data.get("source_content_fingerprint")
+        if prior_fingerprint and hydrated_document_content_fingerprint(hydrated) == prior_fingerprint:
             child_only_sync = True
             prehydrated = (hydrated, included, images)
         else:

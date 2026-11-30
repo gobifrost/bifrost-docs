@@ -15,7 +15,6 @@ export function documentUpdatePayload({ title, content, folderId }: DocumentEdit
   return {
     name: title.trim(),
     content,
-    rendered_content: content,
     folder_id: folderId.trim() || null,
   };
 }

@@ -148,7 +148,7 @@ workflows:
     path: functions/maintenance.py
     function_name: docs_compact_stored_sources
     type: workflow
-    description: "Remove embedded IT Glue included records from stored source payloads, resumably."
+    description: "Slim stored IT Glue source payloads to metadata and drop duplicate document bodies, resumably."
     category: Bifrost Docs Migration
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]

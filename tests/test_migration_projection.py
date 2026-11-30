@@ -8,6 +8,8 @@ from functions import migration
 from modules.migration_core import (
     RESOURCE_SPECS,
     flexible_asset_cursor_key,
+    hydrated_document_content_fingerprint,
+    presentation_fingerprint,
     source_detail_path,
     stable_id,
 )
@@ -369,16 +371,18 @@ def test_document_projection_rewrites_only_hydrated_image_attributes_to_managed_
     image_35 = f"bifrost-attachment:{stable_id('org-a', 'document_image', '35')}"
     assert f'src="{image_34}"' in row["content"]
     assert f'data-src="{image_35}"' in row["content"]
-    assert f'src="{image_35}"' in row["rendered_content"]
     assert 'src="/developer/images/unknown"' in row["content"]
     assert '<a href="https://source.test/image-35?token=secret">source</a>' in row["content"]
     assert "https://source.test/images/34 as text" in row["content"]
-    assert row["raw"] == source
+    assert "rendered_content" not in row
+    assert row["raw"] == {"id": "document-1", "attributes": {"name": "Guide"}}
+    assert row["source_content_fingerprint"] == hydrated_document_content_fingerprint(source)
+    assert row["presentation_fingerprint"] == presentation_fingerprint(row["content"])
 
 
 
 @pytest.mark.asyncio
-async def test_child_only_image_backfill_requires_stored_presentation_to_equal_raw_source(monkeypatch) -> None:
+async def test_child_only_image_backfill_requires_body_to_match_what_the_sync_wrote(monkeypatch) -> None:
     raw_source = {
         "id": "document-1",
         "attributes": {"name": "Guide"},
@@ -396,9 +400,8 @@ async def test_child_only_image_backfill_requires_stored_presentation_to_equal_r
     monkeypatch.setattr(migration.tables, "update", update)
     images = [{"id": "34", "attributes": {"original-src": "https://source.test/image-34"}}]
     destination = {
-        "raw": raw_source,
         "content": '<img src="/developer/images/34">',
-        "rendered_content": '<img src="/developer/images/34">',
+        "presentation_fingerprint": presentation_fingerprint('<img src="/developer/images/34">'),
     }
 
     await migration._backfill_document_image_references(
@@ -406,7 +409,7 @@ async def test_child_only_image_backfill_requires_stored_presentation_to_equal_r
     )
 
     reference = f"bifrost-attachment:{stable_id('org-a', 'document_image', '34')}"
-    assert updates == [{"content": f'<img src="{reference}">', "rendered_content": f'<img src="{reference}">'}]
+    assert updates == [{"content": f'<img src="{reference}">', "presentation_fingerprint": presentation_fingerprint(f'<img src="{reference}">')}]
 
     updates.clear()
     await migration._backfill_document_image_references(
@@ -437,3 +440,14 @@ def test_relationship_raw_keeps_identifiers_only():
     assert stored["id"] == "rel-1" and stored["type"] == "related-items"
     assert set(stored["attributes"]) == {"resource-id", "resource-type", "destination-id", "destination-type"}
     assert "vault" not in str(stored) and "Payroll" not in str(stored)
+
+
+def test_document_fingerprint_ignores_signed_image_links_in_either_section_copy() -> None:
+    def source(signature):
+        section = {"id": "s", "attributes": {"content": "<p>Body</p>", "document-images": [{"attributes": {"slim-src": f"https://signed.test/i?Signature={signature}"}}]}}
+        return {"id": "1", "attributes": {"name": "Guide", "sections": [section]}, "_sections": [section]}
+
+    assert hydrated_document_content_fingerprint(source("a")) == hydrated_document_content_fingerprint(source("b"))
+    changed = source("a")
+    changed["_sections"] = [{"id": "s", "attributes": {"content": "<p>New</p>"}}]
+    assert hydrated_document_content_fingerprint(changed) != hydrated_document_content_fingerprint(source("a"))

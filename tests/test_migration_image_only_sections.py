@@ -4,7 +4,7 @@ from unittest.mock import AsyncMock
 import pytest
 
 from functions import migration
-from modules.migration_core import stable_id
+from modules.migration_core import presentation_fingerprint, stable_id
 
 
 def image(image_id="77"):
@@ -69,23 +69,23 @@ async def test_backfill_adds_image_sections_to_unchanged_raw_or_managed_source(m
     value = source()
     value["_sections"][0]["attributes"].update(content='<img src="/developer/images/99">', **{"rendered-content": '<img src="/developer/images/99">'})
     images = [image(), image("99")]
-    content, rendered = migration._document_source_presentation(value)
+    content, _ = migration._document_source_presentation(value)
     if already_managed:
         content = migration.normalize_document_image_references(content, images, "org-a")
-        rendered = migration.normalize_document_image_references(rendered, images, "org-a")
     update = AsyncMock()
     monkeypatch.setattr(migration.tables, "update", update)
-    await migration._backfill_document_image_references("org-a", "doc-a", {"raw": value, "content": content, "rendered_content": rendered}, value, images)
+    await migration._backfill_document_image_references("org-a", "doc-a", {"content": content, "presentation_fingerprint": presentation_fingerprint(content)}, value, images)
     update.assert_awaited_once()
-    assert reference() in update.call_args.args[2]["content"]
-    assert reference("99") in update.call_args.args[2]["rendered_content"]
+    written = update.call_args.args[2]
+    assert reference() in written["content"] and reference("99") in written["content"]
+    assert written["presentation_fingerprint"] == presentation_fingerprint(written["content"])
 
 
 @pytest.mark.asyncio
 async def test_image_section_backfill_preserves_local_content_edits(monkeypatch):
     value = source()
-    content, rendered = migration._document_source_presentation(value)
+    content, _ = migration._document_source_presentation(value)
     update = AsyncMock()
     monkeypatch.setattr(migration.tables, "update", update)
-    await migration._backfill_document_image_references("org-a", "doc-a", {"raw": value, "content": content + "<p>Local edit</p>", "rendered_content": rendered}, value, [image()])
+    await migration._backfill_document_image_references("org-a", "doc-a", {"content": content + "<p>Local edit</p>", "presentation_fingerprint": presentation_fingerprint(content)}, value, [image()])
     update.assert_not_awaited()

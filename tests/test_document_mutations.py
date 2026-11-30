@@ -86,7 +86,6 @@ def test_update_preserves_itglue_provenance_and_refreshes_the_tenant_index(monke
             {
                 "name": "New title",
                 "content": "New safe content",
-                "rendered_content": "New safe content",
                 "folder_id": "new-folder",
             },
             {"scope": "customer-a"},
@@ -185,8 +184,8 @@ def test_update_rolls_back_presentation_fields_when_index_refresh_fails(monkeypa
     assert document["rendered_content"] == "Old content"
     assert document["folder_id"] == "old-folder"
     assert updates == [
-        {"name": "New title", "content": "New content", "rendered_content": "New content", "folder_id": None},
-        {"name": "Old title", "content": "Old content", "rendered_content": "Old content", "folder_id": "old-folder"},
+        {"name": "New title", "content": "New content", "folder_id": None},
+        {"name": "Old title", "content": "Old content", "folder_id": "old-folder"},
     ]
     assert index_attempts == 2
     assert audits == []

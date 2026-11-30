@@ -203,7 +203,6 @@ async def docs_create_draft(
             "source_updated_at": now,
             "name": safe_title,
             "content": safe_content,
-            "rendered_content": safe_content,
             "status": "draft",
             "visibility": "organization",
             "source_refs": safe_refs,
@@ -246,7 +245,7 @@ async def docs_update_draft(
         if title is not None:
             changes["name"] = safe_title
         if content is not None:
-            changes.update(content=safe_content, rendered_content=safe_content)
+            changes["content"] = safe_content
         if source_refs is not None:
             changes.update(source_url=safe_refs[0]["ticket_url"] if safe_refs else None, source_refs=safe_refs)
     if folder_id != _FOLDER_UNSET:
@@ -281,7 +280,7 @@ async def docs_publish_draft(document_id: str, confirmed: bool = False) -> dict[
     org_id = str(existing["organization_id"])
     _validate_document_input(
         str(existing.get("name") or ""),
-        str(existing.get("rendered_content") or existing.get("content") or ""),
+        str(existing.get("content") or ""),
         existing.get("source_refs"),
     )
     published_at = _now()

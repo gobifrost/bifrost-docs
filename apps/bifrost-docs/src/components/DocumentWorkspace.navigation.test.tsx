@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   query: vi.fn(),
   mutate: vi.fn(),
 }));
-vi.mock("bifrost", () => ({ tables: { query: mocks.query }, useWorkflowMutation: (reference: string) => ({ mutate: (values: unknown) => mocks.mutate(reference, values) }) }));
+vi.mock("bifrost", async () => ({ tables: { query: (await import("@/test-index")).withIndexReads((...args) => mocks.query(...args), organizationId => mocks.mutate("functions/catalog.py::docs_document_index", { organization_id: organizationId })) }, useWorkflowMutation: (reference: string) => ({ mutate: (values: unknown) => mocks.mutate(reference, values) }) }));
 vi.mock("./layout/useDocsOrganizations", () => ({ useDocsOrganizations: () => mocks.scope }));
 vi.mock("@/lib/table-realtime", () => ({ useTableInvalidations: vi.fn() }));
 import { DocumentWorkspace } from "./DocumentWorkspace";
