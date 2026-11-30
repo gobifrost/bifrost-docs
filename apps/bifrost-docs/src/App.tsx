@@ -23,6 +23,7 @@ import { BfActionMenu } from "./components/bifrost/BfActionMenu";
 import { DocumentBreadcrumbs, DocumentReaderLayout, relativeTime } from "./components/wiki/DocumentReader";
 import { normalizeDocumentHtml, type ReaderHeading } from "./lib/document-html";
 import { FolderOverview } from "./components/wiki/FolderOverview";
+import { LinkedTraitValue, PropertySection, RecordCrumbs, RecordLayout, safeHref, type PropertyRow } from "./components/records/RecordSheet";
 import { DocumentEditorShell } from "./components/wiki/DocumentEditorShell";
 import { useMediaQuery } from "./lib/use-media-query";
 import { CatalogToolbar } from "./components/CatalogToolbar";
@@ -769,7 +770,32 @@ function MetadataCard({ icon: Icon, title, fields }: { icon: React.ComponentType
 }
 function RecordNotes({ row }: { row: Row }) {
   const notes = asText(row.notes, "");
-  return <section className="record-content"><h2><FileText size={18} aria-hidden="true" />Notes</h2>{!notes ? <p className="muted">No notes</p> : looksLikeHtml(notes) ? <RichContent html={notes} headings={[]} organizationId={asText(row.organization_id, "")} /> : <p className="whitespace-pre-wrap break-words">{notes}</p>}</section>;
+  return <PropertySection title="Notes" icon={FileText}>{!notes ? <p className="record-section__empty">No notes yet.</p> : looksLikeHtml(notes) ? <RichContent html={notes} organizationId={asText(row.organization_id, "")} /> : <p className="record-notes">{notes}</p>}</PropertySection>;
+}
+function FlexibleAssetSheet({ row, organizationId }: { row: Row; organizationId: string }) {
+  const typeId = asText(row.flexible_asset_type_id, "");
+  const [fields, setFields] = useState<ReturnType<typeof safeAssetFields>>([]);
+  useEffect(() => { let active = true; if (!typeId) { setFields([]); return; } tables.get("docs-flexible-asset-types", typeId, organizationId || undefined).then(document => { if (active) setFields(safeAssetFields(document?.data?.fields)); }).catch(() => { if (active) setFields([]); }); return () => { active = false; }; }, [typeId, organizationId]);
+  const traits = typeof row.traits === "object" && row.traits !== null ? row.traits as Record<string, unknown> : {};
+  const known = new Set(fields.map(field => field.key));
+  const sections: Array<{ title: string; rows: PropertyRow[] }> = [{ title: "Details", rows: [] }];
+  for (const field of fields) {
+    if (field.type === "header") { sections.push({ title: field.name, rows: [] }); continue; }
+    const value = traits[field.key];
+    const linked = value && typeof value === "object" && !Array.isArray(value) && Array.isArray((value as Record<string, unknown>).values);
+    sections[sections.length - 1].rows.push({ label: field.name, value: linked ? <LinkedTraitValue value={value as Record<string, unknown>} organizationId={organizationId} /> : field.type === "textbox" && typeof value === "string" && looksLikeHtml(value) ? <RichContent html={value} organizationId={organizationId} /> : displayAssetValue(field, value), wide: field.type === "textbox", href: field.type === "url" ? safeHref(value) : undefined, copy: ["text", "url"].includes(field.type) });
+  }
+  for (const [key, value] of Object.entries(traits)) {
+    if (known.has(key)) continue;
+    const linked = value && typeof value === "object" && !Array.isArray(value) && Array.isArray((value as Record<string, unknown>).values);
+    sections[0].rows.push({ label: key.replace(/[-_]+/g, " ").replace(/^./, c => c.toUpperCase()), value: linked ? <LinkedTraitValue value={value as Record<string, unknown>} organizationId={organizationId} /> : typeof value === "object" ? <TraitValue value={value} /> : value });
+  }
+  const protectedCount = Array.isArray(row.secret_fields) ? row.secret_fields.length : 0;
+  return <>
+    {sections.filter(section => section.rows.length).map((section, index) => <PropertySection key={`${section.title}-${index}`} title={section.title} icon={index === 0 ? Layers : undefined} rows={section.rows} />)}
+    {!Object.keys(traits).length && <PropertySection title="Details" icon={Layers}><p className="record-section__empty">This asset has no recorded fields.</p></PropertySection>}
+    {protectedCount > 0 && <div className="record-callout" role="note"><span><strong>{protectedCount} protected field{protectedCount === 1 ? "" : "s"} stay in IT Glue</strong>Passwords and secrets are never copied into Bifrost Docs.</span>{sourceUrl(row) ? <a className="bds-button bds-button--secondary" href={sourceUrl(row)!} target="_blank" rel="noreferrer"><span className="bds-button__icon" aria-hidden="true"><ExternalLink size={15} /></span><span>Open in IT Glue</span></a> : null}</div>}
+  </>;
 }
 function TraitValue({ value }: { value: unknown }) {
   if (value === null || value === undefined || value === "") return <>—</>;
@@ -786,17 +812,51 @@ function Metadata({ entry, row, heading }: { entry: CatalogEntry; row: Row; head
     const content = asText(row.rendered_content, asText(row.content, ""));
     return <article className="document-content" aria-label="Document content">{heading}{!content ? <p className="muted">No document content was returned by the source.</p> : looksLikeHtml(content) ? <RichContent html={content} organizationId={asText(row.organization_id, "")} /> : <DocumentBody content={content} />}</article>;
   }
-  if (entry.kind === "passwords") return <><MetadataCard icon={KeyRound} title="Credentials" fields={[["Username", row.username], ["Category", row.category_name], ["Folder", <FolderReference key={`${viewerId}:${row.folder_id}:${row.organization_id}`} kind="password-folders" folderId={row.folder_id} organizationId={row.organization_id} />]]} /><MetadataCard icon={Link2} title="Website" fields={[["URL", row.url]]} /><MetadataCard icon={ShieldCheck} title="Protected value" fields={[["Value", "Open this record in IT Glue to view protected values. They are not stored or revealed in Bifrost Docs."]]} /><RecordNotes row={row} /></>;
-  if (entry.kind === "configurations") return <><MetadataCard icon={Server} title="Hardware" fields={[["Hostname", row.hostname], ["Serial number", row.serial_number], ["Asset tag", row.asset_tag], ["Manufacturer", row.manufacturer_name ?? row.manufacturer], ["Model", row.model_name ?? row.model], ["Type", row.configuration_type_name], ["Status", row.configuration_status_name]]} /><MetadataCard icon={Network} title="Network" fields={[["IP address", row.ip_address ?? row.primary_ip], ["MAC address", row.mac_address], ["Interfaces", Array.isArray(row.interfaces) ? `${row.interfaces.length} imported interface${row.interfaces.length === 1 ? "" : "s"}` : "No interface data"]]} /><RecordNotes row={row} /></>;
-  if (entry.kind === "locations") return <><MetadataCard icon={MapPin} title="Address" fields={[["Street", [asText(row.address_1, ""), asText(row.address_2, "")].filter(Boolean).join(", ")], ["City", row.city], ["Region", row.region], ["Postal code", row.postal_code], ["Country", row.country]]} /><MetadataCard icon={FileText} title="Contact" fields={[["Phone", row.phone]]} /><RecordNotes row={row} /></>;
-  if (entry.kind === "flexible-assets") {
-    const traits = typeof row.traits === "object" && row.traits !== null ? row.traits as Record<string, unknown> : {};
-    const names = Object.keys(traits);
+  const organizationId = asText(row.organization_id, "");
+  const sourceHref = sourceUrl(row);
+  if (entry.kind === "passwords") return <>
+    <PropertySection title="Credential" icon={KeyRound} rows={[
+      { label: "Username", value: row.username, copy: true, mono: true },
+      { label: "Website", value: row.url, copy: true, href: safeHref(row.url) },
+      { label: "Category", value: row.category_name },
+      { label: "Folder", value: <FolderReference key={`${viewerId}:${row.folder_id}:${row.organization_id}`} kind="password-folders" folderId={row.folder_id} organizationId={row.organization_id} /> },
+    ]}>
+      <div className="record-callout" role="note"><span><strong>The password itself stays in IT Glue</strong>Bifrost Docs never stores or displays protected values{row.has_totp ? " or one-time codes" : ""}.</span>{sourceHref ? <a className="bds-button bds-button--secondary" href={sourceHref} target="_blank" rel="noreferrer"><span className="bds-button__icon" aria-hidden="true"><ExternalLink size={15} /></span><span>Open in IT Glue</span></a> : <span className="muted">IT Glue link unavailable</span>}</div>
+    </PropertySection>
+    <RecordNotes row={row} />
+  </>;
+  if (entry.kind === "configurations") {
+    const interfaces = Array.isArray(row.interfaces) ? row.interfaces.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object") : [];
     return <>
-      <MetadataCard icon={Layers} title="Asset" fields={[["Type", row.flexible_asset_type_id ? <AssetTypeLink typeId={String(row.flexible_asset_type_id)} fallback={asText(row.flexible_asset_type_id)} /> : "—"], ["Protected fields", Array.isArray(row.secret_fields) && row.secret_fields.length ? "Protected fields remain in IT Glue." : "None recorded"], ["Source updated", timeLabel(row.source_updated_at)]]} />
-      <section className="record-content"><h2><FileText size={18} aria-hidden="true" />Traits</h2>{names.length ? <div className="metadata-grid">{names.map((name) => <dl key={name}><dt>{name}</dt><dd><TraitValue value={traits[name]} /></dd></dl>)}</div> : <p className="muted">No safe traits returned.</p>}</section>
+      <PropertySection title="Device" icon={Server} rows={[
+        { label: "Type", value: row.configuration_type_name },
+        { label: "Status", value: row.configuration_status_name },
+        { label: "Hostname", value: row.hostname, copy: true, mono: true },
+        { label: "Serial number", value: row.serial_number, copy: true, mono: true },
+        { label: "Asset tag", value: row.asset_tag, copy: true },
+        { label: "Manufacturer", value: row.manufacturer_name ?? row.manufacturer },
+        { label: "Model", value: row.model_name ?? row.model },
+      ]} />
+      <PropertySection title="Network" icon={Network} rows={[
+        { label: "Primary IP", value: row.ip_address ?? row.primary_ip, copy: true, mono: true },
+        { label: "MAC address", value: row.mac_address, copy: true, mono: true },
+      ]}>{interfaces.length > 0 && <div className="rich-table-scroll record-interfaces" role="region" aria-label="Network interfaces" tabIndex={0}><table><thead><tr><th>Interface</th><th>IP address</th><th>MAC address</th><th>Primary</th></tr></thead><tbody>{interfaces.map((item, index) => { const attrs = (item.attributes && typeof item.attributes === "object" ? item.attributes : item) as Record<string, unknown>; return <tr key={String(item.id ?? index)}><td>{asText(attrs.name, `Interface ${index + 1}`)}</td><td className="record-prop__mono">{asText(attrs["ip-address"] ?? attrs.ip_address)}</td><td className="record-prop__mono">{asText(attrs["mac-address"] ?? attrs.mac_address)}</td><td>{attrs.primary ? "Yes" : ""}</td></tr>; })}</tbody></table></div>}</PropertySection>
+      <RecordNotes row={row} />
     </>;
   }
+  if (entry.kind === "locations") {
+    const street = [asText(row.address_1, ""), asText(row.address_2, "")].filter(Boolean).join(", ");
+    const address = [street, asText(row.city, ""), [asText(row.region, ""), asText(row.postal_code, "")].filter(Boolean).join(" "), asText(row.country, "")].filter(Boolean).join(", ");
+    return <>
+      <PropertySection title="Location" icon={MapPin} rows={[
+        { label: "Address", value: address ? <span className="record-address">{address}<a className="record-prop__link" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`} target="_blank" rel="noopener noreferrer">Map<ExternalLink size={12} aria-hidden="true" /></a></span> : null, wide: true },
+        { label: "Phone", value: row.phone ? <a className="record-prop__link" href={`tel:${String(row.phone).replace(/[^+\d]/g, "")}`}>{String(row.phone)}</a> : null },
+        { label: "Country", value: row.country },
+      ]} />
+      <RecordNotes row={row} />
+    </>;
+  }
+  if (entry.kind === "flexible-assets") return <FlexibleAssetSheet row={row} organizationId={organizationId} />;
   if (entry.kind === "flexible-asset-types") {
     const fields = Array.isArray(row.fields) ? row.fields as Array<Record<string, unknown>> : [];
     const sections: Array<{ title: string; fields: Array<Record<string, unknown>> }> = [];
@@ -947,6 +1007,7 @@ function RelatedItems({ parentId, parentOrganizationId, sourceType, canManage, p
 function ResourceDetail({ kind, isAdmin, canWrite }: { kind: CatalogKind; isAdmin: boolean; canWrite: boolean }) {
   const { viewerId } = useDocsOrganizations();
   const { id, orgId, typeId } = useParams<{ id: string; orgId: string; typeId: string }>(); const navigate = useNavigate(); const entry = catalogEntry(kind); const [refreshKey, setRefreshKey] = useState(0); const [editOpen, setEditOpen] = useState(false); const [deleteOpen, setDeleteOpen] = useState(false); const [publishOpen, setPublishOpen] = useState(false); const [actionError, setActionError] = useState(""); const [deleting, setDeleting] = useState(false); const [outline, setOutline] = useState<ReaderHeading[]>([]); const [copied, setCopied] = useState(false); const record = useRecord(entry.table, id, refreshKey, !editOpen, orgId); useEffect(() => { if (record.row && id && (!orgId || record.row.organization_id === orgId)) trackRecentRecord(viewerId, { id, kind, name: asText(record.row.name, `Untitled ${kind}`), organizationId: asText(record.row.organization_id, "") }); }, [record.row, id, kind, orgId, viewerId]); const publish = useWorkflowMutation("functions/authoring.py::docs_publish_draft"); const deleteDocument = useWorkflowMutation(documentMutationRefs.delete);
+  const assetTypeName = useNamedRecordReference(kind === "flexible-assets" ? catalogEntry("flexible-asset-types") : null, kind === "flexible-assets" ? (typeId || undefined) : undefined, orgId).name;
   if (record.loading && !record.row) return <div className="route-state"><Loader2 className="spin" />Loading {entry.singular.toLowerCase()}…</div>;
   if (record.error) return <div className="route-state"><BfAlert tone={isDenied(record.error) ? "warning" : "danger"} title={isDenied(record.error) ? "Record access denied" : "Record could not load"}>{isDenied(record.error) ? "Your Bifrost role cannot view this record." : errorText(record.error)}</BfAlert></div>;
   if (!record.row) return <div className="route-state"><BfAlert tone="warning" title="Record not found">It may no longer be in your Bifrost scope or has not been migrated.</BfAlert></div>;
@@ -959,12 +1020,37 @@ function ResourceDetail({ kind, isAdmin, canWrite }: { kind: CatalogKind; isAdmi
   const supportsEnabledState = ["configurations", "locations", "flexible-assets"].includes(kind);
   const recordHeading = <section className="record-heading"><div>{kind !== "documents" && <p className="section-kicker">{entry.singular}</p>}<h1>{asText(record.row.name, `Untitled ${entry.singular.toLowerCase()}`)}</h1><div className="record-meta"><BfChip>{String(record.row.source_system) === "bifrost" ? "Bifrost authored" : "Imported"}</BfChip><span>Updated {timeLabel(record.row.source_updated_at ?? record.row.updated_at)}</span>{supportsEnabledState && record.row.is_enabled === false ? <BfChip tone="warning">Disabled</BfChip> : null}{record.row.archived ? <BfChip tone="warning">Archived</BfChip> : null}{isNativeDraft ? <BfChip tone="info">Draft</BfChip> : null}</div></div><div className="detail-actions">{canManageRecord && supportsEnabledState && <RecordEnabledAction key={`${kind}:${record.row.id}`} table={entry.table} recordId={record.row.id} organizationId={parentOrganizationId} name={asText(record.row.name, entry.singular)} singular={entry.singular} enabled={record.row.is_enabled !== false} imported={record.row.source_system === "itglue"} disabled={editOpen || deleting} onUpdated={() => setRefreshKey(value => value + 1)} />}{href ? <a className={`bds-button bds-button--${kind === "documents" ? "ghost" : "secondary"}`} aria-label={entry.kind === "passwords" ? "Open in IT Glue" : "Open source"} title="Open source" href={href} target="_blank" rel="noreferrer"><span className="bds-button__icon" aria-hidden="true"><ExternalLink size={15} /></span><span>{kind === "documents" ? null : entry.kind === "passwords" ? "Open in IT Glue" : "Open source"}</span></a> : entry.kind === "passwords" ? <span className="source-unavailable">IT Glue link unavailable</span> : null}{canManageRecord && kind !== "passwords" && <BfButton variant={kind === "documents" ? "ghost" : "secondary"} aria-label="Edit" title="Edit" icon={<Pencil size={15} />} onClick={() => setEditOpen(true)}>{kind === "documents" ? null : "Edit"}</BfButton>}{mayPublish && <BfButton variant="ghost" aria-label="Publish draft" title="Publish draft" disabled={publish.loading} icon={publish.loading ? <Loader2 className="spin" size={15} /> : <Upload size={15} />} onClick={() => setPublishOpen(true)} />}{canManageRecord && kind !== "passwords" && <BfButton variant={kind === "documents" ? "ghost" : "danger"} className={kind === "documents" ? "is-destructive" : undefined} aria-label="Delete" title="Delete" icon={<Trash2 size={15} />} onClick={() => setDeleteOpen(true)}>{kind === "documents" ? null : "Delete"}</BfButton>}</div></section>;
   const backAction = <BfButton variant="ghost" className="back-button" icon={<ArrowLeft size={16} />} onClick={() => navigate(catalogPath(kind, orgId ?? parentOrganizationId))}>Back to browse</BfButton>;
-  const readerBody = <>{kind !== "documents" ? recordHeading : null}{isNativeDraft && !mayPublish && <BfAlert tone="info" title="Draft publication requires Bifrost Docs Administrator access">You can continue editing this draft, but an authorized provider or platform administrator must publish it.</BfAlert>}{actionError && <BfAlert tone="danger" title="Record action failed">{actionError}</BfAlert>}<div className="detail-layout"><div className="detail-main"><Metadata entry={entry} row={record.row} heading={kind === "documents" ? recordHeading : undefined} /></div>{kind !== "documents" && <div className="detail-rail"><Attachments record={record.row} parentType={attachmentParentTypes[kind] ?? "documents"} canAttach={Boolean(attachmentParentTypes[kind])} canManage={canWrite} isAdmin={isAdmin} /><RelatedItems parentId={record.row.id} parentOrganizationId={parentOrganizationId} sourceType={kind.replace(/-/g, "_")} canManage={canManageRecord} /></div>}</div></>;
+  const updated = relativeTime(record.row.source_updated_at ?? record.row.updated_at);
+  async function copyLink() { try { await navigator.clipboard.writeText(window.location.href.split("#")[0]); setCopied(true); window.setTimeout(() => setCopied(false), 1800); } catch { setActionError("The link could not be copied. Copy it from the address bar instead."); } }
+  const RecordIcon = kindIcon(kind);
+  const scopedOrg = orgId ?? parentOrganizationId;
+  const recordName = asText(record.row.name, `Untitled ${entry.singular.toLowerCase()}`);
+  const recordMenu = [
+    { value: "copy", label: copied ? "Link copied" : "Copy link", icon: <Copy size={14} /> },
+    ...(href && kind !== "passwords" ? [{ value: "source", label: "Open in IT Glue", icon: <ExternalLink size={14} /> }] : []),
+    ...(canManageRecord && kind !== "passwords" ? [{ value: "delete", label: `Delete ${entry.singular.toLowerCase()}`, icon: <Trash2 size={14} />, tone: "danger" as const, separatorBefore: true }] : []),
+  ];
+  const recordCrumbs = kind === "flexible-assets" ? [{ label: "Custom assets", to: `/org/${encodeURIComponent(scopedOrg)}/assets` }, ...(typeId ? [{ label: assetTypeName ?? "Asset type", to: `/org/${encodeURIComponent(scopedOrg)}/assets/${encodeURIComponent(typeId)}` }] : []), { label: recordName }] : [{ label: entry.label, to: catalogPath(kind, scopedOrg) }, { label: recordName }];
+  const readerBody = <RecordLayout
+    topbar={<><RecordCrumbs items={recordCrumbs} /><div className="wiki-doc__actions">
+      {copied && <span className="wiki-doc__copied" role="status">Link copied</span>}
+      {canManageRecord && supportsEnabledState && <RecordEnabledAction key={`${kind}:${record.row.id}`} table={entry.table} recordId={record.row.id} organizationId={parentOrganizationId} name={recordName} singular={entry.singular} enabled={record.row.is_enabled !== false} imported={record.row.source_system === "itglue"} disabled={editOpen || deleting} onUpdated={() => setRefreshKey(value => value + 1)} />}
+      {canManageRecord && kind !== "passwords" && <BfButton variant="secondary" icon={<Pencil size={15} />} onClick={() => setEditOpen(true)}>Edit</BfButton>}
+      <BfActionMenu label={`More ${entry.singular.toLowerCase()} actions`} items={recordMenu} onSelect={(value) => { if (value === "copy") void copyLink(); else if (value === "source" && href) window.open(href, "_blank", "noopener,noreferrer"); else if (value === "delete") setDeleteOpen(true); }} />
+    </div></>}
+    header={<><span className="record-sheet__icon"><RecordIcon aria-hidden="true" /></span><div className="record-sheet__heading"><p className="record-sheet__kind">{kind === "flexible-assets" && assetTypeName ? assetTypeName : entry.singular}</p><h1>{recordName}</h1><div className="wiki-doc__meta">
+      <span className="wiki-doc__source" title={String(record.row.source_system) === "bifrost" ? "Created in Bifrost Docs" : "Imported from IT Glue. A later change in IT Glue replaces local edits."}>{String(record.row.source_system) === "bifrost" ? <PenLine aria-hidden="true" /> : <Cloud aria-hidden="true" />}{String(record.row.source_system) === "bifrost" ? "Bifrost" : "IT Glue"}</span>
+      {updated && <span className="wiki-doc__meta-item" title={updated.exact}><Clock3 aria-hidden="true" />Updated {updated.label}</span>}
+      {supportsEnabledState && record.row.is_enabled === false ? <span className="wiki-doc__flag wiki-doc__flag--archived">Disabled</span> : null}
+      {record.row.restricted ? <span className="wiki-doc__flag wiki-doc__flag--restricted"><Lock aria-hidden="true" />Restricted</span> : null}
+      {record.row.archived ? <span className="wiki-doc__flag wiki-doc__flag--archived">Archived</span> : null}
+    </div></div></>}
+    notices={actionError ? <div className="wiki-doc__notice"><BfAlert tone="danger" title="Record action failed">{actionError}</BfAlert></div> : undefined}
+    supporting={<><Attachments presentation="panel" record={record.row} parentType={attachmentParentTypes[kind] ?? "documents"} canAttach={Boolean(attachmentParentTypes[kind])} canManage={canWrite} isAdmin={isAdmin} /><RelatedItems presentation="panel" parentId={record.row.id} parentOrganizationId={parentOrganizationId} sourceType={kind.replace(/-/g, "_")} canManage={canManageRecord} /></>}
+  ><Metadata entry={entry} row={record.row} /></RecordLayout>;
   const documentName = asText(record.row.name, "Untitled document");
   const documentContent = kind === "documents" ? asText(record.row.rendered_content, asText(record.row.content, "")) : "";
-  const updated = relativeTime(record.row.source_updated_at ?? record.row.updated_at);
   const imported = String(record.row.source_system) !== "bifrost";
-  async function copyLink() { try { await navigator.clipboard.writeText(window.location.href.split("#")[0]); setCopied(true); window.setTimeout(() => setCopied(false), 1800); } catch { setActionError("The link could not be copied. Copy it from the address bar instead."); } }
   const documentMenu = [
     { value: "copy", label: copied ? "Link copied" : "Copy link", icon: <Copy size={14} /> },
     ...(href ? [{ value: "source", label: "Open in IT Glue", icon: <ExternalLink size={14} /> }] : []),
@@ -991,7 +1077,7 @@ function ResourceDetail({ kind, isAdmin, canWrite }: { kind: CatalogKind; isAdmi
     supporting={<><Attachments presentation="panel" record={record.row} parentType="documents" canAttach canManage={canWrite} isAdmin={isAdmin} /><RelatedItems presentation="panel" parentId={record.row.id} parentOrganizationId={parentOrganizationId} sourceType="documents" canManage={canManageRecord} /></>}
   /> : null;
   return <div className={`docs-page detail-page${kind === "documents" ? " document-reader" : ""}`}>
-    {kind === "documents" ? (editOpen && canManageRecord ? <DocumentEditMode key={record.row.id} row={record.row} onClose={() => { setEditOpen(false); setRefreshKey((value) => value + 1); }} onSaved={() => setRefreshKey((value) => value + 1)} /> : documentReader) : <><div className="document-reader__toolbar">{backAction}</div>{readerBody}</>}
+    {kind === "documents" ? (editOpen && canManageRecord ? <DocumentEditMode key={record.row.id} row={record.row} onClose={() => { setEditOpen(false); setRefreshKey((value) => value + 1); }} onSaved={() => setRefreshKey((value) => value + 1)} /> : documentReader) : readerBody}
     {canManageRecord && editOpen && kind !== "documents" && <RecordEditor entry={entry} row={record.row} onClose={() => { setEditOpen(false); setRefreshKey((value) => value + 1); }} onSaved={() => setRefreshKey((value) => value + 1)} />}{deleteOpen && <BfDialog open onOpenChange={(open) => { if (!open && !deleting) setDeleteOpen(false); }} title={`Delete ${entry.singular}?`} description={record.row.source_system === "itglue" ? "This removes the Bifrost record. The next successful source migration may recreate a mapped record if it still exists in IT Glue." : "This removes the record from Bifrost Docs."} footer={<><BfButton variant="secondary" disabled={deleting} onClick={() => setDeleteOpen(false)}>Cancel</BfButton><BfButton variant="danger" disabled={deleting} onClick={remove}>{deleting ? "Deleting" : "Delete record"}</BfButton></>}><p className="empty-copy">Delete {asText(record.row.name, entry.singular)}?</p></BfDialog>}{publishOpen && <BfDialog open onOpenChange={(open) => { if (!open && !publish.loading) setPublishOpen(false); }} title="Publish draft?" description="Publishing makes this Bifrost-authored draft available as a document in Bifrost." footer={<><BfButton variant="secondary" disabled={publish.loading} onClick={() => setPublishOpen(false)}>Cancel</BfButton><BfButton disabled={publish.loading} icon={publish.loading ? <Loader2 className="spin" size={15} /> : <Upload size={15} />} onClick={publishDraft}>{publish.loading ? "Publishing" : "Publish draft"}</BfButton></>}><p className="empty-copy">Publish {asText(record.row.name, "this draft")}?</p></BfDialog>}</div>;
 }
 
@@ -1018,7 +1104,7 @@ function WriteAccessDenied() { return <div className="route-state"><BfAlert tone
 
 function TaxonomyAdministration() {
   const target = useCreationOrganization();
-  return <div className="taxonomy-administration"><div className="docs-page detail-page"><CreationOrganizationField target={target} /></div>{target.organizationId ? <ConfigurationTaxonomyAdmin organizationId={target.organizationId} /> : !target.loading && !target.error ? <div className="docs-page"><BfAlert tone="info" title="Choose a Bifrost organization">Select the Bifrost organization whose configuration taxonomy you want to manage.</BfAlert></div> : null}</div>;
+  return <div className="taxonomy-administration"><div className="docs-page detail-page"><section className="page-heading"><div><p className="section-kicker">Administration</p><h1>Configuration taxonomy</h1><p>Configuration types and statuses used to classify devices. IT Glue-imported entries stay in sync with IT Glue; native entries are managed here.</p></div></section>{target.mode.kind !== "fixed" && <CreationOrganizationField target={target} />}</div>{target.organizationId ? <ConfigurationTaxonomyAdmin organizationId={target.organizationId} /> : !target.loading && !target.error ? <div className="docs-page"><BfAlert tone="info" title="Choose a Bifrost organization">Select the Bifrost organization whose configuration taxonomy you want to manage.</BfAlert></div> : null}</div>;
 }
 
 export default function App() {

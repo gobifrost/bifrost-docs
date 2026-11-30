@@ -3,6 +3,10 @@ import { Link, NavLink, useLocation } from "react-router-dom";
 import {
   FileText,
   History,
+  DatabaseZap,
+  ScrollText,
+  Settings as SettingsIcon,
+  Tags,
   Home,
   KeyRound,
   Layers,
@@ -191,20 +195,6 @@ function NavSection({
   );
 }
 
-function SidebarSkeleton() {
-  return (
-    <div className="space-y-6">
-      <Skeleton className="h-9 w-full rounded-md" />
-      <div className="space-y-2">
-        <Skeleton className="h-5 w-16" />
-        <Skeleton className="h-9 w-full rounded-md" />
-        <Skeleton className="h-9 w-full rounded-md" />
-        <Skeleton className="h-9 w-full rounded-md" />
-        <Skeleton className="h-9 w-full rounded-md" />
-      </div>
-    </div>
-  );
-}
 
 export function Sidebar({
   isMobileMenuOpen,
@@ -273,10 +263,8 @@ export function Sidebar({
             <TooltipContent side="right" sideOffset={8}>{isCollapsed ? "Expand sidebar" : "Collapse sidebar"}</TooltipContent>
           </Tooltip>
         </div>
-        <nav className="docs-shell__sidebar-nav" aria-label="Documentation navigation">
-          {loading ? (
-            <SidebarSkeleton />
-          ) : (
+        <nav className="docs-shell__sidebar-nav" aria-label="Documentation navigation" aria-busy={loading}>
+          {(
             <div className="space-y-6">
               {countsError && <BfAlert tone="danger" title="Navigation counts could not load">{countsError}<div className="mt-2"><BfButton variant="secondary" onClick={retryCounts}>Retry</BfButton></div></BfAlert>}
               <NavItem name="Home" href={organizationId ? `/org/${organizationId}` : "/"} icon={Home} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
@@ -285,18 +273,22 @@ export function Sidebar({
                 <NavItem name="Locations" href={href("locations")} icon={MapPin} count={counts.locations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
                 <NavItem name="Documents" href={href("documents")} icon={FileText} count={counts.documents} onClick={closeMobileMenu} isCollapsed={isCollapsed} isCurrent={documentCatalog || undefined} />
                 <NavItem name="Configurations" href={href("configurations")} icon={Server} count={counts.configurations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-                <NavItem name="Audit Trail" href={organizationId ? `/org/${organizationId}/audit-trail` : "/global/audit-trail"} icon={History} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                <NavItem name="Audit Trail" href={organizationId ? `/org/${organizationId}/audit-trail` : "/global/audit-trail"} icon={ScrollText} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
               </NavSection>
               {isAdmin && (
                 <NavSection title="Administration" isCollapsed={isCollapsed}>
-                  <NavItem name="Data operations" href="/migration" icon={History} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-                  <NavItem name="Configuration taxonomy" href="/configuration-taxonomy" icon={Server} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-                  <NavItem name="Settings" href="/settings" icon={Layers} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                  <NavItem name="Data operations" href="/migration" icon={DatabaseZap} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                  <NavItem name="Configuration taxonomy" href="/configuration-taxonomy" icon={Tags} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                  <NavItem name="Settings" href="/settings" icon={SettingsIcon} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
                 </NavSection>
               )}
               <NavSection title="Custom Assets" isCollapsed={isCollapsed}>
                 {typesError ? (
                   !isCollapsed && <BfAlert tone="danger" title="Custom asset types could not load">{typesError}<div className="mt-2"><BfButton variant="secondary" onClick={retryTypes}>Retry</BfButton></div></BfAlert>
+                ) : !hasTypesSnapshot ? (
+                  !isCollapsed && <div className="space-y-2 px-3 py-1" aria-label="Loading custom asset types">{[0, 1, 2, 3].map(key => <div key={key} className="h-4 rounded bg-[var(--bf-cool)]" style={{ width: `${60 + key * 8}%` }} />)}</div>
+                ) : isCollapsed ? (
+                  <NavItem name="Custom assets" href={organizationId ? `/org/${organizationId}/assets` : "/global/flexible-assets"} icon={Layers} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
                 ) : types.length === 0 ? (
                   !isCollapsed && <div className="px-3 py-2 text-sm text-muted-foreground">No custom asset types</div>
                 ) : (

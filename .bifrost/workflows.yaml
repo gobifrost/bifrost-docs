@@ -153,6 +153,17 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
     timeout_seconds: 1800
+  8e3a1c5d-2f4b-4c6a-9d7e-5b1f0a2c3d48:
+    id: 8e3a1c5d-2f4b-4c6a-9d7e-5b1f0a2c3d48
+    name: docs_backfill_audit_actor_names
+    path: functions/maintenance.py
+    function_name: docs_backfill_audit_actor_names
+    type: workflow
+    description: "Record display names on Docs audit events that only carry a user ID."
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
   cf73f8a1-07a4-4b34-9615-bb9134b78227:
     id: cf73f8a1-07a4-4b34-9615-bb9134b78227
     name: docs_create_draft

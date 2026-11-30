@@ -111,7 +111,7 @@ export function BfDataTable<Row>({
   onRowActivate,
   pagination,
   stickyHeader = true,
-  maxHeight = "32rem",
+  maxHeight = "none",
   minWidth = "100%",
   className = "",
 }: BfDataTableProps<Row>) {

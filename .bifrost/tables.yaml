@@ -763,6 +763,8 @@ tables:
         type: string
       - name: actor
         type: string
+      - name: actor_name
+        type: string
       - name: occurred_at
         type: datetime
       - name: metadata

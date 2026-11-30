@@ -103,7 +103,7 @@ export function AssetTypeGrid({ onSelect }: { onSelect: (typeId: string) => void
           onClick={() => onSelect(type.id)}
           className="rounded-[var(--bf-radius-surface)] text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--bf-primary)]"
         >
-          <Card className="transition-colors hover:border-[var(--bf-primary)]">
+          <Card className={`transition-colors hover:border-[var(--bf-primary)]${type.assets ? "" : " opacity-70"}`}>
             <CardHeader className="flex flex-row items-center gap-3 space-y-0 pb-2">
               <Layers className="h-5 w-5 text-[var(--bf-primary)]" aria-hidden="true" />
               <CardTitle className="text-base">{type.name}</CardTitle>

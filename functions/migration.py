@@ -316,6 +316,7 @@ async def _write_audit(
             "entity_id": entity_id,
             "summary": summary,
             "actor": str(getattr(context, "user_id", None) or "workflow"),
+            "actor_name": str(getattr(context, "name", None) or getattr(context, "email", None) or "") or None,
             "occurred_at": _now(),
             "metadata": metadata or {},
         },

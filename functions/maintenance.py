@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from bifrost import UserError, context, tables, workflow
+from bifrost import UserError, context, tables, users, workflow
 
 from modules.itglue_api import scrub_secrets
 from modules.migration_core import relationship_source_projection, stored_source_projection
@@ -83,3 +83,38 @@ async def docs_compact_stored_sources(table: str | None = None, after_id: str = 
         "changed": changed,
         "dry_run": dry_run,
     }
+
+
+@workflow(
+    name="docs_backfill_audit_actor_names",
+    description="Record display names on Docs audit events that only carry a user ID.",
+    category="Bifrost Docs Migration",
+)
+async def docs_backfill_audit_actor_names(after_id: str = "", budget_seconds: int = 240) -> dict[str, Any]:
+    _require_operator()
+    deadline = time.monotonic() + max(10, min(int(budget_seconds), 1500))
+    names: dict[str, str | None] = {}
+    cursor = after_id or ""
+    scanned = changed = 0
+    while time.monotonic() < deadline:
+        page = await tables.query("docs-audit-events", after_document_id=cursor, limit=_PAGE, skip_count=True)
+        rows = list(page.documents or [])
+        for row in rows:
+            scanned += 1
+            data = row.data if isinstance(row.data, dict) else {}
+            actor = str(data.get("actor") or "")
+            if data.get("actor_name") or len(actor) != 36:
+                continue
+            if actor not in names:
+                try:
+                    user = await users.get(actor)
+                except Exception:
+                    user = None
+                names[actor] = (getattr(user, "name", None) or getattr(user, "email", None)) if user else None
+            if names[actor]:
+                changed += 1
+                await tables.update("docs-audit-events", str(row.id), {"actor_name": names[actor]}, scope=data.get("organization_id") or None)
+        if len(rows) < _PAGE:
+            return {"done": True, "scanned": scanned, "changed": changed, "next_after_id": None}
+        cursor = str(rows[-1].id)
+    return {"done": False, "scanned": scanned, "changed": changed, "next_after_id": cursor}
