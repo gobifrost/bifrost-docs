@@ -4,7 +4,7 @@ import { Check, Loader2, Plus, Trash2, UserRound, Users } from "lucide-react";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
 import { BfCombobox } from "@/components/bifrost/BfCombobox";
-import { BfSelect } from "@/components/bifrost/BfField";
+import { BfSelect } from "@/components/bifrost/BfSelect";
 import { BfSwitch } from "@/components/bifrost/BfSelection";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
 import { useDocsSettings } from "@/lib/docs-settings";
@@ -72,7 +72,7 @@ export function AccessSettings() {
   }
   const selectedName = organizations.find(org => org.id === organizationId)?.name ?? "this organization";
   return <div className="access-settings">
-    <BfSelect label="Organization" value={organizationId} onChange={event => setOrganizationId(event.target.value)} disabled={orgsLoading} options={[{ value: "", label: orgsLoading ? "Loading organizations…" : "Choose an organization" }, ...organizations.map(org => ({ value: org.id, label: org.name }))]} />
+    <BfSelect label="Organization" value={organizationId} onValueChange={setOrganizationId} disabled={orgsLoading} options={[{ value: "", label: orgsLoading ? "Loading organizations…" : "Choose an organization" }, ...organizations.map(org => ({ value: org.id, label: org.name }))]} />
     <p className="access-settings__intro">Provider staff see every record type. Customer users see the types granted to <strong>everyone</strong> in their organization, plus anything granted to them personally. Restricted records still require a Docs Administrator, and Readers can reveal passwords only when Passwords is granted.</p>
     {!organizationId ? <BfAlert tone="info" title="Choose an organization">Access is configured per customer organization.</BfAlert> : loading && !grants.length ? <p className="access-settings__muted"><Loader2 className="spin" size={14} /> Loading access…</p> : <>
       <section className="access-card" aria-labelledby="access-everyone">

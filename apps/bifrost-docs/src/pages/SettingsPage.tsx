@@ -6,7 +6,7 @@ import { tables, useWorkflowMutation } from "@/lib/data";
 import { AssetTypeEditor, assetTypeDefaults, normalizeAssetTypeFields, safeAssetTypeFields, type AssetTypeValues } from "@/components/AssetTypeEditor";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
-import { BfSelect } from "@/components/bifrost/BfField";
+import { BfSelect } from "@/components/bifrost/BfSelect";
 import { BfSwitch } from "@/components/bifrost/BfSelection";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ConfigurationTaxonomyAdmin } from "@/components/ConfigurationTaxonomy";
@@ -23,7 +23,7 @@ const errorText = (error: unknown) => error instanceof Error ? error.message : S
 
 function OrganizationPicker({ label = "Bifrost organization" }: { label?: string }) {
   const { organizations, organizationId, setOrganizationId, loading } = useDocsOrganizations();
-  return <BfSelect label={label} value={organizationId} onChange={(event) => setOrganizationId(event.target.value)} options={[{ value: "", label: loading ? "Loading organizations…" : "Choose an organization" }, ...organizations.map((organization) => ({ value: organization.id, label: organization.name }))]} disabled={loading} />;
+  return <BfSelect label={label} value={organizationId} onValueChange={setOrganizationId} options={[{ value: "", label: loading ? "Loading organizations…" : "Choose an organization" }, ...organizations.map((organization) => ({ value: organization.id, label: organization.name }))]} disabled={loading} />;
 }
 
 function TaxonomySection({ kind }: { kind: "type" | "status" }) {
@@ -87,7 +87,7 @@ function SettingsLayout({ isPlatformAdmin }: { isPlatformAdmin: boolean }) {
     <div className="settings-layout">
       <nav aria-label="Settings sections" className="settings-nav">
         <div className="settings-nav__compact">
-          <BfSelect label="Settings section" value={selectedSection} onChange={(event) => { if (event.target.value) navigate(event.target.value); }} options={[...(!selectedSection ? [{ value: "", label: "Choose a section" }] : []), ...SECTIONS.map((section) => ({ value: section.path, label: section.label }))]} />
+          <BfSelect label="Settings section" value={selectedSection} onValueChange={(path) => { if (path) navigate(path); }} options={[...(!selectedSection ? [{ value: "", label: "Choose a section" }] : []), ...SECTIONS.map((section) => ({ value: section.path, label: section.label }))]} />
         </div>
         <div className="settings-nav__links">{SECTIONS.map((section) => <NavLink key={section.path} to={section.path} className={({ isActive }) => cn("block rounded-md px-3 py-2 text-sm font-medium transition-colors", isActive ? "bg-sidebar-accent text-sidebar-accent-foreground" : "text-muted-foreground hover:text-foreground hover:bg-muted")}>{section.label}</NavLink>)}</div>
       </nav>

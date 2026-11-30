@@ -118,8 +118,8 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
   const scope = global && mode.kind !== "fixed" ? "" : organizationId;
   const [sort, setSort] = useState<BfDataTableSort>({ columnId: "when", direction: "descending" });
   const columns: Array<BfDataColumn<Row>> = [
-    { id: "event", header: "Activity", accessor: (row) => <AuditActivity row={row} organizationName={global ? organizationLabel(row, organizationNames) : undefined} />, sortable: true, sortValue: (row) => asText(row.event_type, ""), width: global ? "40%" : "55%" },
     ...(global ? [{ id: "organization", header: "Organization", accessor: (row: Row) => organizationLabel(row, organizationNames), width: "20%", className: "audit-secondary-column" }] : []),
+    { id: "event", header: "Activity", accessor: (row) => <AuditActivity row={row} organizationName={global ? organizationLabel(row, organizationNames) : undefined} />, sortable: true, sortValue: (row) => asText(row.event_type, ""), width: global ? "40%" : "55%" },
     { id: "actor", header: "Actor", accessor: (row) => { const { label, Icon } = actorPresentation(row); return <span className="audit-actor"><Icon size={14} aria-hidden="true" />{label}</span>; }, width: "20%", className: "audit-secondary-column" },
     { id: "when", header: "Occurred", accessor: (row) => <time dateTime={asText(row.occurred_at, "")}>{timeLabel(row.occurred_at)}</time>, sortable: true, sortValue: (row) => asText(row.occurred_at, ""), width: global ? "20%" : "25%", className: "audit-secondary-column" },
   ];

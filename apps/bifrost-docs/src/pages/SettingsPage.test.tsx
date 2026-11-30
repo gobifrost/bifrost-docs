@@ -60,13 +60,15 @@ describe("compact settings navigation", () => {
     function CurrentPath() { return <output aria-label="Settings path">{useLocation().pathname}</output>; }
     render(<MemoryRouter initialEntries={["/settings/exports"]}><CurrentPath /><Routes><Route path="/settings/*" element={<SettingsRoutes isAdmin />} /></Routes></MemoryRouter>);
     const sections = screen.getByRole("combobox", { name: "Settings section" });
-    expect(sections).toHaveValue("/settings/backup");
+    expect(sections).toHaveTextContent("Backup & recovery");
     expect(screen.getByText("Bifrost Docs backup")).toBeInTheDocument();
-    fireEvent.change(sections, { target: { value: "/settings/custom-asset-types" } });
+    fireEvent.click(sections);
+    fireEvent.click(screen.getByRole("option", { name: "Custom asset types" }));
     expect(screen.getByLabelText("Settings path")).toHaveTextContent("/settings/custom-asset-types");
     expect(screen.queryByText("Bifrost Docs backup")).not.toBeInTheDocument();
-    expect(sections).toHaveValue("/settings/custom-asset-types");
-    fireEvent.change(sections, { target: { value: "/settings/backup" } });
+    expect(sections).toHaveTextContent("Custom asset types");
+    fireEvent.click(sections);
+    fireEvent.click(screen.getByRole("option", { name: "Backup & recovery" }));
     expect(screen.getByText("Bifrost Docs backup")).toBeInTheDocument();
   });
 });

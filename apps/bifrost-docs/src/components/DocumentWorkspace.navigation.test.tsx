@@ -12,6 +12,7 @@ vi.mock("bifrost", async () => ({ tables: { query: (await import("@/test-index")
 vi.mock("./layout/useDocsOrganizations", () => ({ useDocsOrganizations: () => mocks.scope }));
 vi.mock("@/lib/table-realtime", () => ({ useTableInvalidations: vi.fn() }));
 import { DocumentWorkspace } from "./DocumentWorkspace";
+import { folderExpansionStorageKey } from "./useDocumentNavigationState";
 
 const folders = [
   { id: "runbooks", name: "Runbooks", parent_id: "" },
@@ -45,6 +46,8 @@ async function close(drawer: HTMLElement) {
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Document folders" })).not.toBeInTheDocument());
 }
 beforeEach(() => {
+  // This person previously opened both folders; a new scope starts collapsed.
+  localStorage.setItem(folderExpansionStorageKey("org-1", "viewer-1"), JSON.stringify(["runbooks", "network"]));
   listeners = new Set();
   mocks.scope = { organizationId: "org-1", viewerId: "viewer-1", selected: { id: "org-1", name: "Northern Star" } };
   mocks.query.mockReset().mockImplementation(async (table: string) => ({ table_id: `${table}-id`, documents: [] }));
@@ -115,6 +118,7 @@ describe("document navigation choices across responsive mounts", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     const reopened = await open();
     expect(within(reopened).getByRole("searchbox", { name: "Filter documents" })).toHaveValue("");
-    expect(within(reopened).getByRole("button", { name: "Wi-Fi setup" })).toBeVisible();
+    expect(within(reopened).getByRole("button", { name: "Expand Runbooks" })).toBeVisible();
+    expect(within(reopened).queryByRole("button", { name: "Wi-Fi setup" })).not.toBeInTheDocument();
   });
 });

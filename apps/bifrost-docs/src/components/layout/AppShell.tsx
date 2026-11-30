@@ -25,10 +25,9 @@ export function AppShell({ children, isAdmin, viewer }: { children: React.ReactN
         <Sidebar
           isMobileMenuOpen={isMobileMenuOpen}
           setIsMobileMenuOpen={setIsMobileMenuOpen}
-          isAdmin={isAdmin}
           onSearchClick={() => setSearchOpen(true)}
         />
-        <Header onMobileMenuToggle={() => setIsMobileMenuOpen(true)} searchOpen={searchOpen} onSearchOpenChange={setSearchOpen} />
+        <Header isAdmin={isAdmin} onMobileMenuToggle={() => setIsMobileMenuOpen(true)} searchOpen={searchOpen} onSearchOpenChange={setSearchOpen} />
         <main className="docs-shell__main">{children}</main>
       </div>
     </DocsOrganizationsProvider>

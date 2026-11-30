@@ -9,6 +9,10 @@
 .docs-shell__header .bfh-item { color: var(--bf-ink) !important; }
 .docs-shell__header .bfh-item:hover { background: var(--bf-cool) !important; }
 .docs-shell__header-action { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.docs-shell__header-link { gap: 6px; padding: 0 10px; border-radius: var(--bf-radius-control); color: var(--bf-muted); font-size: 13px; font-weight: 600; text-decoration: none; white-space: nowrap; transition: background var(--bf-motion-feedback) var(--bf-ease-standard), color var(--bf-motion-feedback) var(--bf-ease-standard); }
+.docs-shell__header-link:hover, .docs-shell__header-link.is-current { background: var(--bf-cool); color: var(--bf-ink); }
+.docs-shell__header-link:focus-visible { outline: 2px solid var(--bf-primary); outline-offset: 2px; }
+@media (max-width: 639px) { .docs-shell__header-link span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; } }
 .docs-shell__menu-button { display: none; }
 .docs-shell__org-trigger { width: clamp(220px, 22vw, 296px); justify-content: space-between; border-color: var(--bf-line); background: var(--bf-paper); color: var(--bf-ink); }
 .docs-shell__org-popover { width: min(360px, calc(100vw - 24px)); border-color: var(--bf-line); background: var(--bf-paper); color: var(--bf-ink); }

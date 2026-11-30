@@ -10,7 +10,7 @@ import { displayAssetValue, safeAssetFields, type AssetField } from "@/component
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { catalogEntry, catalogSearchWhere, enabledRecordWhere, isCatalogKind, type CatalogKind } from "@/lib/catalog";
-import { globalAssetTypeGroup, loadGlobalAssetTypeGroups, resolveGlobalAssetTypeIds, type GlobalAssetTypeGroup } from "@/lib/global-asset-types";
+import { globalAssetTypeGroup, loadGlobalAssetTypeGroups, resolveGlobalAssetTypeIds, type GlobalAssetTypeGroup, assetTypeCountQuery } from "@/lib/global-asset-types";
 import { useOrgNameMap } from "@/components/layout/useOrgNameMap";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
 import { loadTableCountsSnapshot, queryAllPages, type TableQuery } from "@/lib/table-query";
@@ -103,13 +103,14 @@ function useGlobalTypedCards(organizationId: string) {
     ]).then(async ([groups, configurationRows]) => {
       if (!active || groups === null || configurationRows === null) return;
       const configurationNames = [...new Set(configurationRows.map((row) => optionalText(row.data?.name)).filter(Boolean))].sort((left, right) => left.localeCompare(right));
+      const assetCounts = assetTypeCountQuery(groups, organizationId);
       const counts = await loadTableCountsSnapshot(
         tables.query as TableQuery,
         [
-          ...groups.map((group) => ({ key: group.id, table: "docs-flexible-assets", where: { flexible_asset_type_id: { in: group.typeIds } } })),
+          ...assetCounts.targets,
           ...configurationNames.map((name) => ({ key: `configuration:${name}`, table: "docs-configurations", where: { configuration_type_name: name } })),
         ],
-        { ...enabledRecordWhere(), ...(organizationId ? { organization_id: organizationId } : {}) },
+        assetCounts.sharedWhere,
         { isCurrent: () => active },
       );
       if (!active) return;
@@ -284,8 +285,8 @@ export function GlobalKindPage() {
   const columns: Array<BfDataColumn<Row>> = useMemo(() => {
     if (!entry) return [];
     return [
-      { id: "name", header: entry.singular, accessor: (row) => asText(row.name), sortable: true, sortValue: (row) => asText(row.name) },
       { id: "organization", header: "Organization", accessor: (row) => names[String(row.organization_id ?? "")] ?? asText(row.organization_id), width: "24%" },
+      { id: "name", header: entry.singular, accessor: (row) => asText(row.name), sortable: true, sortValue: (row) => asText(row.name) },
       ...(validKind === "passwords" ? [{ id: "username", header: "Username", accessor: (row: Row) => asText(row.username) }, { id: "category", header: "Category", accessor: (row: Row) => asText(row.category_name) }] : validKind === "configurations" ? [{ id: "type", header: "Type", accessor: (row: Row) => asText(row.configuration_type_name) }, { id: "status", header: "Status", accessor: (row: Row) => asText(row.configuration_status_name) }, { id: "hostname", header: "Hostname", accessor: (row: Row) => asText(row.hostname) }] : validKind === "locations" ? [{ id: "address", header: "Address", accessor: (row: Row) => [row.address_1, row.city, row.region].filter(Boolean).join(", ") || "—" }] : validKind === "flexible-assets" ? assetFields.fields.map((field) => ({ id: `trait:${field.key}`, header: field.name, accessor: (row: Row) => displayAssetValue(field, row.traits && typeof row.traits === "object" ? (row.traits as Record<string, unknown>)[field.key] : undefined) })) : []),
       { id: "updated", header: "Source updated", accessor: (row) => timeLabel(row.source_updated_at ?? row.updated_at), width: "20%", sortable: true, sortValue: (row) => String(row.source_updated_at ?? row.updated_at ?? "") },
     ];

@@ -511,3 +511,5 @@ dd { margin: 7px 0 0; overflow-wrap: anywhere; }
 .docs-page--table > .docs-table-region { display: flex; flex: 1 1 auto; flex-direction: column; gap: 12px; min-width: 0; min-height: min(22rem, 60dvh); }
 .docs-table-region > * { flex: none; }
 .docs-table-region > .bds-data-table { flex: 0 1 auto; }
+/* The region already sizes the table to the remaining viewport; let flex, not the default cap, bound it. */
+.docs-page--table > .docs-table-region .bds-data-table__scroller { --bds-data-table-max-height: none; }

@@ -115,6 +115,7 @@
 .bds-combobox__search { display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: center; gap: 7px; min-height: 43px; padding: 0 11px; border-bottom: 1px solid var(--bf-line); color: var(--bf-muted); }
 .bds-combobox__search input { min-height: 40px; padding: 0; border: 0; outline: 0; background: transparent; color: var(--bf-ink); }
 .bds-combobox__list { min-height: 0; max-height: min(280px, calc(var(--bds-popover-max-height, 336px) - 44px)); overflow-y: auto; overscroll-behavior: contain; padding: 5px; scrollbar-color: var(--bf-line) transparent; }
+.bds-combobox__list:focus { outline: none; }
 .bds-combobox__list [role="option"] { display: grid; grid-template-columns: 20px auto minmax(0, 1fr); align-items: center; gap: 8px; width: 100%; min-height: 42px; padding: 7px 8px; border: 0; border-radius: var(--bf-radius-control); background: transparent; color: var(--bf-ink); cursor: pointer; text-align: left; }
 .bds-combobox__list [role="option"]:hover, .bds-combobox__list [role="option"][data-active] { background: var(--bf-cool); }
 .bds-combobox__list [role="option"][aria-selected="true"] { color: var(--bf-primary); }

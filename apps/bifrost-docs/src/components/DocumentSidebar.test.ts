@@ -3,9 +3,10 @@ import "@testing-library/jest-dom/vitest";
 import { createElement, Fragment } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router-dom";
-import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { buildFolderTree, canMoveFolder, DocumentSidebar } from "./DocumentSidebar";
 import { DocumentIndexProvider, useDocumentIndex } from "./wiki/documentIndex";
+import { folderExpansionStorageKey } from "./useDocumentNavigationState";
 import { DOCUMENT_INDEX_READ as DOCUMENT_INDEX_WORKFLOW } from "@/test-index";
 
 type IndexBody = { folders: Array<Record<string, unknown>>; documents: Array<Record<string, unknown>> };
@@ -102,7 +103,18 @@ async function chooseDestination(dialogName: string, folder: string) {
   return dialog;
 }
 
+/** Folders start collapsed; most scenarios below exercise a tree the person has already opened. */
+function rememberExpanded(organizationId: string, ids: string[], viewerId = "viewer-1") {
+  localStorage.setItem(folderExpansionStorageKey(organizationId, viewerId), JSON.stringify(ids));
+}
+
+beforeEach(() => {
+  rememberExpanded("org-acme", ["folder-runbooks", "folder-network", "folder-operations", "folder-archive"]);
+  rememberExpanded("org-new", ["folder-new"]);
+});
+
 afterEach(() => {
+  localStorage.clear();
   cleanup();
   mocks.query.mockReset();
   mocks.insert.mockReset();
@@ -336,6 +348,52 @@ describe("DocumentSidebar document navigation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Clear filter" }));
     expect(treeRegion.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Wi-Fi setup" })).toBeInTheDocument();
+  });
+
+  it("starts every folder collapsed for a person who has not opened any", async () => {
+    localStorage.clear();
+    mockIndex();
+    renderSidebar();
+
+    expect(await screen.findByRole("button", { name: "Expand Runbooks" })).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Network runbook" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Audit checklist" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Expand all" })).toBeInTheDocument();
+  });
+
+  it("remembers each person's expand and collapse choices per organization across visits", async () => {
+    localStorage.clear();
+    mockIndex();
+    const first = renderSidebar();
+    fireEvent.click(await screen.findByRole("button", { name: "Expand Runbooks" }));
+    expect(screen.getByRole("button", { name: "Network runbook" })).toBeInTheDocument();
+    expect(JSON.parse(localStorage.getItem(folderExpansionStorageKey("org-acme", "viewer-1")) ?? "[]")).toEqual(["folder-runbooks"]);
+    first.unmount();
+
+    renderSidebar();
+    expect(await screen.findByRole("button", { name: "Collapse Runbooks" })).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("button", { name: "Expand Network" })).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(screen.getByRole("button", { name: "Collapse Runbooks" }));
+    expect(JSON.parse(localStorage.getItem(folderExpansionStorageKey("org-acme", "viewer-1")) ?? "null")).toEqual([]);
+    cleanup();
+
+    // Another person in the same organization keeps their own (default collapsed) tree.
+    rememberExpanded("org-acme", ["folder-runbooks"]);
+    mocks.organization = { ...mocks.organization, viewerId: "viewer-2" };
+    renderSidebar();
+    expect(await screen.findByRole("button", { name: "Expand Runbooks" })).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("falls back to collapsed folders when browser storage is unavailable", async () => {
+    localStorage.clear();
+    const getItem = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => { throw new Error("blocked"); });
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => { throw new Error("blocked"); });
+    try {
+      mockIndex();
+      renderSidebar();
+      fireEvent.click(await screen.findByRole("button", { name: "Expand Runbooks" }));
+      expect(screen.getByRole("button", { name: "Network runbook" })).toBeInTheDocument();
+    } finally { getItem.mockRestore(); setItem.mockRestore(); }
   });
 
   it("shows an empty organization message when the index has no folders or documents", async () => {

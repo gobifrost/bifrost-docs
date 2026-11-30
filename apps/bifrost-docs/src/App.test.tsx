@@ -109,6 +109,21 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(mocks.update).not.toHaveBeenCalled();
   });
 
+  it("routes administrators from the header to the Administration page", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Administrator"] };
+    renderApp("/administration");
+    expect(await screen.findByRole("heading", { name: "Administration" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "Administration" })).toHaveAttribute("aria-current", "page");
+    expect(screen.getByRole("link", { name: /Data operations/ })).toHaveAttribute("href", "/migration");
+  });
+
+  it("keeps the Administration page and header link from non-administrators", async () => {
+    mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
+    renderApp("/administration");
+    expect(await screen.findByText("Administration is available to Bifrost Docs Administrators. You can still browse documentation.")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Administration" })).not.toBeInTheDocument();
+  });
+
   it("guides initial migration selection without reporting a validation error", async () => {
     mocks.viewer = { is_superuser: true, roles: [] };
     mocks.workflowQuery.mockImplementation((reference: string) => ({
@@ -374,7 +389,8 @@ describe("Bifrost Docs write access and confirmations", () => {
   it("offers a compact record-type picker that changes the queried catalog", async () => {
     renderApp("/browse");
     const picker = await screen.findByRole("combobox", { name: "Record type" });
-    fireEvent.change(picker, { target: { value: "configurations" } });
+    fireEvent.click(picker);
+    fireEvent.click(screen.getByRole("option", { name: "Configurations" }));
     await screen.findByRole("table", { name: "Configurations" });
     expect(mocks.query).toHaveBeenCalledWith("docs-configurations", expect.any(Object));
   });
@@ -951,7 +967,10 @@ describe("Bifrost Docs write access and confirmations", () => {
     renderApp("/org/org-1/configurations");
 
     expect(await screen.findByRole("heading", { name: "Configurations" })).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: "Type" })).toHaveTextContent("Firewall");
+    const typeFilter = screen.getByRole("combobox", { name: "Type" });
+    expect(typeFilter).toHaveTextContent("All types");
+    fireEvent.click(typeFilter);
+    expect(await screen.findByRole("option", { name: "Firewall" })).toBeInTheDocument();
     await waitFor(() => expect(mocks.query).toHaveBeenCalledWith(
       "docs-configurations",
       expect.objectContaining({ where: expect.objectContaining({ organization_id: "org-1" }) }),
@@ -1463,7 +1482,8 @@ describe("Bifrost Docs write access and confirmations", () => {
     renderApp("/browse?type=documents&q=runbook");
     const selector = await screen.findByRole("combobox", { name: "Record type" });
     expect(screen.queryByRole("tablist", { name: "Record type" })).not.toBeInTheDocument();
-    fireEvent.change(selector, { target: { value: "locations" } });
+    fireEvent.click(selector);
+    fireEvent.click(screen.getByRole("option", { name: "Locations" }));
     expect(await screen.findByRole("textbox", { name: "Search locations" })).toHaveValue("");
     await waitFor(() => expect(mocks.query).toHaveBeenCalledWith("docs-locations", expect.objectContaining({ where: expect.not.objectContaining({ name: { contains: "runbook" } }) })));
   });

@@ -69,6 +69,8 @@ a.wiki-doc__source--link:focus-visible { outline: 2px solid var(--bf-primary); o
 .wiki-doc__body .rich-content h3 { font-size: 1.12rem; }
 .wiki-doc__body .rich-content h4 { font-size: 1rem; }
 .wiki-doc__body .rich-content ul, .wiki-doc__body .rich-content ol { margin: 0 0 14px; padding-left: 1.5em; }
+.wiki-doc__body .rich-content ol.docs-steps > li { margin-bottom: 18px; padding-left: 4px; }
+.wiki-doc__body .rich-content ol.docs-steps > li::marker { font-weight: 600; }
 .wiki-doc__body .rich-content li { margin: 4px 0; }
 .wiki-doc__body .rich-content li > p { margin: 0; }
 .wiki-doc__body .rich-content a { color: var(--bf-primary); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 2px; overflow-wrap: anywhere; }

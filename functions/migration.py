@@ -1549,51 +1549,87 @@ def normalize_document_image_references(
     return _IMAGE_ATTRIBUTE.sub(replace, content)
 
 
+def _section_image_tags(
+    section_attrs: Mapping[str, Any], by_id: Mapping[str, str], body: str
+) -> list[str]:
+    """Managed <img> tags for a section's gallery images not already inline in its body."""
+    tags: list[str] = []
+    seen_ids: set[str] = set()
+    section_images = attr(section_attrs, "document_images", default=[])
+    for image in section_images if isinstance(section_images, list) else []:
+        if not isinstance(image, Mapping):
+            continue
+        try:
+            image_id = resource_id(image)
+        except ITGlueError:
+            continue
+        reference = by_id.get(image_id)
+        if reference is None or image_id in seen_ids or reference in body:
+            continue
+        seen_ids.add(image_id)
+        alt = str(attr(attributes(image), "alt_text", "attachment_file_name", "name", default="Document image") or "Document image")
+        tags.append(f'<img src="{reference}" alt="{html_escape(alt, quote=True)}">')
+    return tags
+
+
+def _section_sort_key(indexed: tuple[int, Mapping[str, Any]]) -> tuple[int, int]:
+    index, section = indexed
+    sort = attr(attributes(section), "sort", default=None)
+    return (sort if isinstance(sort, int) else index, index)
+
+
 def _document_presentation(
     source: Mapping[str, Any], target_org_id: str, images: list[dict[str, Any]] | None
 ) -> tuple[str | None, str | None]:
-    content, rendered = _document_source_presentation(source)
+    """Render IT Glue's typed sections (text, heading, numbered step, gallery) as one HTML body.
+
+    IT Glue keeps headings as plain text with a level, steps as a numbered
+    procedure with their own screenshots, and galleries as image-only sections.
+    Steps are numbered continuously through the document, as IT Glue shows them.
+    """
+    sections = [item for item in source.get("_sections") or [] if isinstance(item, Mapping)]
+    if not sections:
+        content, rendered = _document_source_presentation(source)
+        return (
+            normalize_document_image_references(content, images, target_org_id),
+            normalize_document_image_references(rendered, images, target_org_id),
+        )
     by_id, _by_url = _managed_document_image_refs(images, target_org_id)
-    content_sections: list[str] = []
-    rendered_sections: list[str] = []
-    added_image_section = False
-    for section in source.get("_sections") or []:
-        if not isinstance(section, Mapping):
-            continue
+    parts: list[str] = []
+    steps: list[str] = []
+    step_number = 0
+
+    def flush_steps() -> None:
+        if steps:
+            first = step_number - len(steps) + 1
+            start = f' start="{first}"' if first > 1 else ""
+            parts.append(f'<ol class="docs-steps"{start}>' + "".join(steps) + "</ol>")
+            steps.clear()
+
+    for _index, section in sorted(enumerate(sections), key=_section_sort_key):
         section_attrs = attributes(section)
-        section_content = str(attr(section_attrs, "content", default="") or "")
-        section_rendered = str(attr(section_attrs, "rendered_content", default="") or "")
-        # Image-only sections expose structured children instead of HTML. Keep
-        # their original position, using only images from current hydration.
-        if not section_content.strip() and not section_rendered.strip():
-            image_tags: list[str] = []
-            seen_ids: set[str] = set()
-            section_images = attr(section_attrs, "document_images", default=[])
-            for image in section_images if isinstance(section_images, list) else []:
-                if not isinstance(image, Mapping):
-                    continue
-                try:
-                    image_id = resource_id(image)
-                except ITGlueError:
-                    continue
-                reference = by_id.get(image_id)
-                if reference is None or image_id in seen_ids:
-                    continue
-                seen_ids.add(image_id)
-                alt = str(attr(attributes(image), "alt_text", "attachment_file_name", "name", default="Document image") or "Document image")
-                image_tags.append(f'<img src="{reference}" alt="{html_escape(alt, quote=True)}">')
-            if image_tags:
-                section_content = section_rendered = "\n".join(image_tags)
-                added_image_section = True
-        content_sections.append(section_content)
-        rendered_sections.append(section_rendered)
-    if added_image_section:
-        content = "\n".join(content_sections)
-        rendered = "\n".join(rendered_sections)
-    return (
-        normalize_document_image_references(content, images, target_org_id),
-        normalize_document_image_references(rendered, images, target_org_id),
-    )
+        kind = str(attr(section_attrs, "resource_type", default="") or "")
+        body = str(attr(section_attrs, "content", default="") or "")
+        if not body.strip():
+            body = str(attr(section_attrs, "rendered_content", default="") or "")
+        body = normalize_document_image_references(body, images, target_org_id) or ""
+        image_tags = _section_image_tags(section_attrs, by_id, body)
+        if kind == "Document::Step":
+            step_number += 1
+            steps.append("<li>" + "\n".join([body, *image_tags]).strip() + "</li>")
+            continue
+        flush_steps()
+        if kind == "Document::Heading":
+            level = attr(section_attrs, "level", default=2)
+            level = min(max(level if isinstance(level, int) else 2, 1), 6)
+            # Heading text is plain text, sometimes already entity-encoded.
+            text = html_escape(html_unescape(body).strip(), quote=False)
+            parts.append(f"<h{level}>{text}</h{level}>")
+            continue
+        parts.append("\n".join(part for part in [body, *image_tags] if part.strip()))
+    flush_steps()
+    content = "\n".join(part for part in parts if part.strip())
+    return content, content
 
 
 async def _backfill_document_image_references(

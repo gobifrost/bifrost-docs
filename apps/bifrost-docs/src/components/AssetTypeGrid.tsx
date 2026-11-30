@@ -7,8 +7,8 @@ import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
 import { Skeleton } from "@/components/ui/skeleton";
-import { loadTableCountsSnapshot, type TableQuery } from "@/lib/table-query";
-import { loadGlobalAssetTypeGroups } from "@/lib/global-asset-types";
+import { type TableQuery } from "@/lib/table-query";
+import { loadAssetTypeCounts, loadGlobalAssetTypeGroups } from "@/lib/global-asset-types";
 import { useTableInvalidations, useTableInvalidation } from "@/lib/table-realtime";
 
 export type AssetTypeSummary = { id: string; name: string; fields: number; assets: number };
@@ -54,16 +54,7 @@ export function AssetTypeGrid({ onSelect }: { onSelect: (typeId: string) => void
           fields: fieldCount(group.fields),
           typeIds: group.typeIds,
         }));
-        const counts = await loadTableCountsSnapshot(
-          tables.query as TableQuery,
-          rows.map((row) => ({
-            key: row.id,
-            table: "docs-flexible-assets",
-            where: { flexible_asset_type_id: organizationId ? row.id : { in: row.typeIds }, ...(organizationId ? { organization_id: organizationId } : {}) },
-          })),
-          undefined,
-          { isCurrent: () => active },
-        );
+        const counts = await loadAssetTypeCounts(tables.query as TableQuery, rows, organizationId, { isCurrent: () => active });
         if (!active) return;
         setTableIds([typeTableId, ...counts.tableIds].filter((id): id is string => Boolean(id)));
         setTableScope(scope);

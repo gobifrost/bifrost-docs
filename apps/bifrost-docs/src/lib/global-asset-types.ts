@@ -1,4 +1,5 @@
-import { queryAllPages, type PageQueryOptions, type TableDocument, type TableQuery } from "./table-query";
+import { enabledRecordWhere } from "./catalog";
+import { loadTableCountsSnapshot, queryAllPages, type PageQueryOptions, type TableCountOptions, type TableCountTarget, type TableDocument, type TableQuery, type TableCountsSnapshot } from "./table-query";
 
 export type GlobalAssetTypeGroup = {
   /** A stable route representative. Imported copies use the first visible destination row. */
@@ -68,4 +69,22 @@ export function resolveGlobalAssetTypeIds(groups: GlobalAssetTypeGroup[], routeT
 export function globalAssetTypeGroup(groups: GlobalAssetTypeGroup[], routeTypeId: string | undefined): GlobalAssetTypeGroup | null {
   if (!routeTypeId) return null;
   return groups.find((group) => group.typeIds.includes(routeTypeId)) ?? null;
+}
+
+/**
+ * The one counting rule for custom assets per type, shared by the sidebar, the asset-type
+ * cards and the global overview. Like passwords, configurations and the catalog lists,
+ * it counts enabled records only (disabled records are hidden from lists by default).
+ */
+export function assetTypeCountQuery(groups: Array<Pick<GlobalAssetTypeGroup, "id" | "typeIds">>, organizationId: string): { targets: TableCountTarget[]; sharedWhere: Record<string, unknown> } {
+  return {
+    targets: groups.map((group) => ({ key: group.id, table: "docs-flexible-assets", where: { flexible_asset_type_id: { in: group.typeIds } } })),
+    sharedWhere: { ...enabledRecordWhere(), ...(organizationId ? { organization_id: organizationId } : {}) },
+  };
+}
+
+/** Load per-type custom asset counts (keyed by group id) using assetTypeCountQuery. */
+export function loadAssetTypeCounts(query: TableQuery, groups: Array<Pick<GlobalAssetTypeGroup, "id" | "typeIds">>, organizationId: string, options: TableCountOptions = {}): Promise<TableCountsSnapshot> {
+  const { targets, sharedWhere } = assetTypeCountQuery(groups, organizationId);
+  return loadTableCountsSnapshot(query, targets, sharedWhere, options);
 }

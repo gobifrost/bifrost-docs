@@ -50,7 +50,7 @@ describe("Sidebar realtime data", () => {
     const originalMatchMedia = window.matchMedia;
     Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
     try {
-      render(<MemoryRouter initialEntries={[organizationId ? "/org/org-a/configurations" : "/global"]}><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} isAdmin={false} onSearchClick={vi.fn()} /></MemoryRouter>);
+      render(<MemoryRouter initialEntries={[organizationId ? "/org/org-a/configurations" : "/global"]}><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} onSearchClick={vi.fn()} /></MemoryRouter>);
       for (const name of ["Passwords", "Locations", "Documents", "Configurations"]) {
         await waitFor(() => expect(screen.getByRole("link", { name }).querySelector(".tabular-nums")).toHaveTextContent(String(expected)));
         expect(screen.getByRole("link", { name }).querySelector(".tabular-nums")).toHaveAttribute("title", `${expected} enabled records`);
@@ -72,7 +72,7 @@ describe("Sidebar realtime data", () => {
     const originalMatchMedia = window.matchMedia;
     Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
     try {
-      render(<MemoryRouter initialEntries={["/org/org-a/documents/doc-1"]}><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} isAdmin={false} onSearchClick={vi.fn()} /></MemoryRouter>);
+      render(<MemoryRouter initialEntries={["/org/org-a/documents/doc-1"]}><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} onSearchClick={vi.fn()} /></MemoryRouter>);
       await screen.findByRole("link", { name: "Documents" });
       expect(document.querySelector("aside")).toHaveAttribute("data-collapsed", "true");
       fireEvent.click(screen.getByRole("button", { name: "Expand sidebar" }));
@@ -94,7 +94,7 @@ describe("Sidebar realtime data", () => {
     const originalMatchMedia = window.matchMedia;
     Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
     try {
-      render(<MemoryRouter initialEntries={[route]}><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} isAdmin={false} onSearchClick={vi.fn()} /></MemoryRouter>);
+      render(<MemoryRouter initialEntries={[route]}><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} onSearchClick={vi.fn()} /></MemoryRouter>);
       await screen.findByRole("link", { name: "Documents" });
       expect(document.querySelector("aside")?.getAttribute("data-collapsed") === "true").toBe(collapsed);
       if (collapsed) {
@@ -111,7 +111,7 @@ describe("Sidebar realtime data", () => {
     const originalMatchMedia = window.matchMedia;
     Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
     try {
-      render(<MemoryRouter initialEntries={["/org/org-a/documents/doc-1"]}><Sidebar isMobileMenuOpen setIsMobileMenuOpen={vi.fn()} isAdmin={false} onSearchClick={vi.fn()} /></MemoryRouter>);
+      render(<MemoryRouter initialEntries={["/org/org-a/documents/doc-1"]}><Sidebar isMobileMenuOpen setIsMobileMenuOpen={vi.fn()} onSearchClick={vi.fn()} /></MemoryRouter>);
       await screen.findByRole("link", { name: "Documents" });
       expect(document.querySelector("aside")).not.toHaveAttribute("data-collapsed");
       expect(screen.getByRole("link", { name: "Documents" })).toHaveTextContent("Documents");
@@ -131,7 +131,7 @@ describe("Sidebar realtime data", () => {
     const originalMatchMedia = window.matchMedia;
     Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
     try {
-      render(<MemoryRouter initialEntries={[route]}><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} isAdmin={false} onSearchClick={vi.fn()} /></MemoryRouter>);
+      render(<MemoryRouter initialEntries={[route]}><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} onSearchClick={vi.fn()} /></MemoryRouter>);
       const documents = await screen.findByRole("link", { name: "Documents" });
       expect(documents).toHaveAttribute("aria-current", "page");
       expect(documents).toHaveAttribute("data-active", "true");
@@ -145,10 +145,10 @@ describe("Sidebar realtime data", () => {
     const originalMatchMedia = window.matchMedia;
     Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
     try {
-      const view = render(<MemoryRouter initialEntries={["/org/org-a/browse"]}><Sidebar isMobileMenuOpen setIsMobileMenuOpen={vi.fn()} isAdmin={false} onSearchClick={vi.fn()} /></MemoryRouter>);
+      const view = render(<MemoryRouter initialEntries={["/org/org-a/browse"]}><Sidebar isMobileMenuOpen setIsMobileMenuOpen={vi.fn()} onSearchClick={vi.fn()} /></MemoryRouter>);
       expect(await screen.findByRole("link", { name: "Documents" })).toHaveAttribute("aria-current", "page");
       view.unmount();
-      render(<MemoryRouter initialEntries={["/org/org-a/browse?type=passwords"]}><Sidebar isMobileMenuOpen setIsMobileMenuOpen={vi.fn()} isAdmin={false} onSearchClick={vi.fn()} /></MemoryRouter>);
+      render(<MemoryRouter initialEntries={["/org/org-a/browse?type=passwords"]}><Sidebar isMobileMenuOpen setIsMobileMenuOpen={vi.fn()} onSearchClick={vi.fn()} /></MemoryRouter>);
       expect(await screen.findByRole("link", { name: "Documents" })).not.toHaveAttribute("aria-current");
       expect(screen.getByRole("link", { name: "Documents" })).not.toHaveAttribute("data-active");
     } finally { Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia }); }
@@ -163,7 +163,7 @@ describe("Sidebar realtime data", () => {
     });
     const originalMatchMedia = window.matchMedia;
     Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
-    render(<MemoryRouter><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} isAdmin={false} onSearchClick={vi.fn()} /></MemoryRouter>);
+    render(<MemoryRouter><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} onSearchClick={vi.fn()} /></MemoryRouter>);
 
     await waitFor(() => expect(mocks.subscribe).toHaveBeenCalledWith("asset-types-uuid", { eq: [{ row: "organization_id" }, "org-a"] }, expect.any(Function), expect.any(Function)));
     const initialCalls = mocks.query.mock.calls.length;
@@ -182,7 +182,7 @@ describe("Sidebar realtime data", () => {
     mocks.subscribe.mockReturnValue(vi.fn());
     const originalMatchMedia = window.matchMedia;
     Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
-    render(<MemoryRouter><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} isAdmin={false} onSearchClick={vi.fn()} /></MemoryRouter>);
+    render(<MemoryRouter><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} onSearchClick={vi.fn()} /></MemoryRouter>);
 
     await waitFor(() => expect(screen.getAllByRole("link", { name: "Endpoints" })).toHaveLength(1));
     expect(screen.getByRole("link", { name: "Endpoints" })).toHaveAttribute("href", "/global/assets/type-a");
@@ -197,7 +197,7 @@ describe("Sidebar realtime data", () => {
       configurable: true,
       value: () => ({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
     });
-    render(<MemoryRouter><Sidebar isMobileMenuOpen setIsMobileMenuOpen={vi.fn()} isAdmin={false} onSearchClick={vi.fn()} /></MemoryRouter>);
+    render(<MemoryRouter><Sidebar isMobileMenuOpen setIsMobileMenuOpen={vi.fn()} onSearchClick={vi.fn()} /></MemoryRouter>);
 
     await waitFor(() => expect(document.querySelector("aside")).not.toBeNull());
     const sidebar = document.querySelector("aside") as HTMLElement;
@@ -222,7 +222,7 @@ describe("Sidebar realtime data", () => {
     });
     const originalMatchMedia = window.matchMedia;
     Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
-    render(<MemoryRouter><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} isAdmin={false} onSearchClick={vi.fn()} /></MemoryRouter>);
+    render(<MemoryRouter><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} onSearchClick={vi.fn()} /></MemoryRouter>);
 
     await screen.findByRole("link", { name: "Endpoints" });
     deferTypeRefresh = true;
@@ -233,4 +233,33 @@ describe("Sidebar realtime data", () => {
     Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia });
   });
 
+  it("shows enabled record counts for custom assets like every other entry", async () => {
+    mocks.query.mockImplementation(async (table: string) => table === "docs-flexible-assets"
+      ? { table_id: "assets-uuid", documents: [], total: 7 }
+      : response(table));
+    mocks.subscribe.mockReturnValue(vi.fn());
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
+    try {
+      render(<MemoryRouter><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} onSearchClick={vi.fn()} /></MemoryRouter>);
+      await waitFor(() => expect(screen.getByRole("link", { name: "Endpoints" }).querySelector(".tabular-nums")).toHaveTextContent("7"));
+      expect(screen.getByRole("link", { name: "Endpoints" }).querySelector(".tabular-nums")).toHaveAttribute("title", "7 enabled records");
+      expect(screen.getByRole("button", { name: /Custom Assets/ }).querySelector(".tabular-nums")).toHaveTextContent("7");
+      expect(mocks.query).toHaveBeenCalledWith("docs-flexible-assets", { limit: 1, where: { is_enabled: { ne: false }, organization_id: "org-a", flexible_asset_type_id: { in: ["type-1"] } } });
+      // Counted tables join the realtime subscription so the badge stays current.
+      await waitFor(() => expect(mocks.subscribe).toHaveBeenCalledWith("assets-uuid", expect.anything(), expect.any(Function), expect.any(Function)));
+    } finally { Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia }); }
+  });
+
+  it("no longer lists administration links in the sidebar", async () => {
+    mocks.query.mockImplementation(async (table: string) => response(table));
+    mocks.subscribe.mockReturnValue(vi.fn());
+    const originalMatchMedia = window.matchMedia;
+    Object.defineProperty(window, "matchMedia", { configurable: true, value: () => ({ matches: true, addEventListener: vi.fn(), removeEventListener: vi.fn() }) });
+    try {
+      render(<MemoryRouter><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} onSearchClick={vi.fn()} /></MemoryRouter>);
+      await screen.findByRole("link", { name: "Endpoints" });
+      for (const name of ["Administration", "Data operations", "Configuration taxonomy", "Settings"]) expect(screen.queryByText(name)).not.toBeInTheDocument();
+    } finally { Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia }); }
+  });
 });

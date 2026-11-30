@@ -28,4 +28,16 @@ describe("Docs SDK header", () => {
     expect(screen.getByRole("button", { name: "Global View" })).toBeVisible();
     expect(screen.queryByRole("link", { name: "Dashboard" })).not.toBeInTheDocument();
   });
+
+  it("links administrators to the Administration page from the header", () => {
+    render(<MemoryRouter initialEntries={["/settings/access"]}><Header isAdmin onMobileMenuToggle={vi.fn()} searchOpen={false} onSearchOpenChange={vi.fn()} /></MemoryRouter>);
+    const link = screen.getByRole("link", { name: "Administration" });
+    expect(link).toHaveAttribute("href", "/administration");
+    expect(link).toHaveAttribute("aria-current", "page");
+  });
+
+  it("hides the Administration link from non-administrators", () => {
+    render(<MemoryRouter><Header isAdmin={false} onMobileMenuToggle={vi.fn()} searchOpen={false} onSearchOpenChange={vi.fn()} /></MemoryRouter>);
+    expect(screen.queryByRole("link", { name: "Administration" })).not.toBeInTheDocument();
+  });
 });

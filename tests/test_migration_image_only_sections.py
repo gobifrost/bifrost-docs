@@ -50,7 +50,7 @@ def test_existing_section_html_is_preserved_without_an_extra_gallery():
 
 @pytest.mark.parametrize("unavailable", [[], [image("99")]])
 def test_unhydrated_image_metadata_cannot_create_a_managed_reference(unavailable):
-    assert migration._document_presentation(source(), "org-a", unavailable) == migration._document_source_presentation(source())
+    assert migration._document_presentation(source(), "org-a", unavailable) == ("<p>Before</p>\n<p>After</p>",) * 2
 
 
 def test_image_alt_text_is_escaped_without_creating_attributes():
@@ -89,3 +89,31 @@ async def test_image_section_backfill_preserves_local_content_edits(monkeypatch)
     monkeypatch.setattr(migration.tables, "update", update)
     await migration._backfill_document_image_references("org-a", "doc-a", {"content": content + "<p>Local edit</p>", "presentation_fingerprint": presentation_fingerprint(content)}, value, [image()])
     update.assert_not_awaited()
+
+
+def section(kind, content="", sort=0, **extra):
+    return {"attributes": {"resource-type": kind, "content": content, "sort": sort, **extra}}
+
+
+def test_steps_render_as_one_numbered_procedure_with_their_screenshots():
+    value = {"id": "42", "attributes": {}, "_sections": [
+        section("Document::Step", "<div>Log in.</div>", 0, **{"document-images": [image("1")]}),
+        section("Document::Step", "<div>Click New User.</div>", 1, **{"document-images": [image("2")]}),
+        section("Document::Heading", "Second part", 2, level=2),
+        section("Document::Step", "<div>Invite them.</div>", 3),
+    ]}
+    content, _ = migration._document_presentation(value, "org-a", [image("1"), image("2")])
+    assert content.count('<ol class="docs-steps"') == 2
+    assert '<ol class="docs-steps" start="3">' in content
+    assert content.index("Log in.") < content.index(reference("1")) < content.index("Click New User.") < content.index(reference("2"))
+    assert "<h2>Second part</h2>" in content
+    assert content.index("</ol>") < content.index("<h2>") < content.index("Invite them.")
+
+
+def test_sections_follow_their_sort_order_and_heading_text_is_escaped():
+    value = {"id": "42", "attributes": {}, "_sections": [
+        section("Document::Text", "<p>Body</p>", 1),
+        section("Document::Heading", "Q&amp;A <script> R&D", 0, level=9),
+    ]}
+    content, _ = migration._document_presentation(value, "org-a", [])
+    assert content == "<h6>Q&amp;A &lt;script&gt; R&amp;D</h6>\n<p>Body</p>"

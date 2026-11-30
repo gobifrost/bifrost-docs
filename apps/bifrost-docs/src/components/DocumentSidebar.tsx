@@ -58,7 +58,7 @@ function Label({ text, query }: { text: string; query: string }) {
 }
 
 type TreeContext = {
-  rows: FolderRow[]; documentsByFolder: Map<string, DocumentRow[]>; counts: Map<string, number>; query: string; collapsed: Set<string>;
+  rows: FolderRow[]; documentsByFolder: Map<string, DocumentRow[]>; counts: Map<string, number>; query: string; expanded: Set<string>;
   selectedId: string | null; activeDocumentId: string | null; canWrite: boolean; organizationId: string;
   onToggle: (id: string) => void; onSelect: (id: string | null) => void; onOpenDocument: (document: DocumentRow) => void;
   onDrop: (event: DragEvent<HTMLElement>, parentId: string) => void; onRename: (node: FolderRow, name: string) => Promise<void>; onRequestMove: (target: MoveTarget) => void;
@@ -86,7 +86,7 @@ function FolderItem({ node, depth, ctx, ancestorMatched = false }: { node: Folde
   useEffect(() => setName(node.name), [node.name]);
   const { query } = ctx;
   const folderMatched = ancestorMatched || Boolean(query && node.name.toLowerCase().includes(query));
-  const open = Boolean(query) || !ctx.collapsed.has(node.id);
+  const open = Boolean(query) || ctx.expanded.has(node.id);
   const ownDocuments = ctx.documentsByFolder.get(node.id) ?? [];
   const shownDocuments = ownDocuments.filter((document) => !query || folderMatched || document.name.toLowerCase().includes(query));
   const shownChildren = node.children.filter((child) => !query || folderMatched || folderMatches(child, ctx.documentsByFolder, query));
@@ -170,7 +170,7 @@ export function DocumentSidebar({ selectedFolderId, onSelect, canWrite = false, 
   const activeDocumentId = routeDocumentId === "new" ? null : routeDocumentId;
   const navigate = useNavigate(); const folderMove = useWorkflowMutation("functions/folders.py::docs_move_document_folder"); const updateDocument = useWorkflowMutation(documentMutationRefs.update); const updateDraft = useWorkflowMutation("functions/authoring.py::docs_update_draft"); const { organizationId, selected, viewerId } = useDocsOrganizations();
   const localState = useDocumentNavigationState(organizationId, viewerId);
-  const { filter, setFilter, collapsed, setCollapsed, revealSelection } = state ?? localState;
+  const { filter, setFilter, expanded, setExpanded, revealSelection } = state ?? localState;
   const index = useDocumentIndexContext();
   const [notice, setNotice] = useState(""); const [actionError, setActionError] = useState(""); const [adding, setAdding] = useState(false); const [newName, setNewName] = useState(""); const [saving, setSaving] = useState(false); const [moveTarget, setMoveTarget] = useState<MoveTarget | null>(null);
   const treeRef = useRef<HTMLDivElement>(null);
@@ -216,12 +216,12 @@ export function DocumentSidebar({ selectedFolderId, onSelect, canWrite = false, 
     const row = selection.getBoundingClientRect();
     if (row.top < viewport.top) tree.scrollTop += row.top - viewport.top - 48;
     else if (row.bottom > viewport.bottom) tree.scrollTop += row.bottom - viewport.bottom + 48;
-  }, [activeDocumentId, selectedFolderId, collapsed, filter, roots, documents]);
+  }, [activeDocumentId, selectedFolderId, expanded, filter, roots, documents]);
 
-  function toggleFolder(id: string) { setCollapsed((previous) => { const next = new Set(previous); if (next.has(id)) next.delete(id); else next.add(id); return next; }); }
-  function collapseAll() { setCollapsed(new Set(rows.map(row => row.id))); }
-  function expandAll() { setCollapsed(new Set()); }
-  const allCollapsed = rows.length > 0 && rows.every(row => collapsed.has(row.id));
+  function toggleFolder(id: string) { setExpanded((previous) => { const next = new Set(previous); if (next.has(id)) next.delete(id); else next.add(id); return next; }); }
+  function collapseAll() { setExpanded(new Set()); }
+  function expandAll() { setExpanded(new Set(rows.map(row => row.id))); }
+  const allCollapsed = rows.length > 0 && rows.every(row => !expanded.has(row.id));
   const refresh = () => index?.reload();
   async function create() { if (!organizationId) { setActionError("Choose an organization before creating a folder."); return; } if (!newName.trim()) { setActionError("Folder name is required."); return; } setSaving(true); setActionError(""); try { await tables.insert("docs-document-folders", { organization_id: organizationId, source_system: "bifrost", source_id: crypto.randomUUID(), source_updated_at: new Date().toISOString(), name: newName.trim(), parent_id: selectedFolderId ?? "", ancestor_ids: [], restricted: false, raw: null }); setNewName(""); setAdding(false); await refresh(); } catch (failure) { setActionError(errorText(failure)); } finally { setSaving(false); } }
   async function rename(node: FolderRow, name: string) { if (!organizationId) throw new Error("Choose an organization before editing folders."); await tables.update("docs-document-folders", node.id, { name }, organizationId); await refresh(); if (node.sourceSystem && node.sourceSystem !== "bifrost") setNotice("Imported folders keep IT Glue as their source; a later source change can replace this name."); }
@@ -235,7 +235,7 @@ export function DocumentSidebar({ selectedFolderId, onSelect, canWrite = false, 
     return () => window.removeEventListener("bifrost-docs:new-document", onNew);
   }, [navigate, organizationId, onNavigate]);
 
-  const ctx: TreeContext = { rows, documentsByFolder, counts, query, collapsed, selectedId: selectedFolderId, activeDocumentId, canWrite, organizationId, onToggle: toggleFolder, onSelect, onOpenDocument: openDocument, onDrop: drop, onRename: rename, onRequestMove: setMoveTarget };
+  const ctx: TreeContext = { rows, documentsByFolder, counts, query, expanded, selectedId: selectedFolderId, activeDocumentId, canWrite, organizationId, onToggle: toggleFolder, onSelect, onOpenDocument: openDocument, onDrop: drop, onRename: rename, onRequestMove: setMoveTarget };
   const allCurrent = !selectedFolderId && !documentOpen && !pathname.endsWith("/documents/new");
   return <aside aria-label="Document folders" className="document-sidebar wiki-tree">
     <div className="wiki-tree__header">
