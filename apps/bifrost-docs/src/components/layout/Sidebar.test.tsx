@@ -8,7 +8,7 @@ const mocks = vi.hoisted(() => ({
   subscribe: vi.fn(),
   organizationId: "org-a",
 }));
-vi.mock("bifrost", () => ({ tables: { query: mocks.query, subscribe: mocks.subscribe } }));
+vi.mock("bifrost", () => ({ tables: { query: mocks.query, subscribe: mocks.subscribe }, useWorkflowMutation: () => ({ mutate: async () => ({ all_types: true, types: [] }), loading: false }) }));
 vi.mock("./useDocsOrganizations", () => ({ useDocsOrganizations: () => ({ organizationId: mocks.organizationId }) }));
 
 import { Sidebar } from "./Sidebar";

@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from bifrost import UserError, context, roles
+from bifrost import UserError, context, roles, tables
 
 ADMIN_ROLE = "Bifrost Docs Administrator"
 EDITOR_ROLE = "Bifrost Docs Editor"
@@ -84,3 +84,60 @@ def is_unrestricted(data: dict[str, Any] | None) -> bool:
 async def require_unrestricted_or_admin(data: dict[str, Any] | None, noun: str = "This record") -> None:
     if isinstance(data, dict) and not is_unrestricted(data) and not await caller_is_docs_admin():
         raise UserError(f"{noun} is restricted to Bifrost Docs Administrators")
+
+
+GRANTS_TABLE = "docs-type-grants"
+CORE_TYPES = ("documents", "passwords", "configurations", "locations")
+ALL_ASSETS = "flexible-assets:*"
+DEFAULT_CUSTOMER_TYPES = ("documents", "configurations", "locations")
+
+
+def caller_is_provider() -> bool:
+    _, platform_admin = _identity()
+    organization = getattr(context, "organization", None)
+    return platform_admin or bool(getattr(organization, "is_provider", False))
+
+
+async def allowed_types(organization_id: str) -> set[str] | None:
+    """Record types the caller may see in ``organization_id``; None means every type.
+
+    Mirrors the ``docs_allowed_types`` claim used by the table policies, for
+    workflows (which run with Full Access and so bypass those policies).
+    """
+    if caller_is_provider():
+        return None
+
+    user_id, _ = _identity()
+    rows = []
+    offset = 0
+    while True:
+        page = await tables.query(GRANTS_TABLE, where={"organization_id": organization_id}, limit=500, offset=offset)
+        batch = list(page.documents or [])
+        rows.extend(batch)
+        if len(batch) < 500:
+            break
+        offset += len(batch)
+    role_names = {str(_field(row.data, "principal_id")) for row in rows if _field(row.data, "principal_kind") == "role"}
+    member_of = await _member_roles(user_id, role_names) if role_names else set()
+    granted: set[str] = set()
+    for row in rows:
+        data = row.data if isinstance(row.data, dict) else {}
+        kind = data.get("principal_kind")
+        principal = str(data.get("principal_id") or "")
+        if kind == "organization" or (kind == "user" and principal == user_id) or (kind == "role" and principal in member_of):
+            granted.add(str(data.get("type_key") or ""))
+    granted.discard("")
+    return granted
+
+
+def type_allowed(allowed: set[str] | None, type_key: str, asset_type_id: str | None = None) -> bool:
+    if allowed is None:
+        return True
+    if type_key == "flexible-assets":
+        return ALL_ASSETS in allowed or bool(asset_type_id and asset_type_id in allowed)
+    return type_key in allowed
+
+
+async def require_type(organization_id: str, type_key: str, asset_type_id: str | None = None) -> None:
+    if not type_allowed(await allowed_types(organization_id), type_key, asset_type_id):
+        raise UserError("Your access does not include this kind of record")

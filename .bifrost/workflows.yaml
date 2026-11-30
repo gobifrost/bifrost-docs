@@ -164,6 +164,94 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
     timeout_seconds: 1800
+  29f5c85f-13ba-5d01-a96a-9f42400a1a85:
+    id: 29f5c85f-13ba-5d01-a96a-9f42400a1a85
+    name: docs_secrets_initialize
+    path: functions/secrets.py
+    function_name: docs_secrets_initialize
+    type: workflow
+    description: "Create the Docs secret encryption key once."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 60
+  95820fb7-c7ec-5cc4-bf33-c5cd35aa780a:
+    id: 95820fb7-c7ec-5cc4-bf33-c5cd35aa780a
+    name: docs_reveal_secret
+    path: functions/secrets.py
+    function_name: docs_reveal_secret
+    type: workflow
+    description: "Reveal one password, its notes, or its current one-time code, with an audit event."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 60
+  b4533459-d345-56be-af10-0068efd66f02:
+    id: b4533459-d345-56be-af10-0068efd66f02
+    name: docs_set_password_secret
+    path: functions/secrets.py
+    function_name: docs_set_password_secret
+    type: workflow
+    description: "Set or clear a password's encrypted value, notes, or one-time password seed."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 60
+  e8f353f7-e9e6-51a1-b7b4-6a934b172e9c:
+    id: e8f353f7-e9e6-51a1-b7b4-6a934b172e9c
+    name: docs_secrets_backfill
+    path: functions/secrets.py
+    function_name: docs_secrets_backfill
+    type: workflow
+    description: "Encrypt IT Glue password values for rows imported before secrets were stored."
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+  da211cf6-203b-53a3-9ad2-643f4fa53547:
+    id: da211cf6-203b-53a3-9ad2-643f4fa53547
+    name: docs_my_access
+    path: functions/access.py
+    function_name: docs_my_access
+    type: workflow
+    description: "Record types the caller may see in an organization."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 60
+  04075577-d709-5f7c-9cc2-f272b52e403b:
+    id: 04075577-d709-5f7c-9cc2-f272b52e403b
+    name: docs_access_overview
+    path: functions/access.py
+    function_name: docs_access_overview
+    type: workflow
+    description: "Organization-wide, role and user record-type grants plus the organization's users."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 60
+  c34978b6-358e-5cb6-b908-98b5101bafb3:
+    id: c34978b6-358e-5cb6-b908-98b5101bafb3
+    name: docs_set_access
+    path: functions/access.py
+    function_name: docs_set_access
+    type: workflow
+    description: "Replace the record types granted to an organization, role, or user."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 120
+  3f47517e-89a2-505e-819e-ba17a07e8d43:
+    id: 3f47517e-89a2-505e-819e-ba17a07e8d43
+    name: docs_seed_access_defaults
+    path: functions/access.py
+    function_name: docs_seed_access_defaults
+    type: workflow
+    description: "Give customer organizations without an organization-wide grant the default record types."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 600
   cf73f8a1-07a4-4b34-9615-bb9134b78227:
     id: cf73f8a1-07a4-4b34-9615-bb9134b78227
     name: docs_create_draft

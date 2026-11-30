@@ -9,6 +9,7 @@ import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
 import { trackRecentRecord, useRecentRecords } from "@/components/layout/recentRecords";
 import { relativeTime } from "@/components/wiki/DocumentReader";
 import { enabledRecordWhere } from "@/lib/catalog";
+import { canSeeType, useMyAccess } from "@/lib/docs-settings";
 import "./HomePages.css";
 
 type Tile = { kind: string; route: string; label: string; icon: LucideIcon; table: string; where: Record<string, unknown> };
@@ -60,6 +61,7 @@ export function OrgHomePage() {
   }, [viewerId, viewerSettled, loading, organizationId, selected?.id, selected?.name]);
   const recent = useRecentRecords().filter((record) => record.kind !== "organizations" && record.organizationId === organizationId).slice(0, 8);
   const overview = useOrganizationOverview(selected ? organizationId : "");
+  const access = useMyAccess(organizationId);
   if (loading) return <div className="docs-page home-page"><Skeleton className="h-10 w-64" /><div className="home-tiles">{TILES.map((item) => <Skeleton key={item.kind} className="h-24" />)}</div></div>;
   if (error) return <div className="docs-page"><BfAlert tone="danger" title="Organization could not load">{error}<BfButton variant="secondary" onClick={retry}>Retry</BfButton></BfAlert></div>;
   if (!selected) return <div className="docs-page"><BfAlert tone="warning" title="Organization unavailable">This organization is outside your Bifrost scope or no longer exists.</BfAlert><Link to="/organizations">Browse organizations</Link></div>;
@@ -70,7 +72,7 @@ export function OrgHomePage() {
       <button type="button" className="home-search" onClick={openCatalogSearch}><Search size={16} aria-hidden="true" /><span>Search this organization…</span><kbd>⌘K</kbd></button>
     </header>
     <nav className="home-tiles" aria-label="Record types">
-      {TILES.map(tile => { const count = overview.counts[tile.kind]; return <Link key={tile.kind} to={`${base}/${tile.route}`} className="home-tile">
+      {TILES.filter(tile => canSeeType(access, tile.kind) || (tile.kind === "flexible-assets" && !access.allTypes && [...access.types].some(key => key.length === 36))).map(tile => { const count = overview.counts[tile.kind]; return <Link key={tile.kind} to={`${base}/${tile.route}`} className="home-tile">
         <span className="home-tile__icon"><tile.icon size={18} aria-hidden="true" /></span>
         <span className="home-tile__count">{count === undefined ? <span className="home-tile__placeholder" aria-label="Loading" /> : count === null ? "—" : count.toLocaleString()}</span>
         <span className="home-tile__label">{tile.label}<ArrowRight size={14} aria-hidden="true" /></span>

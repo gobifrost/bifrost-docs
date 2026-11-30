@@ -107,7 +107,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     mocks.viewer = { is_superuser: true, roles: [] };
     renderApp(path);
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeVisible();
-    expect(await screen.findByRole("combobox", { name: "Bifrost organization" })).toBeVisible();
+    expect(await screen.findByRole("combobox", { name: "Organization" })).toBeVisible();
     expect(mocks.insert).not.toHaveBeenCalled();
     expect(mocks.update).not.toHaveBeenCalled();
   });

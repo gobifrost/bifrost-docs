@@ -12,8 +12,7 @@ tables:
       - name: write_prefix
         type: string
     policies:
-    - &id002
-      name: platform_admin_bypass
+    - name: platform_admin_bypass
       description: Platform administrators may recover and administer Bifrost Docs data.
       actions:
       - read
@@ -22,8 +21,7 @@ tables:
       - delete
       when:
         user: is_platform_admin
-    - &id004
-      name: docs_tenant_read
+    - name: docs_tenant_read
       description: Provider users see all clients; customer roles see their organization only.
       actions:
       - read
@@ -44,8 +42,7 @@ tables:
           - eq:
             - row: organization_id
             - user: organization_id
-    - &id001
-      name: docs_migration_admin
+    - name: docs_migration_admin
       description: Only platform administrators or provider Docs administrators operate migrations.
       actions:
       - read
@@ -111,7 +108,21 @@ tables:
       - name: last_error
         type: string
     policies:
-    - *id001
+    - name: docs_migration_admin
+      description: Only platform administrators or provider Docs administrators operate migrations.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        or:
+        - user: is_platform_admin
+        - and:
+          - user: is_provider_org
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
   5accf696-944e-44d7-91ec-be8ca92b8ffc:
     id: 5accf696-944e-44d7-91ec-be8ca92b8ffc
     name: docs-migration-items
@@ -147,7 +158,21 @@ tables:
       - name: error_message
         type: string
     policies:
-    - *id001
+    - name: docs_migration_admin
+      description: Only platform administrators or provider Docs administrators operate migrations.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        or:
+        - user: is_platform_admin
+        - and:
+          - user: is_provider_org
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
   45ffa2c6-dc8a-4699-9dcd-34218ac2fe80:
     id: 45ffa2c6-dc8a-4699-9dcd-34218ac2fe80
     name: docs-source-map
@@ -173,7 +198,21 @@ tables:
       - name: migrated_at
         type: datetime
     policies:
-    - *id001
+    - name: docs_migration_admin
+      description: Only platform administrators or provider Docs administrators operate migrations.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        or:
+        - user: is_platform_admin
+        - and:
+          - user: is_provider_org
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
   7e183bfe-d982-45be-a555-c3eb4d9443c0:
     id: 7e183bfe-d982-45be-a555-c3eb4d9443c0
     name: docs-documents
@@ -217,10 +256,17 @@ tables:
       - name: raw
         type: json
     policies:
-    - *id002
-    - &id003
-      name: docs_tenant_read_unrestricted
-      description: Restricted records are visible only to Docs administrators.
+    - name: platform_admin_bypass
+      description: Platform administrators may recover and administer Bifrost Docs data.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        user: is_platform_admin
+    - name: docs_tenant_read_unrestricted_by_type
+      description: Restricted records are visible only to Docs administrators. Customer users also need an asset-type grant.
       actions:
       - read
       when:
@@ -237,9 +283,13 @@ tables:
             - Bifrost Docs Administrator
         - or:
           - user: is_provider_org
-          - eq:
-            - row: organization_id
-            - user: organization_id
+          - and:
+            - eq:
+              - row: organization_id
+              - user: organization_id
+            - in:
+              - documents
+              - claims: docs_allowed_types
         - or:
           - eq:
             - row: restricted
@@ -274,11 +324,49 @@ tables:
       - name: raw
         type: json
     policies:
-    - *id002
-    - *id003
-    - &id007
-      name: docs_tenant_editor_write_unrestricted
-      description: Editors can change unrestricted content; restricted content remains administrator-only.
+    - name: platform_admin_bypass
+      description: Platform administrators may recover and administer Bifrost Docs data.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        user: is_platform_admin
+    - name: docs_tenant_read_unrestricted_by_type
+      description: Restricted records are visible only to Docs administrators. Customer users also need an asset-type grant.
+      actions:
+      - read
+      when:
+        and:
+        - or:
+          - call: has_role
+            args:
+            - Bifrost Docs Reader
+          - call: has_role
+            args:
+            - Bifrost Docs Editor
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+        - or:
+          - user: is_provider_org
+          - and:
+            - eq:
+              - row: organization_id
+              - user: organization_id
+            - in:
+              - documents
+              - claims: docs_allowed_types
+        - or:
+          - eq:
+            - row: restricted
+            - false
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+    - name: docs_tenant_editor_write_unrestricted_by_type
+      description: Editors can change unrestricted content; restricted content remains administrator-only. Customer users also need an asset-type grant.
       actions:
       - create
       - update
@@ -287,9 +375,13 @@ tables:
         and:
         - or:
           - user: is_provider_org
-          - eq:
-            - row: organization_id
-            - user: organization_id
+          - and:
+            - eq:
+              - row: organization_id
+              - user: organization_id
+            - in:
+              - documents
+              - claims: docs_allowed_types
         - or:
           - call: has_role
             args:
@@ -350,8 +442,55 @@ tables:
       - name: raw
         type: json
     policies:
-    - *id002
-    - *id003
+    - name: platform_admin_bypass
+      description: Platform administrators may recover and administer Bifrost Docs data.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        user: is_platform_admin
+    - name: docs_tenant_read_unrestricted_by_type
+      description: Restricted records are visible only to Docs administrators. Customer users also need an asset-type grant.
+      actions:
+      - read
+      when:
+        and:
+        - or:
+          - call: has_role
+            args:
+            - Bifrost Docs Reader
+          - call: has_role
+            args:
+            - Bifrost Docs Editor
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+        - or:
+          - user: is_provider_org
+          - and:
+            - eq:
+              - row: organization_id
+              - user: organization_id
+            - or:
+              - in:
+                - row: parent_type
+                - claims: docs_allowed_types
+              - and:
+                - eq:
+                  - row: parent_type
+                  - flexible-assets
+                - in:
+                  - flexible-assets:*
+                  - claims: docs_allowed_types
+        - or:
+          - eq:
+            - row: restricted
+            - false
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
   a89fcf70-8518-440c-8de7-37ea7b563c31:
     id: a89fcf70-8518-440c-8de7-37ea7b563c31
     name: docs-configurations
@@ -399,12 +538,42 @@ tables:
       - name: raw
         type: json
     policies:
-    - *id002
-    - *id004
-    - &id006
-      name: docs_tenant_editor_write
-      description: Docs editors may author and edit records for their organization; provider editors may work across
-        organizations.
+    - name: platform_admin_bypass
+      description: Platform administrators may recover and administer Bifrost Docs data.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        user: is_platform_admin
+    - name: docs_tenant_read_by_type
+      description: Provider users see all clients; customer roles see their organization only. Customer users also need an asset-type grant.
+      actions:
+      - read
+      when:
+        and:
+        - or:
+          - call: has_role
+            args:
+            - Bifrost Docs Reader
+          - call: has_role
+            args:
+            - Bifrost Docs Editor
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+        - or:
+          - user: is_provider_org
+          - and:
+            - eq:
+              - row: organization_id
+              - user: organization_id
+            - in:
+              - configurations
+              - claims: docs_allowed_types
+    - name: docs_tenant_editor_write_by_type
+      description: Docs editors may author and edit records for their organization; provider editors may work across organizations. Customer users also need an asset-type grant.
       actions:
       - create
       - update
@@ -420,9 +589,13 @@ tables:
             - Bifrost Docs Administrator
         - or:
           - user: is_provider_org
-          - eq:
-            - row: organization_id
-            - user: organization_id
+          - and:
+            - eq:
+              - row: organization_id
+              - user: organization_id
+            - in:
+              - configurations
+              - claims: docs_allowed_types
   df33e2f5-f04c-4599-814c-49cb5a942886:
     id: df33e2f5-f04c-4599-814c-49cb5a942886
     name: docs-configuration-types
@@ -444,10 +617,37 @@ tables:
       - name: raw
         type: json
     policies:
-    - *id002
-    - *id004
-    - &id005
-      name: docs_configuration_taxonomy_admin
+    - name: platform_admin_bypass
+      description: Platform administrators may recover and administer Bifrost Docs data.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        user: is_platform_admin
+    - name: docs_tenant_read
+      description: Provider users see all clients; customer roles see their organization only.
+      actions:
+      - read
+      when:
+        and:
+        - or:
+          - call: has_role
+            args:
+            - Bifrost Docs Reader
+          - call: has_role
+            args:
+            - Bifrost Docs Editor
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+        - or:
+          - user: is_provider_org
+          - eq:
+            - row: organization_id
+            - user: organization_id
+    - name: docs_configuration_taxonomy_admin
       description: Only platform administrators or provider Docs administrators manage configuration taxonomy.
       actions:
       - create
@@ -482,9 +682,50 @@ tables:
       - name: raw
         type: json
     policies:
-    - *id002
-    - *id004
-    - *id005
+    - name: platform_admin_bypass
+      description: Platform administrators may recover and administer Bifrost Docs data.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        user: is_platform_admin
+    - name: docs_tenant_read
+      description: Provider users see all clients; customer roles see their organization only.
+      actions:
+      - read
+      when:
+        and:
+        - or:
+          - call: has_role
+            args:
+            - Bifrost Docs Reader
+          - call: has_role
+            args:
+            - Bifrost Docs Editor
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+        - or:
+          - user: is_provider_org
+          - eq:
+            - row: organization_id
+            - user: organization_id
+    - name: docs_configuration_taxonomy_admin
+      description: Only platform administrators or provider Docs administrators manage configuration taxonomy.
+      actions:
+      - create
+      - update
+      - delete
+      when:
+        or:
+        - user: is_platform_admin
+        - and:
+          - user: is_provider_org
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
   0b782f0b-8887-4c28-8c37-747dc695bb4b:
     id: 0b782f0b-8887-4c28-8c37-747dc695bb4b
     name: docs-locations
@@ -524,9 +765,64 @@ tables:
       - name: raw
         type: json
     policies:
-    - *id002
-    - *id004
-    - *id006
+    - name: platform_admin_bypass
+      description: Platform administrators may recover and administer Bifrost Docs data.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        user: is_platform_admin
+    - name: docs_tenant_read_by_type
+      description: Provider users see all clients; customer roles see their organization only. Customer users also need an asset-type grant.
+      actions:
+      - read
+      when:
+        and:
+        - or:
+          - call: has_role
+            args:
+            - Bifrost Docs Reader
+          - call: has_role
+            args:
+            - Bifrost Docs Editor
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+        - or:
+          - user: is_provider_org
+          - and:
+            - eq:
+              - row: organization_id
+              - user: organization_id
+            - in:
+              - locations
+              - claims: docs_allowed_types
+    - name: docs_tenant_editor_write_by_type
+      description: Docs editors may author and edit records for their organization; provider editors may work across organizations. Customer users also need an asset-type grant.
+      actions:
+      - create
+      - update
+      - delete
+      when:
+        and:
+        - or:
+          - call: has_role
+            args:
+            - Bifrost Docs Editor
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+        - or:
+          - user: is_provider_org
+          - and:
+            - eq:
+              - row: organization_id
+              - user: organization_id
+            - in:
+              - locations
+              - claims: docs_allowed_types
   a31c16e5-6757-4ab4-8af3-e58f0e9d62d4:
     id: a31c16e5-6757-4ab4-8af3-e58f0e9d62d4
     name: docs-passwords
@@ -582,9 +878,75 @@ tables:
       - name: raw
         type: json
     policies:
-    - *id002
-    - *id003
-    - *id007
+    - name: platform_admin_bypass
+      description: Platform administrators may recover and administer Bifrost Docs data.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        user: is_platform_admin
+    - name: docs_tenant_read_unrestricted_by_type
+      description: Restricted records are visible only to Docs administrators. Customer users also need an asset-type grant.
+      actions:
+      - read
+      when:
+        and:
+        - or:
+          - call: has_role
+            args:
+            - Bifrost Docs Reader
+          - call: has_role
+            args:
+            - Bifrost Docs Editor
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+        - or:
+          - user: is_provider_org
+          - and:
+            - eq:
+              - row: organization_id
+              - user: organization_id
+            - in:
+              - passwords
+              - claims: docs_allowed_types
+        - or:
+          - eq:
+            - row: restricted
+            - false
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+    - name: docs_tenant_editor_write_unrestricted_by_type
+      description: Editors can change unrestricted content; restricted content remains administrator-only. Customer users also need an asset-type grant.
+      actions:
+      - create
+      - update
+      - delete
+      when:
+        and:
+        - or:
+          - user: is_provider_org
+          - and:
+            - eq:
+              - row: organization_id
+              - user: organization_id
+            - in:
+              - passwords
+              - claims: docs_allowed_types
+        - or:
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+          - and:
+            - call: has_role
+              args:
+              - Bifrost Docs Editor
+            - eq:
+              - row: restricted
+              - false
   ed8898c9-f3f2-4094-bb58-d790a2b2e216:
     id: ed8898c9-f3f2-4094-bb58-d790a2b2e216
     name: docs-password-folders
@@ -612,9 +974,75 @@ tables:
       - name: raw
         type: json
     policies:
-    - *id002
-    - *id003
-    - *id007
+    - name: platform_admin_bypass
+      description: Platform administrators may recover and administer Bifrost Docs data.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        user: is_platform_admin
+    - name: docs_tenant_read_unrestricted_by_type
+      description: Restricted records are visible only to Docs administrators. Customer users also need an asset-type grant.
+      actions:
+      - read
+      when:
+        and:
+        - or:
+          - call: has_role
+            args:
+            - Bifrost Docs Reader
+          - call: has_role
+            args:
+            - Bifrost Docs Editor
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+        - or:
+          - user: is_provider_org
+          - and:
+            - eq:
+              - row: organization_id
+              - user: organization_id
+            - in:
+              - passwords
+              - claims: docs_allowed_types
+        - or:
+          - eq:
+            - row: restricted
+            - false
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+    - name: docs_tenant_editor_write_unrestricted_by_type
+      description: Editors can change unrestricted content; restricted content remains administrator-only. Customer users also need an asset-type grant.
+      actions:
+      - create
+      - update
+      - delete
+      when:
+        and:
+        - or:
+          - user: is_provider_org
+          - and:
+            - eq:
+              - row: organization_id
+              - user: organization_id
+            - in:
+              - passwords
+              - claims: docs_allowed_types
+        - or:
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+          - and:
+            - call: has_role
+              args:
+              - Bifrost Docs Editor
+            - eq:
+              - row: restricted
+              - false
   2e55b706-fd4a-4d8b-9774-c82964b0c139:
     id: 2e55b706-fd4a-4d8b-9774-c82964b0c139
     name: docs-flexible-asset-types
@@ -638,9 +1066,56 @@ tables:
       - name: raw
         type: json
     policies:
-    - *id002
-    - *id004
-    - *id006
+    - name: platform_admin_bypass
+      description: Platform administrators may recover and administer Bifrost Docs data.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        user: is_platform_admin
+    - name: docs_tenant_read
+      description: Provider users see all clients; customer roles see their organization only.
+      actions:
+      - read
+      when:
+        and:
+        - or:
+          - call: has_role
+            args:
+            - Bifrost Docs Reader
+          - call: has_role
+            args:
+            - Bifrost Docs Editor
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+        - or:
+          - user: is_provider_org
+          - eq:
+            - row: organization_id
+            - user: organization_id
+    - name: docs_tenant_editor_write
+      description: Docs editors may author and edit records for their organization; provider editors may work across organizations.
+      actions:
+      - create
+      - update
+      - delete
+      when:
+        and:
+        - or:
+          - call: has_role
+            args:
+            - Bifrost Docs Editor
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+        - or:
+          - user: is_provider_org
+          - eq:
+            - row: organization_id
+            - user: organization_id
   b9ac86ba-45bd-4c98-bde0-41a9ca1da109:
     id: b9ac86ba-45bd-4c98-bde0-41a9ca1da109
     name: docs-flexible-assets
@@ -680,9 +1155,83 @@ tables:
       - name: raw
         type: json
     policies:
-    - *id002
-    - *id003
-    - *id007
+    - name: platform_admin_bypass
+      description: Platform administrators may recover and administer Bifrost Docs data.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        user: is_platform_admin
+    - name: docs_tenant_read_unrestricted_by_type
+      description: Restricted records are visible only to Docs administrators. Customer users also need an asset-type grant.
+      actions:
+      - read
+      when:
+        and:
+        - or:
+          - call: has_role
+            args:
+            - Bifrost Docs Reader
+          - call: has_role
+            args:
+            - Bifrost Docs Editor
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+        - or:
+          - user: is_provider_org
+          - and:
+            - eq:
+              - row: organization_id
+              - user: organization_id
+            - or:
+              - in:
+                - row: flexible_asset_type_id
+                - claims: docs_allowed_types
+              - in:
+                - flexible-assets:*
+                - claims: docs_allowed_types
+        - or:
+          - eq:
+            - row: restricted
+            - false
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+    - name: docs_tenant_editor_write_unrestricted_by_type
+      description: Editors can change unrestricted content; restricted content remains administrator-only. Customer users also need an asset-type grant.
+      actions:
+      - create
+      - update
+      - delete
+      when:
+        and:
+        - or:
+          - user: is_provider_org
+          - and:
+            - eq:
+              - row: organization_id
+              - user: organization_id
+            - or:
+              - in:
+                - row: flexible_asset_type_id
+                - claims: docs_allowed_types
+              - in:
+                - flexible-assets:*
+                - claims: docs_allowed_types
+        - or:
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+          - and:
+            - call: has_role
+              args:
+              - Bifrost Docs Editor
+            - eq:
+              - row: restricted
+              - false
   d7795928-0ac8-4dd7-b10d-8d5598fcf941:
     id: d7795928-0ac8-4dd7-b10d-8d5598fcf941
     name: docs-reconciliation-findings
@@ -714,7 +1263,21 @@ tables:
       - name: resolved_at
         type: datetime
     policies:
-    - *id001
+    - name: docs_migration_admin
+      description: Only platform administrators or provider Docs administrators operate migrations.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        or:
+        - user: is_platform_admin
+        - and:
+          - user: is_provider_org
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
   1d89693a-a68e-4e7d-b2f3-c8d598e8079c:
     id: 1d89693a-a68e-4e7d-b2f3-c8d598e8079c
     name: docs-relationships
@@ -742,9 +1305,56 @@ tables:
       - name: raw
         type: json
     policies:
-    - *id002
-    - *id004
-    - *id006
+    - name: platform_admin_bypass
+      description: Platform administrators may recover and administer Bifrost Docs data.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        user: is_platform_admin
+    - name: docs_tenant_read
+      description: Provider users see all clients; customer roles see their organization only.
+      actions:
+      - read
+      when:
+        and:
+        - or:
+          - call: has_role
+            args:
+            - Bifrost Docs Reader
+          - call: has_role
+            args:
+            - Bifrost Docs Editor
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+        - or:
+          - user: is_provider_org
+          - eq:
+            - row: organization_id
+            - user: organization_id
+    - name: docs_tenant_editor_write
+      description: Docs editors may author and edit records for their organization; provider editors may work across organizations.
+      actions:
+      - create
+      - update
+      - delete
+      when:
+        and:
+        - or:
+          - call: has_role
+            args:
+            - Bifrost Docs Editor
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+        - or:
+          - user: is_provider_org
+          - eq:
+            - row: organization_id
+            - user: organization_id
   7e91bb4c-0c0e-4fc2-b05a-8ac18ca19d59:
     id: 7e91bb4c-0c0e-4fc2-b05a-8ac18ca19d59
     name: docs-audit-events
@@ -770,7 +1380,15 @@ tables:
       - name: metadata
         type: json
     policies:
-    - *id002
+    - name: platform_admin_bypass
+      description: Platform administrators may recover and administer Bifrost Docs data.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        user: is_platform_admin
     - name: docs_audit_read
       actions:
       - read
@@ -784,3 +1402,113 @@ tables:
           - eq:
             - row: organization_id
             - user: organization_id
+  3f6d2c1a-8b4e-4f7a-9c2d-5e1b7a8c9d01:
+    id: 3f6d2c1a-8b4e-4f7a-9c2d-5e1b7a8c9d01
+    name: docs-type-grants
+    description: Which record types each customer organization, role, or user may see.
+    schema:
+      columns:
+      - name: organization_id
+        type: string
+      - name: principal_kind
+        type: string
+      - name: principal_id
+        type: string
+      - name: principal_label
+        type: string
+      - name: type_key
+        type: string
+    policies:
+    - name: platform_admin_bypass
+      description: Platform administrators may recover and administer Bifrost Docs data.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        user: is_platform_admin
+    - name: docs_type_grants_read
+      description: Docs users read their own organization grants (claims resolve from them).
+      actions:
+      - read
+      when:
+        and:
+        - or:
+          - call: has_role
+            args:
+            - Bifrost Docs Reader
+          - call: has_role
+            args:
+            - Bifrost Docs Editor
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+        - or:
+          - user: is_provider_org
+          - eq:
+            - row: organization_id
+            - user: organization_id
+    - name: docs_type_grants_admin
+      description: Only provider Docs administrators manage access.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        or:
+        - user: is_platform_admin
+        - and:
+          - user: is_provider_org
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+  5a9e7b3c-1d2f-4e8a-b6c4-0f3e2d1c9b72:
+    id: 5a9e7b3c-1d2f-4e8a-b6c4-0f3e2d1c9b72
+    name: docs-settings
+    description: Install-wide Docs settings such as IT Glue link visibility.
+    schema:
+      columns:
+      - name: itglue_links_enabled
+        type: bool
+    policies:
+    - name: platform_admin_bypass
+      description: Platform administrators may recover and administer Bifrost Docs data.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        user: is_platform_admin
+    - name: docs_settings_read
+      description: Every Docs user reads settings.
+      actions:
+      - read
+      when:
+        or:
+        - call: has_role
+          args:
+          - Bifrost Docs Reader
+        - call: has_role
+          args:
+          - Bifrost Docs Editor
+        - call: has_role
+          args:
+          - Bifrost Docs Administrator
+    - name: docs_settings_admin
+      description: Only provider Docs administrators change settings.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        or:
+        - user: is_platform_admin
+        - and:
+          - user: is_provider_org
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator

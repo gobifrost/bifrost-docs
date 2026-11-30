@@ -71,6 +71,7 @@ declare module "bifrost" {
     insert: (table: string, data: Record<string, unknown>, scope?: string | null) => Promise<{ id: string; data?: Record<string, unknown> }>;
     update: (table: string, id: string, data: Record<string, unknown>, scope?: string | null) => Promise<{ id: string; data?: Record<string, unknown> } | null>;
     delete: (table: string, id: string, scope?: string | null) => Promise<boolean>;
+    upsert: (table: string, item: { id: string; data: Record<string, unknown> }, scope?: string | null) => Promise<{ id: string; data?: Record<string, unknown> }>;
   };
 
   export const files: {

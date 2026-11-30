@@ -12,9 +12,10 @@ import { ConfigurationTaxonomyAdmin } from "@/components/ConfigurationTaxonomy";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
 import { cn } from "@/lib/ds-utils";
 import { useTableInvalidation } from "@/lib/table-realtime";
+import { AccessSettings, ItGlueSettings } from "@/components/AccessSettings";
 
 type Row = Record<string, unknown> & { id: string };
-const SECTIONS = [{ path: "/settings/configuration-types", label: "Configuration types" }, { path: "/settings/configuration-statuses", label: "Configuration statuses" }, { path: "/settings/custom-asset-types", label: "Custom asset types" }, { path: "/settings/knowledge", label: "Knowledge & agent" }, { path: "/settings/backup", label: "Backup & recovery" }];
+const SECTIONS = [{ path: "/settings/access", label: "Access" }, { path: "/settings/itglue", label: "IT Glue" }, { path: "/settings/configuration-types", label: "Configuration types" }, { path: "/settings/configuration-statuses", label: "Configuration statuses" }, { path: "/settings/custom-asset-types", label: "Custom asset types" }, { path: "/settings/knowledge", label: "Knowledge & agent" }, { path: "/settings/backup", label: "Backup & recovery" }];
 const aliases: Record<string, string> = { "/settings/ai": "/settings/knowledge", "/settings/exports": "/settings/backup" };
 export const normalizeSettingsPath = (path: string) => aliases[path] ?? path;
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -81,7 +82,7 @@ function SettingsLayout({ isPlatformAdmin }: { isPlatformAdmin: boolean }) {
   const navigate = useNavigate();
   const selectedSection = SECTIONS.find((section) => section.path === normalizeSettingsPath(pathname))?.path ?? "";
   return <div className="docs-page">
-    <section className="page-heading"><div><p className="section-kicker">Administration</p><h1>Settings</h1><p>Taxonomy, knowledge, and recovery for Bifrost Docs.</p></div></section>
+    <section className="page-heading"><div><p className="section-kicker">Administration</p><h1>Settings</h1><p>Access, IT Glue, taxonomy, knowledge, and recovery for Bifrost Docs.</p></div></section>
     <div className="settings-layout">
       <nav aria-label="Settings sections" className="settings-nav">
         <div className="settings-nav__compact">
@@ -90,7 +91,9 @@ function SettingsLayout({ isPlatformAdmin }: { isPlatformAdmin: boolean }) {
         <div className="settings-nav__links">{SECTIONS.map((section) => <NavLink key={section.path} to={section.path} className={({ isActive }) => cn("block rounded-md px-3 py-2 text-sm font-medium transition-colors", isActive ? "bg-sidebar-accent text-sidebar-accent-foreground" : "text-muted-foreground hover:text-foreground hover:bg-muted")}>{section.label}</NavLink>)}</div>
       </nav>
       <div className="min-w-0"><Routes>
-        <Route index element={<Navigate to="configuration-types" replace />} />
+        <Route index element={<Navigate to="access" replace />} />
+        <Route path="access" element={<AccessSettings />} />
+        <Route path="itglue" element={<ItGlueSettings />} />
         <Route path="configuration-types" element={<TaxonomySection kind="type" />} />
         <Route path="configuration-statuses" element={<TaxonomySection kind="status" />} />
         <Route path="custom-asset-types" element={<CustomAssetTypesSection />} />

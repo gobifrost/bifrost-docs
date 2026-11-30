@@ -1,0 +1,157 @@
+"""Encrypted Docs secrets: key setup, IT Glue backfill, audited reveal, and native edits."""
+
+from __future__ import annotations
+
+import time
+from datetime import datetime, timezone
+from typing import Any
+
+from bifrost import UserError, context, integrations, tables, workflow
+
+from modules.docs_access import caller_is_provider, require_docs_admin, require_editor, require_type, require_unrestricted_or_admin
+from modules.docs_secrets import decrypt_with, encrypt_with, initialize_keyring, load_keyring, totp_code
+from modules.itglue_api import ITGlueClient, ITGlueError, attributes
+
+PASSWORDS_TABLE = "docs-passwords"
+AUDIT_TABLE = "docs-audit-events"
+
+
+def _data(row: Any) -> dict[str, Any]:
+    value = getattr(row, "data", None)
+    return value if isinstance(value, dict) else {}
+
+
+def _caller_org_id() -> str:
+    return str(getattr(context, "org_id", "") or "")
+
+
+async def _audit(organization_id: str, event_type: str, entity_id: str, summary: str, metadata: dict[str, Any] | None = None) -> None:
+    await tables.insert(AUDIT_TABLE, {
+        "organization_id": organization_id,
+        "event_type": event_type,
+        "entity_type": "password",
+        "entity_id": entity_id,
+        "summary": summary,
+        "actor": str(getattr(context, "user_id", None) or "workflow"),
+        "actor_name": str(getattr(context, "name", None) or getattr(context, "email", None) or "") or None,
+        "occurred_at": datetime.now(timezone.utc).isoformat(),
+        "metadata": metadata or {},
+    })
+
+
+async def _authorized_password(password_id: str) -> tuple[str, dict[str, Any]]:
+    row_id = str(password_id or "").strip()
+    if not row_id:
+        raise UserError("password_id is required")
+    row = await tables.get(PASSWORDS_TABLE, row_id)
+    if row is None:
+        raise UserError("Password not found")
+    data = _data(row)
+    organization_id = str(data.get("organization_id") or "")
+    if not organization_id:
+        raise UserError("Password is missing its organization")
+    if not caller_is_provider() and organization_id != _caller_org_id():
+        raise UserError("Password not found")
+    await require_unrestricted_or_admin(data, "This password")
+    await require_type(organization_id, "passwords")
+    return row_id, data
+
+
+@workflow(name="docs_secrets_initialize", description="Create the Docs secret encryption key once.", category="Bifrost Docs")
+async def docs_secrets_initialize() -> dict[str, Any]:
+    await require_docs_admin("Initializing the Docs secret key")
+    if not caller_is_provider():
+        raise UserError("Only provider administrators manage the Docs secret key")
+    return await initialize_keyring()
+
+
+@workflow(name="docs_reveal_secret", description="Reveal one password, its notes, or its current one-time code, with an audit event.", category="Bifrost Docs")
+async def docs_reveal_secret(password_id: str, field: str = "password") -> dict[str, Any]:
+    if field not in {"password", "otp"}:
+        raise UserError("field must be password or otp")
+    row_id, data = await _authorized_password(password_id)
+    organization_id = str(data["organization_id"])
+    secret = decrypt_with(await load_keyring(), organization_id, PASSWORDS_TABLE, row_id, data)
+    if field == "otp":
+        seed = secret.get("otp_secret")
+        if not seed:
+            raise UserError("This password has no stored one-time password seed")
+        code, remaining = totp_code(seed)
+        await _audit(organization_id, "secret.otp_revealed", row_id, f"Revealed one-time code for {data.get('name') or 'password'}")
+        return {"otp_code": code, "expires_in": remaining}
+    await _audit(organization_id, "secret.revealed", row_id, f"Revealed password for {data.get('name') or 'password'}")
+    return {"password": secret.get("password", ""), "notes": secret.get("notes", ""), "has_otp": bool(secret.get("otp_secret"))}
+
+
+@workflow(name="docs_set_password_secret", description="Set or clear a password's encrypted value, notes, or one-time password seed.", category="Bifrost Docs")
+async def docs_set_password_secret(password_id: str, password: str | None = None, notes: str | None = None, otp_secret: str | None = None) -> dict[str, Any]:
+    await require_editor("Changing a password")
+    row_id, data = await _authorized_password(password_id)
+    organization_id = str(data["organization_id"])
+    keyring = await load_keyring()
+    current = decrypt_with(keyring, organization_id, PASSWORDS_TABLE, row_id, data)
+    for key, value in (("password", password), ("notes", notes), ("otp_secret", otp_secret)):
+        if value is not None:
+            current[key] = value.strip() if key == "otp_secret" else value
+    if current.get("otp_secret"):
+        totp_code(current["otp_secret"])  # validate the seed before storing it
+    sealed = encrypt_with(keyring, organization_id, PASSWORDS_TABLE, row_id, current)
+    await tables.update(PASSWORDS_TABLE, row_id, {**sealed, "has_password": bool(current.get("password")), "has_totp": bool(current.get("otp_secret")), "has_notes": bool(current.get("notes"))}, scope=organization_id)
+    await _audit(organization_id, "secret.updated", row_id, f"Updated secret for {data.get('name') or 'password'}", {"fields": [k for k, v in (("password", password), ("notes", notes), ("otp_secret", otp_secret)) if v is not None]})
+    return {"password_id": row_id, "has_password": bool(current.get("password")), "has_totp": bool(current.get("otp_secret"))}
+
+
+@workflow(name="docs_secrets_backfill", description="Encrypt IT Glue password values for rows imported before secrets were stored.", category="Bifrost Docs Migration")
+async def docs_secrets_backfill(after_id: str = "", budget_seconds: int = 240, force: bool = False) -> dict[str, Any]:
+    await require_docs_admin("Backfilling secrets")
+    if not caller_is_provider():
+        raise UserError("Only provider administrators backfill secrets")
+    await initialize_keyring()
+    keyring = await load_keyring()
+    deadline = time.monotonic() + max(10, min(int(budget_seconds), 1500))
+    clients: dict[str, Any] = {}
+    cursor = after_id or ""
+    stats = {"scanned": 0, "encrypted": 0, "already": 0, "native": 0, "missing_source": 0, "errors": 0, "with_otp": 0, "otp_enabled_without_seed": 0}
+    try:
+        while time.monotonic() < deadline:
+            page = await tables.query(PASSWORDS_TABLE, after_document_id=cursor, limit=100, skip_count=True)
+            rows = list(page.documents or [])
+            for row in rows:
+                stats["scanned"] += 1
+                data = _data(row)
+                if data.get("source_system") != "itglue" or not data.get("source_id"):
+                    stats["native"] += 1
+                    continue
+                if data.get("secret_ciphertext") and not force:
+                    stats["already"] += 1
+                    continue
+                organization_id = str(data.get("organization_id") or "")
+                if organization_id not in clients:
+                    connection = await integrations.get("IT Glue", scope=organization_id)
+                    api_key = connection.config.get("api_key") if connection else None
+                    clients[organization_id] = ITGlueClient(str(api_key), base_url=str(connection.config.get("base_url") or "https://api.itglue.com")) if api_key else None
+                client = clients[organization_id]
+                if client is None:
+                    stats["errors"] += 1
+                    continue
+                try:
+                    detail = await client.get_document(f"/passwords/{data['source_id']}", params={"show_password": "true"})
+                except ITGlueError as exc:
+                    stats["missing_source" if exc.status_code == 404 else "errors"] += 1
+                    continue
+                attrs = attributes(detail.get("data") or {})
+                payload = {"password": attrs.get("password"), "notes": attrs.get("notes"), "otp_secret": attrs.get("otp-secret") or attrs.get("otp_secret")}
+                otp_enabled = bool(attrs.get("otp-enabled") or attrs.get("otp_enabled"))
+                stats["with_otp"] += int(bool(payload["otp_secret"]))
+                stats["otp_enabled_without_seed"] += int(otp_enabled and not payload["otp_secret"])
+                sealed = encrypt_with(keyring, organization_id, PASSWORDS_TABLE, str(row.id), payload)
+                await tables.update(PASSWORDS_TABLE, str(row.id), {**sealed, "has_password": bool(payload["password"]), "has_totp": bool(payload["otp_secret"]) or otp_enabled, "has_notes": bool(payload["notes"])}, scope=organization_id)
+                stats["encrypted"] += 1
+            if len(rows) < 100:
+                return {"done": True, "next_after_id": None, **stats}
+            cursor = str(rows[-1].id)
+        return {"done": False, "next_after_id": cursor, **stats}
+    finally:
+        for client in clients.values():
+            if client is not None:
+                await client.aclose()

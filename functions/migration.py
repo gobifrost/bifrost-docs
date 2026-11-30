@@ -14,6 +14,7 @@ from urllib.parse import urljoin, urlparse
 
 from bifrost import UserError, context, files, integrations, organizations, tables, tool, workflow, workflows
 
+from modules.docs_secrets import encrypt_with, initialize_keyring, load_keyring
 from modules.itglue_api import ITGlueClient, ITGlueError, attributes, resource_id, scrub_secrets
 from modules.managed_files import complete_signed_upload
 from modules.migration_core import (
@@ -1133,6 +1134,10 @@ async def _hydrate_resource(
     params: dict[str, Any] = {}
     if spec.include:
         params["include"] = spec.include
+    if spec.name == "passwords":
+        # Values are encrypted before storage (modules/docs_secrets.py); they never
+        # reach raw, fingerprints, logs, the index or the agent.
+        params["show_password"] = "true"
     detail_org_id = str(attr(attributes(source), "organization_id", default="") or source_org_id or "")
     try:
         detail_path = source_detail_path(spec, source_id, detail_org_id)
@@ -1618,6 +1623,30 @@ async def _backfill_document_image_references(
     }
     if updates:
         await tables.update("docs-documents", destination_id, updates)
+
+
+_KEYRING: Any = None
+
+
+async def password_secret_columns(target_org_id: str, destination_id: str, hydrated: Mapping[str, Any]) -> dict[str, Any]:
+    """Encrypt an IT Glue password's value, notes and one-time-password seed for storage."""
+    global _KEYRING
+    if _KEYRING is None:
+        await initialize_keyring()
+        _KEYRING = await load_keyring()
+    attrs = attributes(hydrated)
+    payload = {
+        "password": attr(attrs, "password"),
+        "notes": attr(attrs, "notes"),
+        "otp_secret": attr(attrs, "otp_secret", "otp_seed", "totp_secret"),
+    }
+    sealed = encrypt_with(_KEYRING, target_org_id, "docs-passwords", destination_id, payload)
+    return {
+        **sealed,
+        "has_password": bool(payload["password"]),
+        "has_totp": bool(payload["otp_secret"]) or bool(attr(attrs, "otp_enabled", default=False)),
+        "has_notes": bool(payload["notes"]),
+    }
 
 
 def _domain_row(
@@ -2502,6 +2531,8 @@ async def _process_resource(
             domain_row["restriction_inferred"] = True
             domain_row["restriction_reason"] = "restricted_folder_ancestor"
         restricted = bool(domain_row.get("restricted"))
+        if spec.name == "passwords":
+            domain_row.update(await password_secret_columns(target_org_id, destination_id, hydrated))
         await tables.upsert(spec.table, destination_id, domain_row)
 
         await _sync_resource_children(

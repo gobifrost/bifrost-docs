@@ -7,7 +7,7 @@ from urllib.parse import quote
 
 from bifrost import UserError, context, organizations, tables, tool, workflow
 
-from modules.docs_access import caller_is_docs_admin, is_unrestricted
+from modules.docs_access import allowed_types, caller_is_docs_admin, is_unrestricted, type_allowed
 
 
 def _caller_org_id() -> str | None:
@@ -113,9 +113,13 @@ async def docs_search_catalog(
     # Workflows bypass row policies, so restricted rows are excluded here
     # unless the caller is a Docs Administrator.
     include_restricted = await caller_is_docs_admin()
+    granted = await allowed_types(target_org_id)
+    type_keys = {"document": "documents", "configuration": "configurations", "location": "locations", "flexible_asset": "flexible-assets", "password_metadata": "passwords"}
     restricted_tables = {"docs-documents", "docs-passwords", "docs-flexible-assets"}
     results: list[dict[str, Any]] = []
     for resource_type, table_name, name_field, secondary_field in specs:
+        if resource_type != "flexible_asset" and not type_allowed(granted, type_keys[resource_type]):
+            continue
         seen: set[str] = set()
         filters = [name_field] + ([secondary_field] if secondary_field else [])
         for field in filters:
@@ -138,6 +142,8 @@ async def docs_search_catalog(
                     continue
                 seen.add(row_id)
                 data = _row_data(row)
+                if resource_type == "flexible_asset" and not type_allowed(granted, "flexible-assets", str(data.get("flexible_asset_type_id") or "")):
+                    continue
                 content = str(data.get("rendered_content") or data.get("content") or "")
                 results.append(
                     {
@@ -216,6 +222,8 @@ async def docs_document_index(organization_id: str | None = None) -> dict[str, A
         raise UserError("organization_id is required")
 
     include_restricted = await caller_is_docs_admin()
+    if not type_allowed(await allowed_types(target_org_id), "documents"):
+        return {"organization_id": target_org_id, "folders": [], "documents": []}
     folder_rows = await _index_rows("docs-document-folders", target_org_id)
     document_rows = await _index_rows("docs-documents", target_org_id)
     folders = []

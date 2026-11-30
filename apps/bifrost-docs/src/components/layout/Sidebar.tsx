@@ -20,6 +20,7 @@ import {
 import { tables } from "bifrost";
 import { cn } from "@/lib/ds-utils";
 import { enabledRecordWhere, isCatalogKind } from "@/lib/catalog";
+import { canSeeType, useMyAccess } from "@/lib/docs-settings";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -226,6 +227,8 @@ export function Sidebar({
   const { counts, hasSnapshot: hasCountsSnapshot, error: countsError, retry: retryCounts } = useCoreCounts(organizationId);
   const { types, hasSnapshot: hasTypesSnapshot, error: typesError, retry: retryTypes } = useAssetTypes(organizationId);
   const closeMobileMenu = () => setIsMobileMenuOpen(false);
+  const access = useMyAccess(organizationId);
+  const visibleTypes = types.filter((item) => canSeeType(access, "flexible-assets", item.id));
   const loading = (!hasCountsSnapshot && !countsError) || (!hasTypesSnapshot && !typesError);
 
   const navigation = (
@@ -269,10 +272,10 @@ export function Sidebar({
               {countsError && <BfAlert tone="danger" title="Navigation counts could not load">{countsError}<div className="mt-2"><BfButton variant="secondary" onClick={retryCounts}>Retry</BfButton></div></BfAlert>}
               <NavItem name="Home" href={organizationId ? `/org/${organizationId}` : "/"} icon={Home} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
               <NavSection title="Core" isCollapsed={isCollapsed}>
-                <NavItem name="Passwords" href={href("passwords")} icon={KeyRound} count={counts.passwords} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-                <NavItem name="Locations" href={href("locations")} icon={MapPin} count={counts.locations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-                <NavItem name="Documents" href={href("documents")} icon={FileText} count={counts.documents} onClick={closeMobileMenu} isCollapsed={isCollapsed} isCurrent={documentCatalog || undefined} />
-                <NavItem name="Configurations" href={href("configurations")} icon={Server} count={counts.configurations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                {canSeeType(access, "passwords") && <NavItem name="Passwords" href={href("passwords")} icon={KeyRound} count={counts.passwords} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
+                {canSeeType(access, "locations") && <NavItem name="Locations" href={href("locations")} icon={MapPin} count={counts.locations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
+                {canSeeType(access, "documents") && <NavItem name="Documents" href={href("documents")} icon={FileText} count={counts.documents} onClick={closeMobileMenu} isCollapsed={isCollapsed} isCurrent={documentCatalog || undefined} />}
+                {canSeeType(access, "configurations") && <NavItem name="Configurations" href={href("configurations")} icon={Server} count={counts.configurations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
                 <NavItem name="Audit Trail" href={organizationId ? `/org/${organizationId}/audit-trail` : "/global/audit-trail"} icon={ScrollText} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
               </NavSection>
               {isAdmin && (
@@ -289,10 +292,10 @@ export function Sidebar({
                   !isCollapsed && <div className="space-y-2 px-3 py-1" aria-label="Loading custom asset types">{[0, 1, 2, 3].map(key => <div key={key} className="h-4 rounded bg-[var(--bf-cool)]" style={{ width: `${60 + key * 8}%` }} />)}</div>
                 ) : isCollapsed ? (
                   <NavItem name="Custom assets" href={organizationId ? `/org/${organizationId}/assets` : "/global/flexible-assets"} icon={Layers} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-                ) : types.length === 0 ? (
+                ) : visibleTypes.length === 0 ? (
                   !isCollapsed && <div className="px-3 py-2 text-sm text-muted-foreground">No custom asset types</div>
                 ) : (
-                  types.map((item) => (
+                  visibleTypes.map((item) => (
                     <NavItem key={item.id} name={item.name} href={organizationId ? `/org/${organizationId}/assets/${item.id}` : `/global/assets/${item.id}`} icon={Layers} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
                   ))
                 )}

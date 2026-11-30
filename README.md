@@ -80,8 +80,9 @@ restore.
 
 The administrator's pilot run requires exactly one mapped Bifrost organization
 and writes that organization's selected resources. Bulk/delta runs can cover a
-selected set or all mapped organizations. Password values are not imported;
-password records are metadata and an IT Glue page link only. Do not enter an
+selected set or all mapped organizations. Password values, notes and one-time
+password seeds are imported encrypted and revealed through an audited workflow (see
+`docs/ARCHITECTURE.md`). Do not enter an
 API key in an app field or Solution config.
 
 ## App, sync, and authoring contract
