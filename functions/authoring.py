@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlparse
 from bifrost import UserError, context, tables, tool
 
 from functions.indexing import sync_document_index
+from modules.docs_access import require_unrestricted_or_admin
 from modules.indexing_core import contains_secret_like_text
 
 
@@ -135,6 +136,7 @@ async def _get_native_draft(document_id: str) -> tuple[str, dict[str, Any]]:
     if not org_id:
         raise UserError("Document is missing its organization")
     _require_author_target(org_id)
+    await require_unrestricted_or_admin(data, "This draft")
     return doc_id, data
 
 
@@ -326,6 +328,7 @@ async def docs_archive_native(document_id: str) -> dict[str, str]:
     if str(existing.get("source_system") or "").casefold() != SOURCE_SYSTEM:
         raise UserError("Only Bifrost-authored documents can be archived by native authoring tools")
     org_id = _require_author_target(str(existing.get("organization_id") or ""))
+    await require_unrestricted_or_admin(existing, "This document")
     await tables.update(
         DOCUMENTS_TABLE,
         doc_id,

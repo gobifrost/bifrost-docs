@@ -8,6 +8,7 @@ from typing import Any
 
 from bifrost import UserError, context, files, tables, workflow
 
+from modules.docs_access import require_unrestricted_or_admin
 from modules.migration_core import safe_file_name
 
 
@@ -265,6 +266,7 @@ async def docs_delete_attachment(attachment_id: str) -> dict[str, Any]:
         raise UserError("Attachment not found")
     data = _data(attachment)
     organization_id = _require_target_org(data.get("organization_id"))
+    await require_unrestricted_or_admin(data, "This attachment")
     location = str(data.get("storage_location") or "").strip()
     file_kind = str(data.get("file_kind") or "").strip()
     restricted = bool(data.get("restricted"))

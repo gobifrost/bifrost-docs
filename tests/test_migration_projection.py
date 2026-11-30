@@ -415,3 +415,25 @@ async def test_child_only_image_backfill_requires_stored_presentation_to_equal_r
         raw_source, images,
     )
     assert updates == []
+
+
+def test_stored_raw_drops_embedded_included_records():
+    from modules.itglue_api import scrub_secrets
+    from modules.migration_core import stored_source_projection
+    source = {"id": "1", "attributes": {"name": "Asset"}, "_included": [{"type": "passwords", "attributes": {"notes": "door code", "username": "admin"}}]}
+    stored = stored_source_projection(source, scrub_secrets)
+    assert stored == {"id": "1", "attributes": {"name": "Asset"}}
+    assert "door code" not in str(stored)
+
+
+def test_relationship_raw_keeps_identifiers_only():
+    from modules.itglue_api import scrub_secrets
+    from modules.migration_core import relationship_source_projection
+    item = {"id": "rel-1", "type": "related-items", "attributes": {
+        "resource-id": 9, "resource-type": "Document", "destination-id": 4, "destination-type": "Configuration",
+        "resource-name": "Payroll runbook", "notes": "ask Bob for the vault code", "resource-url": "https://x.itglue.com/1",
+    }}
+    stored = relationship_source_projection(item, scrub_secrets)
+    assert stored["id"] == "rel-1" and stored["type"] == "related-items"
+    assert set(stored["attributes"]) == {"resource-id", "resource-type", "destination-id", "destination-type"}
+    assert "vault" not in str(stored) and "Payroll" not in str(stored)

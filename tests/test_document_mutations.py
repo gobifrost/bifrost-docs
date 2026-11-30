@@ -6,19 +6,30 @@ from types import SimpleNamespace
 import pytest
 
 from functions import document_mutations
+from modules import docs_access
 
 
-def _set_context(monkeypatch, *, org_id: str, provider: bool = False, platform: bool = False) -> None:
-    monkeypatch.setattr(
-        document_mutations,
-        "context",
-        SimpleNamespace(
-            org_id=org_id,
-            user_id="user-1",
-            is_platform_admin=platform,
-            organization=SimpleNamespace(is_provider=provider),
-        ),
+class _Roles:
+    def __init__(self, admins: set[str]) -> None:
+        self.admins = admins
+
+    async def list(self):
+        return [SimpleNamespace(id="role-admin", name=docs_access.ADMIN_ROLE), SimpleNamespace(id="role-editor", name="Bifrost Docs Editor")]
+
+    async def list_users(self, role_id):
+        return sorted(self.admins) if role_id == "role-admin" else ["user-1"]
+
+
+def _set_context(monkeypatch, *, org_id: str, provider: bool = False, platform: bool = False, docs_admin: bool = True) -> None:
+    ctx = SimpleNamespace(
+        org_id=org_id,
+        user_id="user-1",
+        is_platform_admin=platform,
+        organization=SimpleNamespace(is_provider=provider),
     )
+    monkeypatch.setattr(document_mutations, "context", ctx)
+    monkeypatch.setattr(docs_access, "context", ctx)
+    monkeypatch.setattr(docs_access, "roles", _Roles({"user-1"} if docs_admin else set()))
 
 
 def test_update_preserves_itglue_provenance_and_refreshes_the_tenant_index(monkeypatch) -> None:
@@ -576,3 +587,37 @@ def test_folder_only_update_preserves_large_imported_content_and_provenance(monk
     monkeypatch.setattr(document_mutations, "sync_document_index", sync)
     asyncio.run(document_mutations.docs_update_document("doc-1", folder_id="folder-1"))
     assert updates == [{"folder_id": "folder-1"}]
+
+
+@pytest.mark.parametrize("operation", ["update", "delete"])
+def test_editor_cannot_change_a_restricted_document(monkeypatch, operation) -> None:
+    _set_context(monkeypatch, org_id="customer-a", docs_admin=False)
+    writes: list[str] = []
+
+    class Tables:
+        async def get(self, table, row_id, **kwargs):
+            return SimpleNamespace(id=row_id, data={"organization_id": "customer-a", "restricted": True, "name": "Secret runbook"})
+
+        async def update(self, *args, **kwargs):
+            writes.append("update")
+
+        async def delete_document(self, *args, **kwargs):
+            writes.append("delete")
+
+    monkeypatch.setattr(document_mutations, "tables", Tables())
+    with pytest.raises(document_mutations.UserError, match="restricted"):
+        if operation == "update":
+            asyncio.run(document_mutations.docs_update_document("doc-1", title="New"))
+        else:
+            asyncio.run(document_mutations.docs_delete_document("doc-1"))
+    assert writes == []
+
+
+def test_editor_may_still_change_an_unrestricted_document(monkeypatch) -> None:
+    _set_context(monkeypatch, org_id="customer-a", docs_admin=False)
+
+    async def allowed():
+        await docs_access.require_unrestricted_or_admin({"restricted": False})
+        await docs_access.require_unrestricted_or_admin({})
+
+    asyncio.run(allowed())

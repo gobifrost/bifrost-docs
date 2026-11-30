@@ -7,6 +7,8 @@ from urllib.parse import quote
 
 from bifrost import UserError, context, organizations, tables, tool, workflow
 
+from modules.docs_access import caller_is_docs_admin
+
 
 def _caller_org_id() -> str | None:
     value = getattr(context, "org_id", None)
@@ -108,6 +110,10 @@ async def docs_search_catalog(
         "flexible_asset": "flexible-assets",
         "password_metadata": "passwords",
     }
+    # Workflows bypass row policies, so restricted rows are excluded here
+    # unless the caller is a Docs Administrator.
+    include_restricted = await caller_is_docs_admin()
+    restricted_tables = {"docs-documents", "docs-passwords", "docs-flexible-assets"}
     results: list[dict[str, Any]] = []
     for resource_type, table_name, name_field, secondary_field in specs:
         seen: set[str] = set()
@@ -117,7 +123,11 @@ async def docs_search_catalog(
                 break
             page = await tables.query(
                 table_name,
-                where={"organization_id": target_org_id, field: {"contains": text}},
+                where={
+                    "organization_id": target_org_id,
+                    field: {"contains": text},
+                    **({} if include_restricted or table_name not in restricted_tables else {"restricted": False}),
+                },
                 order_by="updated_at",
                 order_dir="desc",
                 limit=limit_per_type,
@@ -152,3 +162,88 @@ async def docs_search_catalog(
         "result_count": len(results),
         "secrets_included": False,
     }
+
+
+_INDEX_PAGE_SIZE = 1000
+_INDEX_MAX_ROWS = 20_000
+
+
+def _text(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+async def _index_rows(table_name: str, organization_id: str) -> list[Any]:
+    rows: list[Any] = []
+    offset = 0
+    while True:
+        page = await tables.query(
+            table_name,
+            where={"organization_id": organization_id},
+            order_by="name",
+            order_dir="asc",
+            limit=_INDEX_PAGE_SIZE,
+            offset=offset,
+        )
+        batch = list(page.documents or [])
+        rows.extend(batch)
+        if len(batch) < _INDEX_PAGE_SIZE:
+            return rows
+        offset += len(batch)
+        if offset >= _INDEX_MAX_ROWS:
+            raise UserError(f"{table_name} exceeds the {_INDEX_MAX_ROWS}-row navigation bound")
+
+
+@workflow(
+    name="docs_document_index",
+    description="Return the lightweight document tree (folder and document titles) that the caller may read.",
+    category="Bifrost Docs",
+)
+async def docs_document_index(organization_id: str | None = None) -> dict[str, Any]:
+    """Navigation index without bodies or imported payloads.
+
+    Workflows run with Full Access, so organization scope and restricted rows
+    are enforced here: restricted folders and documents appear only for Docs
+    Administrators. Only title-level fields are returned.
+    """
+    caller_org_id = _caller_org_id()
+    target_org_id = _text(organization_id) or caller_org_id
+    if not _is_provider():
+        if not caller_org_id:
+            raise UserError("No organization is available for this document index")
+        if target_org_id != caller_org_id:
+            raise UserError("You can browse only your own organization")
+    if not target_org_id:
+        raise UserError("organization_id is required")
+
+    include_restricted = await caller_is_docs_admin()
+    folder_rows = await _index_rows("docs-document-folders", target_org_id)
+    document_rows = await _index_rows("docs-documents", target_org_id)
+    folders = []
+    for row in folder_rows:
+        data = _row_data(row)
+        if data.get("organization_id") != target_org_id or (data.get("restricted") is True and not include_restricted):
+            continue
+        folders.append({
+            "id": str(row.id),
+            "name": _text(data.get("name")) or str(row.id),
+            "parent_id": _text(data.get("parent_id")),
+            "source_system": _text(data.get("source_system")).lower() or None,
+            "restricted": data.get("restricted") is True,
+        })
+    documents = []
+    for row in document_rows:
+        data = _row_data(row)
+        if data.get("organization_id") != target_org_id or data.get("archived") is True:
+            continue
+        if data.get("restricted") is True and not include_restricted:
+            continue
+        documents.append({
+            "id": str(row.id),
+            "name": _text(data.get("name")) or "Untitled document",
+            "folder_id": _text(data.get("folder_id")),
+            "source_system": _text(data.get("source_system")).lower() or None,
+            "status": _text(data.get("status")).lower() or None,
+            "restricted": data.get("restricted") is True,
+            "updated_at": data.get("source_updated_at") or getattr(row, "updated_at", None),
+        })
+    return {"organization_id": target_org_id, "folders": folders, "documents": documents}

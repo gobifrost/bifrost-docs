@@ -9,6 +9,8 @@ tables:
         type: string
       - name: path_prefix
         type: string
+      - name: write_prefix
+        type: string
     policies:
     - &id002
       name: platform_admin_bypass
@@ -58,27 +60,6 @@ tables:
           - call: has_role
             args:
             - Bifrost Docs Administrator
-    - name: docs_safe_file_grant_create
-      description: Docs editors may establish only their own organization's exact file prefix.
-      actions:
-      - create
-      when:
-        and:
-        - or:
-          - call: has_role
-            args:
-            - Bifrost Docs Editor
-          - call: has_role
-            args:
-            - Bifrost Docs Administrator
-        - or:
-          - user: is_provider_org
-          - eq:
-            - row: organization_id
-            - user: organization_id
-        - eq:
-          - row: path_prefix
-          - row: organization_id
   74a63f56-e708-46b1-a3fe-daf65d786b19:
     id: 74a63f56-e708-46b1-a3fe-daf65d786b19
     name: docs-migration-runs

@@ -7,6 +7,8 @@ from typing import Any
 
 from bifrost import UserError, context, tables, workflow
 
+from modules.docs_access import require_unrestricted_or_admin
+
 
 FOLDERS_TABLE = "docs-document-folders"
 AUDIT_TABLE = "docs-audit-events"
@@ -155,6 +157,7 @@ async def _write_audit(
 async def docs_move_document_folder(folder_id: str, parent_id: str | None = None) -> dict[str, Any]:
     """Move a local folder copy without changing ownership or restriction fields."""
     normalized_folder_id, folder, organization_id = await _get_folder(folder_id)
+    await require_unrestricted_or_admin(folder, "This folder")
     normalized_parent_id = _normalize_id(parent_id, "parent_id")
     target_is_restricted = False
 

@@ -52,9 +52,9 @@ export function enabledRecordWhere(): Record<string, unknown> {
 }
 
 export function catalogEnabledWhere(kind: CatalogKind, showDisabled = false): Record<string, unknown> {
-  return !showDisabled && ["configurations", "locations", "flexible-assets"].includes(kind)
-    ? enabledRecordWhere()
-    : {};
+  if (showDisabled) return {};
+  if (kind === "documents") return { archived: { ne: true } };
+  return ["configurations", "locations", "flexible-assets"].includes(kind) ? enabledRecordWhere() : {};
 }
 
 const relationshipRoutes: Record<string, CatalogKind> = {

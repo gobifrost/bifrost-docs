@@ -60,5 +60,4 @@
 }
 @media (max-width: 480px) { .docs-shell__main { padding: 20px 16px 40px; } }
 
-.docs-shell__main:has(.document-workspace.has-navigation) { padding: 20px 24px 40px; }
-@media (max-width: 480px) { .docs-shell__main:has(.document-workspace.has-navigation) { padding: 16px; } }
+.docs-shell__main:has(.document-workspace.has-navigation) { padding: 0; }

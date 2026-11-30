@@ -52,7 +52,7 @@ function useGlobalCounts(organizationId: string) {
     setLoading(true); setError("");
     loadTableCountsSnapshot(
       tables.query as TableQuery,
-      PRIMARY_GLOBAL_KINDS.map((kind) => ({ key: kind, table: catalogEntry(kind).table })),
+      PRIMARY_GLOBAL_KINDS.map((kind) => ({ key: kind, table: catalogEntry(kind).table, ...(kind === "documents" ? { where: { archived: { ne: true } } } : {}) })),
       { ...enabledRecordWhere(), ...(organizationId ? { organization_id: organizationId } : {}) },
       { isCurrent: () => active },
     ).then((next) => {

@@ -131,6 +131,28 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
     timeout_seconds: 60
+  4d0f7c2a-6a8e-4c39-9b54-0e6f1d2b7a91:
+    id: 4d0f7c2a-6a8e-4c39-9b54-0e6f1d2b7a91
+    name: docs_document_index
+    path: functions/catalog.py
+    function_name: docs_document_index
+    type: workflow
+    description: "Return the lightweight document tree (folder and document titles) that the caller may read."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 60
+  6b2e9d41-3c7a-4f0e-8a15-2d9c4e7f1b63:
+    id: 6b2e9d41-3c7a-4f0e-8a15-2d9c4e7f1b63
+    name: docs_compact_stored_sources
+    path: functions/maintenance.py
+    function_name: docs_compact_stored_sources
+    type: workflow
+    description: "Remove embedded IT Glue included records from stored source payloads, resumably."
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
   cf73f8a1-07a4-4b34-9615-bb9134b78227:
     id: cf73f8a1-07a4-4b34-9615-bb9134b78227
     name: docs_create_draft

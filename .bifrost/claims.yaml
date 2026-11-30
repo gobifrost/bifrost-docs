@@ -9,3 +9,13 @@ claims:
       where:
         eq: [{row: organization_id}, {user: organization_id}]
       select: path_prefix
+  7c1f4e2a-9b3d-4a6e-8f50-1e2d3c4b5a69:
+    id: 7c1f4e2a-9b3d-4a6e-8f50-1e2d3c4b5a69
+    name: docs_writable_file_paths
+    description: Native-authoring file prefixes the current Bifrost Docs editor may write.
+    type: list
+    query:
+      table: docs-file-org-grants
+      where:
+        eq: [{row: organization_id}, {user: organization_id}]
+      select: write_prefix

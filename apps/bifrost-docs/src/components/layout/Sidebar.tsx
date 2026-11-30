@@ -57,7 +57,7 @@ function useCoreCounts(organizationId: string) {
     setLoading(true); setError("");
     loadTableCountsSnapshot(
       tables.query as TableQuery,
-      CORE_TABLES.map(({ kind, table }) => ({ key: kind, table })),
+      CORE_TABLES.map(({ kind, table }) => ({ key: kind, table, ...(kind === "documents" ? { where: { archived: { ne: true } } } : {}) })),
       { ...enabledRecordWhere(), ...(organizationId ? { organization_id: organizationId } : {}) },
       { isCurrent: () => active },
     )

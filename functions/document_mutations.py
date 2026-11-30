@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from bifrost import UserError, context, files, tables, workflow
+from modules.docs_access import require_unrestricted_or_admin
 
 from functions.attachments import validate_owned_attachment_storage_path
 from functions.indexing import delete_document_index, sync_document_index
@@ -246,6 +247,7 @@ async def docs_update_document(
 ) -> dict[str, str]:
     """Update presentation fields only, preserving native or IT Glue provenance."""
     doc_id, existing, organization_id = await _get_document(document_id)
+    await require_unrestricted_or_admin(existing, "This document")
     changes: dict[str, Any] = {}
     if title is not None:
         changes["name"] = _require_text(title, "title", _MAX_TITLE_CHARS)
@@ -263,7 +265,7 @@ async def docs_update_document(
     if not changes:
         raise UserError("Provide title, content, or folder_id to update")
     # Omitted presentation fields are untouched, including large source bodies.
-    # Table policies enforce Editor/Admin and restricted-row authority.
+    # Workflows run with Full Access: role and restriction checks above are the boundary.
     await tables.update(DOCUMENTS_TABLE, doc_id, changes, scope=organization_id)
     previous_presentation = {key: existing.get(key) for key in changes}
     try:
@@ -371,6 +373,7 @@ async def docs_bulk_archive_documents(document_ids: list[str]) -> dict[str, Any]
 async def docs_delete_document(document_id: str) -> dict[str, str]:
     """Remove a document's index, attachments, relationships, row, and audit event."""
     doc_id, existing, organization_id = await _get_document(document_id)
+    await require_unrestricted_or_admin(existing, "This document")
     try:
         await delete_document_index(organization_id, doc_id)
         attachment_count = await _delete_attachments(organization_id, doc_id)

@@ -311,3 +311,36 @@ def canonical_related_item_resource_kind(value: Any) -> str | None:
     if canonical in DEFAULT_RESOURCE_TYPES:
         return canonical
     return None
+
+
+_RELATIONSHIP_RAW_ATTRIBUTES = {
+    "asset_id", "source_type", "destination_type", "destination_id", "resource_type",
+    "resource_id", "asset_type", "relationship_type", "resource_type_name", "restricted",
+}
+
+
+def stored_source_projection(source: Any, scrubber: Any) -> Any:
+    """Persisted source payload without embedded ``_included`` records.
+
+    ``_included`` can carry related password/contact records (with notes and
+    usernames) that the parent row's readers must not receive. Fingerprints and
+    presentation recovery never read it from storage.
+    """
+    if not isinstance(source, Mapping):
+        return scrubber(source)
+    return scrubber({key: value for key, value in source.items() if str(key) != "_included"})
+
+
+def relationship_source_projection(item: Any, scrubber: Any) -> Any:
+    """Keep only the identifiers provenance checks need; drop names, notes, and URLs."""
+    if not isinstance(item, Mapping):
+        return None
+    attrs = item.get("attributes") if isinstance(item.get("attributes"), Mapping) else {}
+    kept = {
+        str(key): value for key, value in attrs.items()
+        if str(key).replace("-", "_") in _RELATIONSHIP_RAW_ATTRIBUTES
+    }
+    projected: dict[str, Any] = {"id": item.get("id"), "attributes": kept}
+    if item.get("type") is not None:
+        projected["type"] = item.get("type")
+    return scrubber(projected)

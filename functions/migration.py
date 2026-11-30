@@ -29,6 +29,8 @@ from modules.migration_core import (
     migration_cursor_key,
     project_flexible_asset_traits,
     redact_named_fields,
+    relationship_source_projection,
+    stored_source_projection,
     reconciliation_finding_id,
     safe_file_name,
     source_is_unchanged,
@@ -1632,7 +1634,7 @@ def _domain_row(
         "source_system": "itglue",
         "source_id": resource_id(source),
         "source_updated_at": attr(attrs, "updated_at"),
-        "raw": scrub_secrets(source),
+        "raw": stored_source_projection(source, scrub_secrets),
     }
     if spec.name in {"document_folders", "password_folders"}:
         base.update(
@@ -1703,7 +1705,7 @@ def _domain_row(
             resource_id(source),
         )
         protected_source = redact_named_fields(source, secret_fields)
-        base["raw"] = scrub_secrets(protected_source)
+        base["raw"] = stored_source_projection(protected_source, scrub_secrets)
         base.update(
             is_enabled=not bool(attr(attrs, "archived", default=False)),
             flexible_asset_type_id=(
@@ -2121,7 +2123,7 @@ async def _store_related_items(
                     integration_mapping_cache,
                 ),
                 "relationship_type": attr(attrs, "relationship_type", default="related"),
-                "raw": scrub_secrets(item),
+                "raw": relationship_source_projection(item, scrub_secrets),
             },
         )
 
