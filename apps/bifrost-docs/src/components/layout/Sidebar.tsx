@@ -138,12 +138,12 @@ function NavItem({
           : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
       )}
     >
-      <span className={cn("flex items-center", isCollapsed ? "" : "gap-3")}>
-        <Icon className="h-4 w-4" />
-        {!isCollapsed && <span>{name}</span>}
+      <span className={cn("flex min-w-0 items-center", isCollapsed ? "" : "gap-3")}>
+        <Icon className="h-4 w-4 shrink-0" />
+        {!isCollapsed && <span className="truncate" title={name}>{name}</span>}
       </span>
       {!isCollapsed && count !== undefined && (
-        <Badge variant="secondary" className="tabular-nums" title={`${count.toLocaleString()} enabled records`}>
+        <Badge variant="secondary" className="shrink-0 tabular-nums" title={`${count.toLocaleString()} enabled records`}>
           {count.toLocaleString()}
         </Badge>
       )}

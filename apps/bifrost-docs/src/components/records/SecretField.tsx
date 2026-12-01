@@ -86,6 +86,30 @@ export function SecretField({ passwordId, hasPassword, hasTotp, itglueOtp = fals
   </div>;
 }
 
+/** List-row actions: copy the password or the current one-time code without opening the record. Both go through the audited reveal. */
+export function SecretCopyButtons({ passwordId, hasPassword, hasTotp }: { passwordId: string; hasPassword: boolean; hasTotp: boolean }) {
+  const reveal = useWorkflowMutation<{ password?: string; otp_code?: string }>(REVEAL_SECRET);
+  const [busy, setBusy] = useState<"" | "password" | "otp">("");
+  const [copied, setCopied] = useState<"" | "password" | "otp">("");
+  const [error, setError] = useState("");
+  useEffect(() => { if (!copied) return; const t = window.setTimeout(() => setCopied(""), 1500); return () => window.clearTimeout(t); }, [copied]);
+  async function copy(field: "password" | "otp") {
+    setBusy(field); setError("");
+    try {
+      const result = await reveal.mutate({ password_id: passwordId, field });
+      await copyThenClear((field === "otp" ? result?.otp_code : result?.password) ?? "");
+      setCopied(field);
+    } catch (failure) { setError(errorText(failure)); } finally { setBusy(""); }
+  }
+  if (!hasPassword && !hasTotp) return null;
+  const icon = (field: "password" | "otp") => busy === field ? <Loader2 className="spin" size={14} /> : copied === field ? <Check size={14} /> : field === "otp" ? <ShieldCheck size={14} /> : <Copy size={14} />;
+  return <span className="secret-copy" title={error || undefined}>
+    {hasPassword && <button type="button" className="secret-field__button" onClick={() => void copy("password")} disabled={busy !== ""} aria-label="Copy password" title="Copy password (clipboard clears after 30 seconds)">{icon("password")}</button>}
+    {hasTotp && <button type="button" className="secret-field__button" onClick={() => void copy("otp")} disabled={busy !== ""} aria-label="Copy one-time code" title="Copy one-time code">{icon("otp")}</button>}
+    {error && <span role="alert" className="secret-copy__error">Failed</span>}
+  </span>;
+}
+
 function SecretEditor({ passwordId, hasTotp, onClose, onSaved }: { passwordId: string; hasTotp: boolean; onClose: () => void; onSaved: () => void }) {
   const save = useWorkflowMutation(SET_SECRET);
   const [password, setPassword] = useState("");
