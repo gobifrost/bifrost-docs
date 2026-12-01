@@ -101,6 +101,10 @@ not implied by provider publication. Password values are stored only encrypted a
 never enter agent context, logs, or the knowledge index; people reveal them through
 the audited reveal workflow.
 
+Data another system owns is shown live, not imported. To surface it on an
+organization's home page, push a dashboard tile through `modules/dash_tiles.py` or
+the `docs_dash_tile_put` workflow; see [dashboard tiles](docs/DASH_TILES.md).
+
 ## Development
 
 The workspace intentionally contains no committed instance binding or credential.

@@ -1983,7 +1983,7 @@ tables:
   897a9ff0-4654-57f9-adb9-68625a288535:
     id: 897a9ff0-4654-57f9-adb9-68625a288535
     name: docs-dash-tiles
-    description: Organization dashboard tiles. Any workflow may write one per (organization, source_key); the app shows them on the organization home page and marks them stale after stale_after_hours.
+    description: Organization dashboard tiles, one per (organization, source_key). Write them only through modules/dash_tiles.py or the docs_dash_tile_put workflow (docs/DASH_TILES.md). The app shows them on the organization home page and marks them stale after stale_after_hours.
     schema:
       columns:
       - name: organization_id
@@ -2003,6 +2003,8 @@ tables:
       - name: message
         type: string
       - name: detail
+        type: string
+      - name: html
         type: string
       - name: link
         type: string

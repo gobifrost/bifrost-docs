@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useMemo, useState, type MouseEvent } from "react";
+import { Link, useNavigate } from "react-router-dom";
 import { AlertTriangle, ArrowRight, CheckCircle2, CircleDashed, Clock3, ExternalLink, Globe, History, Loader2, Network, OctagonAlert, RefreshCw, Search, ShieldCheck, ShieldAlert } from "lucide-react";
 import { invalidateTable, useWorkflowMutation } from "@/lib/data";
 import { BfAlert } from "@/components/bifrost/BfAlert";
@@ -10,6 +10,7 @@ import {
   signals, STATUS_LABEL, useDashTiles, useDnsChanges, useSiteCheck, useSiteChecks, WEB_LABEL, webLevel,
   type DashTile, type HealthStatus, type SiteCheck, type SiteTypeKey,
 } from "@/lib/siteHealth";
+import { sanitizeTileHtml } from "@/lib/tileHtml";
 import "./SiteHealth.css";
 
 const STATUS_ICON = { ok: CheckCircle2, warning: AlertTriangle, critical: OctagonAlert, unknown: CircleDashed } as const;
@@ -188,6 +189,23 @@ export function SiteHealthPanel({ typeKey, targetId, organizationId, canCheck }:
 }
 
 /** Status tiles any workflow can publish for an organization (docs-dash-tiles). */
+/** Sanitized author HTML for a tile. App-path links navigate inside the app. */
+function TileHtml({ html }: { html: string }) {
+  const navigate = useNavigate();
+  const [clean, setClean] = useState("");
+  useEffect(() => {
+    let active = true;
+    import("dompurify").then((module) => { if (active) setClean(sanitizeTileHtml(module.default, html)); }).catch(() => { if (active) setClean(""); });
+    return () => { active = false; };
+  }, [html]);
+  const onClick = (event: MouseEvent<HTMLDivElement>) => {
+    const href = (event.target as HTMLElement).closest("a")?.getAttribute("href") ?? "";
+    if (href.startsWith("/") && !event.metaKey && !event.ctrlKey && !event.shiftKey) { event.preventDefault(); navigate(href); }
+  };
+  if (!clean) return null;
+  return <div className="sh-tile__html" onClick={onClick} dangerouslySetInnerHTML={{ __html: clean }} />;
+}
+
 export function DashTiles({ organizationId }: { organizationId: string }) {
   const { data, loading } = useDashTiles(organizationId);
   if (loading || !data.length) return null;
@@ -196,13 +214,25 @@ export function DashTiles({ organizationId }: { organizationId: string }) {
       const stale = isStale(tile);
       const status: HealthStatus = stale ? "unknown" : tile.status;
       const Icon = STATUS_ICON[status];
-      const body = <>
-        <span className="sh-tile__top"><Icon size={16} aria-hidden="true" /><span className="sh-tile__title">{tile.title}</span>{tile.link ? <ArrowRight size={14} aria-hidden="true" className="sh-tile__arrow" /> : null}</span>
-        <span className="sh-tile__value">{tile.value}</span>
+      const internal = Boolean(tile.link?.startsWith("/"));
+      const external = Boolean(tile.link?.startsWith("https://"));
+      const top = <><Icon size={16} aria-hidden="true" /><span className="sh-tile__title">{tile.title}</span>{tile.link ? (external ? <ExternalLink size={14} aria-hidden="true" className="sh-tile__arrow" /> : <ArrowRight size={14} aria-hidden="true" className="sh-tile__arrow" />) : null}</>;
+      const meta = <span className="sh-tile__meta">{stale ? `Not updated since ${ago(tile.updated_at)}` : [tile.message !== tile.detail ? tile.detail : null, `Updated ${ago(tile.updated_at)}`].filter(Boolean).join(" · ")}</span>;
+      const text = <>
+        {tile.value ? <span className="sh-tile__value">{tile.value}</span> : null}
         {tile.message ? <span className="sh-tile__message">{tile.message}</span> : null}
-        <span className="sh-tile__meta">{stale ? `Not updated since ${ago(tile.updated_at)}` : [tile.message !== tile.detail ? tile.detail : null, `Updated ${ago(tile.updated_at)}`].filter(Boolean).join(" · ")}</span>
       </>;
-      return tile.link && tile.link.startsWith("/") ? <Link key={tile.id} to={tile.link} className="sh-tile" data-status={status}>{body}</Link> : <div key={tile.id} className="sh-tile" data-status={status}>{body}</div>;
+      if (tile.html) {
+        // Author HTML may hold its own links, so the tile is not one big link; the title is.
+        const heading = internal ? <Link to={tile.link!} className="sh-tile__top sh-tile__toplink">{top}</Link>
+          : external ? <a href={tile.link} target="_blank" rel="noopener noreferrer" className="sh-tile__top sh-tile__toplink">{top}</a>
+          : <span className="sh-tile__top">{top}</span>;
+        return <div key={tile.id} className="sh-tile sh-tile--html" data-status={status}>{heading}{text}<TileHtml html={tile.html} />{meta}</div>;
+      }
+      const body = <><span className="sh-tile__top">{top}</span>{text}{meta}</>;
+      if (internal) return <Link key={tile.id} to={tile.link!} className="sh-tile" data-status={status}>{body}</Link>;
+      if (external) return <a key={tile.id} href={tile.link} target="_blank" rel="noopener noreferrer" className="sh-tile" data-status={status}>{body}</a>;
+      return <div key={tile.id} className="sh-tile" data-status={status}>{body}</div>;
     })}
   </section>;
 }

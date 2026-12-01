@@ -10,7 +10,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
 from functions import site_monitor as sm
-from modules import docs_access
+from modules import dash_tiles, docs_access
 from modules import site_checks as sc
 
 from test_exports import FakeTables, _caller
@@ -177,6 +177,7 @@ def env(monkeypatch):
         "docs-site-checks": {"stale": {"organization_id": "org-a", "type_key": "domains", "target_id": "deleted"}},
     })
     monkeypatch.setattr(sm, "tables", store)
+    monkeypatch.setattr(dash_tiles, "tables", store)
     monkeypatch.setattr(sc, "now", lambda: NOW)
     calls = {"tls": [], "registration": [], "web": []}
     state = {"mx": "10 mx.one.com", "cert_days": 200, "reg_days": 400}

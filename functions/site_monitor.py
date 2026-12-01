@@ -22,12 +22,11 @@ import httpx
 
 from bifrost import UserError, context, tables, workflow
 
-from modules import docs_access
+from modules import dash_tiles, docs_access
 from modules import site_checks as sc
 
 CHECKS_TABLE = "docs-site-checks"
 CHANGES_TABLE = "docs-dns-changes"
-TILES_TABLE = "docs-dash-tiles"
 TARGETS = {"domains": "docs-domains", "ssl-certificates": "docs-ssl-certificates"}
 TILE_SOURCE = "docs.site-health"
 CONCURRENCY = 12
@@ -36,7 +35,6 @@ REGISTRATION_REFRESH = timedelta(days=7)
 REGISTRATION_SOON_DAYS = 60
 DNS_RECENT = timedelta(days=7)
 TILE_STALE_HOURS = 36
-_TILE_NAMESPACE = uuid.UUID("6f0f6a43-35a4-4c55-9d6b-5c3e2f1d0a11")
 
 
 def _data(row: Any) -> dict[str, Any]:
@@ -215,6 +213,7 @@ async def _store(target_id: str, row: dict[str, Any], changes: list[dict[str, An
 
 
 def tile_for(organization_id: str, checks: list[dict[str, Any]], at: datetime) -> dict[str, Any]:
+    """Fields for ``dash_tiles.put``."""
     domains = [c for c in checks if c.get("type_key") == "domains"]
     certs = [c for c in checks if c.get("type_key") == "ssl-certificates"]
     critical = [c for c in checks if c.get("status") == "critical"]
@@ -228,8 +227,6 @@ def tile_for(organization_id: str, checks: list[dict[str, Any]], at: datetime) -
     # The tile is readable by every Docs role, so it names only unrestricted records.
     focus = [c for c in (critical or warning) if not c.get("restricted")][:1]
     return {
-        "organization_id": organization_id,
-        "source_key": TILE_SOURCE,
         "type_key": "domains",
         "restricted": False,
         "title": "Domains & certificates",
@@ -238,14 +235,18 @@ def tile_for(organization_id: str, checks: list[dict[str, Any]], at: datetime) -
         "message": f"{focus[0].get('target_name')}: {focus[0].get('summary')}" if focus else ("Open the list for details" if attention else " · ".join(parts)),
         "detail": " · ".join(parts),
         "link": f"/org/{organization_id}/domains",
-        "updated_at": _iso(at),
+        "at": at,
         "stale_after_hours": TILE_STALE_HOURS,
         "sort": 10,
     }
 
 
 def tile_id(organization_id: str, source_key: str) -> str:
-    return str(uuid.uuid5(_TILE_NAMESPACE, f"{organization_id}:{source_key}"))
+    return dash_tiles.tile_id(organization_id, source_key)
+
+
+async def _put_tile(organization_id: str, checks: list[dict[str, Any]], at: datetime) -> None:
+    await dash_tiles.put(organization_id, TILE_SOURCE, **tile_for(organization_id, checks, at))
 
 
 @workflow(name="docs_site_checks_run", description="Check every domain and SSL certificate live (TLS, registration, DNS, website) and refresh the dashboard tiles. Runs daily.",
@@ -285,7 +286,7 @@ async def docs_site_checks_run(organization_id: str | None = None, force_registr
         if result:
             by_org.setdefault(str(result.get("organization_id")), []).append(result)
     for org_id, checks in by_org.items():
-        await tables.upsert(TILES_TABLE, tile_id(org_id, TILE_SOURCE), tile_for(org_id, checks, at))
+        await _put_tile(org_id, checks, at)
     statuses: dict[str, int] = {}
     for result in results:
         if result:
@@ -314,5 +315,5 @@ async def docs_site_check_now(type_key: str, target_id: str) -> dict[str, Any]:
         result, changes = await check_target(run, type_key, str(target_id), data, _data(previous_row) if previous_row else None, force_registration=True)
     await _store(str(target_id), result, changes, data, at)
     checks = [check for _, check in await _all(CHECKS_TABLE, {"organization_id": org_id})]
-    await tables.upsert(TILES_TABLE, tile_id(org_id, TILE_SOURCE), tile_for(org_id, checks, at))
+    await _put_tile(org_id, checks, at)
     return result

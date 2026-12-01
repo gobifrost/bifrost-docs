@@ -81,7 +81,7 @@
 
 /* ---------- org tiles */
 .sh-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 12px; }
-.sh-tile { position: relative; display: grid; gap: 4px; padding: 16px 18px; overflow: hidden; border: 1px solid color-mix(in srgb, var(--sh-tone) 28%, var(--bf-line)); border-radius: var(--bf-radius-feature); background: linear-gradient(135deg, var(--sh-soft), var(--bf-paper) 70%); color: var(--bf-ink); text-decoration: none; transition: border-color var(--bf-motion-feedback) var(--bf-ease-out), transform var(--bf-motion-feedback) var(--bf-ease-out); }
+.sh-tile { position: relative; display: grid; align-content: start; gap: 4px; padding: 16px 18px; overflow: hidden; border: 1px solid color-mix(in srgb, var(--sh-tone) 28%, var(--bf-line)); border-radius: var(--bf-radius-feature); background: linear-gradient(135deg, var(--sh-soft), var(--bf-paper) 70%); color: var(--bf-ink); text-decoration: none; transition: border-color var(--bf-motion-feedback) var(--bf-ease-out), transform var(--bf-motion-feedback) var(--bf-ease-out); }
 a.sh-tile:hover { border-color: var(--sh-tone); transform: translateY(-1px); }
 a.sh-tile:focus-visible { outline: 2px solid var(--bf-primary); outline-offset: 2px; }
 .sh-tile__top { display: flex; align-items: center; gap: 8px; color: var(--sh-tone); }
@@ -91,6 +91,22 @@ a.sh-tile:focus-visible { outline: 2px solid var(--bf-primary); outline-offset: 
 .sh-tile[data-status="warning"] .sh-tile__value, .sh-tile[data-status="critical"] .sh-tile__value { color: var(--sh-tone); }
 .sh-tile__message { overflow: hidden; font-size: 13px; text-overflow: ellipsis; white-space: nowrap; }
 .sh-tile__meta { color: var(--bf-muted); font-size: 12px; }
+.sh-tile__top.sh-tile__toplink { color: var(--sh-tone); text-decoration: none; }
+.sh-tile__toplink:hover .sh-tile__title { color: var(--bf-ink); text-decoration: underline; }
+.sh-tile__toplink:focus-visible { outline: 2px solid var(--bf-primary); outline-offset: 2px; border-radius: 4px; }
+/* Author HTML: contained (nothing draws outside the tile), scrolls past ~10 rows, sensible defaults for tables and lists. */
+.sh-tile__html { contain: layout paint; max-height: 260px; margin: 4px 0 2px; overflow: auto; color: var(--bf-ink); font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.sh-tile__html > :first-child { margin-top: 0; }
+.sh-tile__html > :last-child { margin-bottom: 0; }
+.sh-tile__html :is(p, ul, ol) { margin: 0 0 6px; }
+.sh-tile__html :is(ul, ol) { padding-left: 18px; }
+.sh-tile__html table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.sh-tile__html :is(th, td) { padding: 4px 6px; border-bottom: 1px solid var(--bf-line); text-align: left; vertical-align: top; }
+.sh-tile__html th { color: var(--bf-muted); font-size: 11.5px; font-weight: 600; }
+.sh-tile__html tr:last-child td { border-bottom: 0; }
+.sh-tile__html a { color: var(--bf-primary); }
+.sh-tile__html img, .sh-tile__html svg { max-width: 100%; height: auto; }
+.sh-tile__html code { padding: 1px 5px; border-radius: 4px; background: var(--bf-cool); font-family: var(--bf-font-mono); font-size: 12px; }
 
 /* ---------- table cell */
 

@@ -61,7 +61,7 @@ export type DnsChange = { id: string; detected_at: string; changes: Array<{ reco
 
 export type DashTile = {
   id: string; source_key: string; title: string; status: HealthStatus; value?: string; message?: string; detail?: string;
-  link?: string; updated_at?: string; stale_after_hours?: number; sort?: number;
+  html?: string; link?: string; updated_at?: string; stale_after_hours?: number; sort?: number;
 };
 
 const query = tables.query as unknown as TableQuery;

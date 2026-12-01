@@ -637,6 +637,30 @@ workflows:
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
     timeout_seconds: 120
 
+  4a7cf573-5fb1-57da-aaf5-83b780754b5e:
+    id: 4a7cf573-5fb1-57da-aaf5-83b780754b5e
+    name: docs_dash_tile_put
+    path: functions/dash.py
+    function_name: docs_dash_tile_put
+    type: workflow
+    description: "Create or replace one source's dashboard tile on an organization's home page."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 60
+
+  eca76d34-d9dd-515b-9c87-0530bb6d4861:
+    id: eca76d34-d9dd-515b-9c87-0530bb6d4861
+    name: docs_dash_tile_remove
+    path: functions/dash.py
+    function_name: docs_dash_tile_remove
+    type: workflow
+    description: "Remove one source's dashboard tile from an organization's home page."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 60
+
   3c7a22ed-9659-52d5-895e-0bdf97ef0b7d:
     id: 3c7a22ed-9659-52d5-895e-0bdf97ef0b7d
     name: docs_runbook_delete
