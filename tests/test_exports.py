@@ -44,6 +44,9 @@ class FakeTables:
         self.inserts.append((table, dict(data)))
         self.rows.setdefault(table, {})[id or f"auto-{len(self.inserts)}"] = dict(data)
 
+    async def upsert(self, table, row_id, data, **_):
+        self.rows.setdefault(table, {})[row_id] = json.loads(json.dumps(data))
+
     async def update(self, table, row_id, data, **_):
         self.rows[table][row_id].update(json.loads(json.dumps(data)))
 

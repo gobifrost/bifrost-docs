@@ -13,3 +13,17 @@ events:
         target_type: workflow
         workflow_id: b581698c-95a1-54df-aad1-9b7d209793f6
         is_active: true
+  65eb4ada-4dd2-5964-b450-161a5e9f75f1:
+    id: 65eb4ada-4dd2-5964-b450-161a5e9f75f1
+    name: Bifrost Docs daily domain and certificate checks
+    source_type: schedule
+    is_active: true
+    cron_expression: "23 5 * * *"
+    timezone: UTC
+    schedule_enabled: true
+    overlap_policy: skip
+    subscriptions:
+      - id: f569a091-1628-526f-8f3f-be99b844c6b1
+        target_type: workflow
+        workflow_id: e55bbcd3-458a-58e7-9768-b20e13618799
+        is_active: true

@@ -11,6 +11,28 @@ however it likes (Halo ticket, Teams, email).
 | Configuration warranty | `docs-configurations` | `warranty_expires_at` (also `purchased_at`, `installed_at`) |
 | Custom asset date fields | `docs-flexible-assets` | `traits.<field key>` (field definitions in `docs-flexible-asset-types.fields`) |
 
+## Live results (preferred)
+
+A daily workflow (`docs_site_checks_run`, 05:23 UTC) checks every domain and SSL
+certificate live and writes `docs-site-checks`, one row per record with the
+record's id. Prefer these columns: they come from the certificate the site
+actually serves and from the registry itself, not from imported dates.
+
+| Column | Meaning |
+|---|---|
+| `status` | `ok`, `warning`, `critical` or `unknown` (not reachable from Bifrost) |
+| `summary`, `findings` | The most urgent finding, and all of them |
+| `cert_expires_at`, `cert_trusted`, `cert_live` | Served certificate expiry and trust; `cert_live: false` means only the recorded certificate could be read |
+| `registration_expires_at`, `registrar`, `nameservers` | From the registry's RDAP server (refreshed weekly, daily within 60 days of expiry) |
+| `web_state`, `web_status`, `dns_changed_at` | Website reachability and the last meaningful DNS change |
+
+`docs-dns-changes` keeps each detected DNS change, and `docs-dash-tiles` holds the
+organization summary tile (any workflow may add its own tile with a different
+`source_key`). For example, `tables.query("docs-site-checks", where={"status": {"in_": ["warning", "critical"]}})`
+lists everything that needs attention.
+
+## Imported dates
+
 Every row has `organization_id`; skip `archived: true` rows (and `is_enabled: false`
 configurations), which are retired records.
 

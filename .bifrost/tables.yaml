@@ -1806,3 +1806,251 @@ tables:
       - delete
       when:
         user: is_platform_admin
+  53dc9cf5-4061-580e-9625-897420dbdfbb:
+    id: 53dc9cf5-4061-580e-9625-897420dbdfbb
+    name: docs-site-checks
+    description: Live check results for each domain and SSL certificate (TLS, registration, DNS, website). One row per record, same id. Written by the daily monitoring workflow.
+    schema:
+      columns:
+      - name: organization_id
+        type: string
+      - name: type_key
+        type: string
+      - name: target_id
+        type: string
+      - name: target_name
+        type: string
+      - name: host
+        type: string
+      - name: port
+        type: int
+      - name: restricted
+        type: bool
+      - name: status
+        type: string
+      - name: summary
+        type: string
+      - name: findings
+        type: json
+      - name: checked_at
+        type: datetime
+      - name: tls
+        type: json
+      - name: cert_expires_at
+        type: datetime
+      - name: cert_issuer
+        type: string
+      - name: cert_trusted
+        type: bool
+      - name: cert_hostname_match
+        type: bool
+      - name: cert_live
+        type: bool
+      - name: registration
+        type: json
+      - name: registration_checked_at
+        type: datetime
+      - name: registration_expires_at
+        type: datetime
+      - name: registrar
+        type: string
+      - name: nameservers
+        type: json
+      - name: dns
+        type: json
+      - name: dns_errors
+        type: json
+      - name: dns_checked_at
+        type: datetime
+      - name: dns_fingerprint
+        type: string
+      - name: dns_changed_at
+        type: datetime
+      - name: web
+        type: json
+      - name: web_state
+        type: string
+      - name: web_status
+        type: int
+      - name: web_title
+        type: string
+      - name: web_final_url
+        type: string
+    policies:
+    - actions:
+      - read
+      - create
+      - update
+      - delete
+      description: Platform administrators may recover and administer Bifrost Docs data.
+      name: platform_admin_bypass
+      when:
+        user: is_platform_admin
+    - actions:
+      - read
+      description: Readable wherever the record it describes is readable. Restricted rows are Docs-administrator only; customer users need the matching type grant. Written only by the monitoring workflows.
+      name: docs_tenant_read_like_target
+      when:
+        and:
+        - or:
+          - args:
+            - Bifrost Docs Reader
+            call: has_role
+          - args:
+            - Bifrost Docs Editor
+            call: has_role
+          - args:
+            - Bifrost Docs Administrator
+            call: has_role
+        - or:
+          - user: is_provider_org
+          - and:
+            - eq:
+              - row: organization_id
+              - user: organization_id
+            - in:
+              - row: type_key
+              - claims: docs_allowed_types
+        - or:
+          - eq:
+            - row: restricted
+            - false
+          - args:
+            - Bifrost Docs Administrator
+            call: has_role
+  6652b709-0da9-5549-b622-0718f3d9080b:
+    id: 6652b709-0da9-5549-b622-0718f3d9080b
+    name: docs-dns-changes
+    description: DNS record changes detected by the daily domain check, one row per detection.
+    schema:
+      columns:
+      - name: organization_id
+        type: string
+      - name: type_key
+        type: string
+      - name: restricted
+        type: bool
+      - name: domain_id
+        type: string
+      - name: domain_name
+        type: string
+      - name: detected_at
+        type: datetime
+      - name: changes
+        type: json
+    policies:
+    - actions:
+      - read
+      - create
+      - update
+      - delete
+      description: Platform administrators may recover and administer Bifrost Docs data.
+      name: platform_admin_bypass
+      when:
+        user: is_platform_admin
+    - actions:
+      - read
+      description: Readable wherever the record it describes is readable. Restricted rows are Docs-administrator only; customer users need the matching type grant. Written only by the monitoring workflows.
+      name: docs_tenant_read_like_target
+      when:
+        and:
+        - or:
+          - args:
+            - Bifrost Docs Reader
+            call: has_role
+          - args:
+            - Bifrost Docs Editor
+            call: has_role
+          - args:
+            - Bifrost Docs Administrator
+            call: has_role
+        - or:
+          - user: is_provider_org
+          - and:
+            - eq:
+              - row: organization_id
+              - user: organization_id
+            - in:
+              - row: type_key
+              - claims: docs_allowed_types
+        - or:
+          - eq:
+            - row: restricted
+            - false
+          - args:
+            - Bifrost Docs Administrator
+            call: has_role
+  897a9ff0-4654-57f9-adb9-68625a288535:
+    id: 897a9ff0-4654-57f9-adb9-68625a288535
+    name: docs-dash-tiles
+    description: Organization dashboard tiles. Any workflow may write one per (organization, source_key); the app shows them on the organization home page and marks them stale after stale_after_hours.
+    schema:
+      columns:
+      - name: organization_id
+        type: string
+      - name: source_key
+        type: string
+      - name: type_key
+        type: string
+      - name: restricted
+        type: bool
+      - name: title
+        type: string
+      - name: status
+        type: string
+      - name: value
+        type: string
+      - name: message
+        type: string
+      - name: detail
+        type: string
+      - name: link
+        type: string
+      - name: updated_at
+        type: datetime
+      - name: stale_after_hours
+        type: int
+      - name: sort
+        type: int
+    policies:
+    - actions:
+      - read
+      - create
+      - update
+      - delete
+      description: Platform administrators may recover and administer Bifrost Docs data.
+      name: platform_admin_bypass
+      when:
+        user: is_platform_admin
+    - actions:
+      - read
+      description: Readable wherever the record it describes is readable. Restricted rows are Docs-administrator only; customer users need the matching type grant. Written only by the monitoring workflows.
+      name: docs_tenant_read_like_target
+      when:
+        and:
+        - or:
+          - args:
+            - Bifrost Docs Reader
+            call: has_role
+          - args:
+            - Bifrost Docs Editor
+            call: has_role
+          - args:
+            - Bifrost Docs Administrator
+            call: has_role
+        - or:
+          - user: is_provider_org
+          - and:
+            - eq:
+              - row: organization_id
+              - user: organization_id
+            - in:
+              - row: type_key
+              - claims: docs_allowed_types
+        - or:
+          - eq:
+            - row: restricted
+            - false
+          - args:
+            - Bifrost Docs Administrator
+            call: has_role

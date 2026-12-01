@@ -613,6 +613,30 @@ workflows:
     role_names: ["Bifrost Docs Administrator"]
     timeout_seconds: 600
 
+  e55bbcd3-458a-58e7-9768-b20e13618799:
+    id: e55bbcd3-458a-58e7-9768-b20e13618799
+    name: docs_site_checks_run
+    path: functions/site_monitor.py
+    function_name: docs_site_checks_run
+    type: workflow
+    description: "Check every domain and SSL certificate live (TLS, registration, DNS, website) and refresh the dashboard tiles. Runs daily."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+
+  4c551717-5a8f-58f5-ab10-d58477f66d70:
+    id: 4c551717-5a8f-58f5-ab10-d58477f66d70
+    name: docs_site_check_now
+    path: functions/site_monitor.py
+    function_name: docs_site_check_now
+    type: workflow
+    description: "Re-check one domain or SSL certificate live and return the result."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 120
+
   3c7a22ed-9659-52d5-895e-0bdf97ef0b7d:
     id: 3c7a22ed-9659-52d5-895e-0bdf97ef0b7d
     name: docs_runbook_delete

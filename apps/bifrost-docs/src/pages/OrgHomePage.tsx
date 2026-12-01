@@ -10,6 +10,7 @@ import { trackRecentRecord, useRecentRecords } from "@/components/layout/recentR
 import { relativeTime } from "@/components/wiki/DocumentReader";
 import { enabledRecordWhere } from "@/lib/catalog";
 import { canSeeType, useMyAccess } from "@/lib/docs-settings";
+import { DashTiles } from "@/components/site/SiteHealth";
 import "./HomePages.css";
 
 type Tile = { kind: string; route: string; label: string; icon: LucideIcon; table: string; where: Record<string, unknown> };
@@ -74,6 +75,7 @@ export function OrgHomePage() {
       <button type="button" className="home-search" onClick={openCatalogSearch}><Search size={16} aria-hidden="true" /><span>Search this organization…</span><kbd>⌘K</kbd></button>
       <Link to={`${base}/runbook`} className="home-hero__action"><Printer size={15} aria-hidden="true" />Print runbook</Link>
     </header>
+    <DashTiles organizationId={organizationId} />
     <nav className="home-tiles" aria-label="Record types">
       {TILES.filter(tile => canSeeType(access, tile.kind) || (tile.kind === "flexible-assets" && !access.allTypes && [...access.types].some(key => key.length === 36))).map(tile => { const count = overview.counts[tile.kind]; return <Link key={tile.kind} to={`${base}/${tile.route}`} className="home-tile">
         <span className="home-tile__icon"><tile.icon size={18} aria-hidden="true" /></span>
