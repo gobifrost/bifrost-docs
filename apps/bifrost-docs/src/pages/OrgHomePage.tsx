@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, Clock3, FileText, History, KeyRound, Layers, MapPin, Search, Server, type LucideIcon, Globe, ShieldCheck } from "lucide-react";
+import { ArrowRight, Clock3, FileText, History, KeyRound, Layers, MapPin, Search, Server, type LucideIcon, Globe, ShieldCheck, Printer } from "lucide-react";
 import { tables } from "@/lib/data";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
@@ -72,6 +72,7 @@ export function OrgHomePage() {
     <header className="home-hero">
       <div><p className="home-hero__kicker">Organization</p><h1>{selected.name}</h1></div>
       <button type="button" className="home-search" onClick={openCatalogSearch}><Search size={16} aria-hidden="true" /><span>Search this organization…</span><kbd>⌘K</kbd></button>
+      <Link to={`${base}/runbook`} className="home-hero__action"><Printer size={15} aria-hidden="true" />Print runbook</Link>
     </header>
     <nav className="home-tiles" aria-label="Record types">
       {TILES.filter(tile => canSeeType(access, tile.kind) || (tile.kind === "flexible-assets" && !access.allTypes && [...access.types].some(key => key.length === 36))).map(tile => { const count = overview.counts[tile.kind]; return <Link key={tile.kind} to={`${base}/${tile.route}`} className="home-tile">

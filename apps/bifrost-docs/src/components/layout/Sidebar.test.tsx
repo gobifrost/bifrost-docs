@@ -259,7 +259,7 @@ describe("Sidebar realtime data", () => {
     try {
       render(<MemoryRouter><Sidebar isMobileMenuOpen={false} setIsMobileMenuOpen={vi.fn()} onSearchClick={vi.fn()} /></MemoryRouter>);
       await screen.findByRole("link", { name: "Endpoints" });
-      for (const name of ["Administration", "Data operations", "Configuration taxonomy", "Settings"]) expect(screen.queryByText(name)).not.toBeInTheDocument();
+      for (const name of ["Administration", "Data operations", "Configuration taxonomy", "Settings", "Runbook", "Audit Trail", "Exports"]) expect(screen.queryByText(name)).not.toBeInTheDocument();
     } finally { Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia }); }
   });
 });
