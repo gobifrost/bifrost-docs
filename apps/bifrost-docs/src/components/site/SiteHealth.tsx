@@ -7,7 +7,7 @@ import { BfButton } from "@/components/bifrost/BfButton";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   ago, CERT_LEVELS, compareChecks, daysPhrase, daysUntil, expiryLevel, isStale, REGISTRATION_LEVELS, shortDate, SITE_CHECK_NOW, SITE_CHECKS_TABLE,
-  STATUS_LABEL, useDashTiles, useDnsChanges, useSiteCheck, useSiteChecks, WEB_LABEL, webLevel,
+  signals, STATUS_LABEL, useDashTiles, useDnsChanges, useSiteCheck, useSiteChecks, WEB_LABEL, webLevel,
   type DashTile, type HealthStatus, type SiteCheck, type SiteTypeKey,
 } from "@/lib/siteHealth";
 import "./SiteHealth.css";
@@ -19,39 +19,12 @@ export function HealthBadge({ status, label }: { status: HealthStatus; label?: s
   return <span className="sh-badge" data-status={status}><Icon size={13} aria-hidden="true" />{label ?? STATUS_LABEL[status]}</span>;
 }
 
-function Metric({ label, value, sub, status }: { label: string; value: React.ReactNode; sub?: React.ReactNode; status: HealthStatus }) {
-  return <div className="sh-metric" data-status={status}>
-    <span className="sh-metric__label">{label}</span>
-    <span className="sh-metric__value">{value}</span>
-    {sub ? <span className="sh-metric__sub">{sub}</span> : null}
-  </div>;
-}
-
-function daysValue(days: number | null) {
-  if (days === null) return "—";
-  if (days < 0) return "Expired";
-  return <>{days.toLocaleString()}<small>d</small></>;
-}
-
-function certMetric(check: SiteCheck) {
-  const days = daysUntil(check.cert_expires_at);
-  const label = check.cert_live === false && check.cert_expires_at ? "Cert (recorded)" : "Certificate";
-  if (!check.cert_expires_at) return <Metric label="Certificate" value="—" sub={check.type_key === "domains" && check.web_state === "no_site" ? "No website" : "Not checked"} status="unknown" />;
-  const trusted = check.cert_trusted === false ? "Untrusted" : check.cert_issuer ?? undefined;
-  return <Metric label={label} value={daysValue(days)} sub={trusted} status={check.cert_trusted === false ? "warning" : expiryLevel(days, ...CERT_LEVELS)} />;
-}
-
-function registrationMetric(check: SiteCheck) {
-  const registration = check.registration;
-  if (registration?.registered === false) return <Metric label="Registration" value="None" sub="Not registered" status="warning" />;
-  if (!check.registration_expires_at) return <Metric label="Registration" value="—" sub={registration?.error ?? "Not checked"} status="unknown" />;
-  const days = daysUntil(check.registration_expires_at);
-  return <Metric label="Renews" value={shortDate(check.registration_expires_at).replace(/,? \d{4}$/, "")} sub={`${new Date(String(check.registration_expires_at)).getFullYear()} · ${check.registrar ?? "Registrar unknown"}`} status={expiryLevel(days, ...REGISTRATION_LEVELS)} />;
-}
-
-function webMetric(check: SiteCheck) {
-  const state = check.web_state ?? "no_site";
-  return <Metric label="Website" value={state === "no_site" ? "None" : check.web_status ? String(check.web_status) : "—"} sub={WEB_LABEL[state]} status={webLevel(state)} />;
+export function Signals({ check, compact = false }: { check: SiteCheck; compact?: boolean }) {
+  return <span className={`sh-signals${compact ? " sh-signals--compact" : ""}`}>
+    {signals(check).map((signal) => <span key={signal.key} className="sh-signal" data-status={signal.status} title={signal.detail}>
+      <span className="sh-signal__label">{signal.label}</span><span className="sh-signal__value">{signal.value}</span>
+    </span>)}
+  </span>;
 }
 
 function hostLabel(check: SiteCheck) {
@@ -62,22 +35,13 @@ function hostLabel(check: SiteCheck) {
 function SiteCard({ check, href, organizationName }: { check: SiteCheck; href: string; organizationName?: string }) {
   const domain = check.type_key === "domains";
   const title = check.target_name || check.host || "Unnamed";
-  const recent = daysUntil(check.dns_changed_at);
-  const dnsRecent = recent !== null && recent >= -7;
-  return <Link to={href} className="sh-card" data-status={check.status}>
-    <span className="sh-card__head">
-      <span className="sh-card__icon" aria-hidden="true">{domain ? <Globe size={16} /> : <ShieldCheck size={16} />}</span>
-      <span className="sh-card__names">
-        <span className="sh-card__name">{title}</span>
-        <span className="sh-card__sub">{organizationName ? `${organizationName} · ` : ""}{domain ? (check.web_title || (check.web_state === "no_site" ? "No website" : hostLabel(check))) : (hostLabel(check) ?? "No hostname")}</span>
-      </span>
-      <HealthBadge status={check.status} />
+  const sub = domain ? (check.web_title || hostLabel(check)) : (hostLabel(check) ?? "No hostname");
+  return <Link to={href} className="sh-card" data-status={check.status} title={check.status === "ok" ? undefined : check.summary}>
+    <span className="sh-card__names">
+      <span className="sh-card__name">{title}</span>
+      <span className="sh-card__sub">{[organizationName, sub].filter(Boolean).join(" · ") || "\u00a0"}</span>
     </span>
-    <span className="sh-card__metrics">{certMetric(check)}{domain ? registrationMetric(check) : null}{domain ? webMetric(check) : null}</span>
-    <span className="sh-card__foot">
-      {check.status !== "ok" && check.summary ? <span className="sh-card__summary">{check.summary}</span> : <span className="sh-card__summary sh-card__summary--muted">Checked {ago(check.checked_at)}</span>}
-      {dnsRecent ? <span className="sh-pill"><History size={12} aria-hidden="true" />DNS changed {ago(check.dns_changed_at)}</span> : null}
-    </span>
+    <Signals check={check} />
   </Link>;
 }
 
@@ -88,36 +52,37 @@ export function SiteHealthBoard({ typeKey, organizationId, search, hrefFor, orga
   typeKey: SiteTypeKey; organizationId: string; search: string; hrefFor: (check: SiteCheck) => string; organizationNames?: Map<string, string>;
 }) {
   const { data, loading, error } = useSiteChecks(typeKey, organizationId);
-  const [filter, setFilter] = useState<Filter>("all");
+  const [filter, setFilter] = useState<Filter>("attention");
   const counts = useMemo(() => ({
     attention: data.filter((check) => check.status === "critical" || check.status === "warning").length,
     ok: data.filter((check) => check.status === "ok").length,
     unknown: data.filter((check) => check.status === "unknown").length,
   }), [data]);
+  const effectiveFilter: Filter = filter === "attention" && !counts.attention ? "all" : filter;
   const visible = useMemo(() => {
     const needle = search.trim().toLowerCase();
     return data
-      .filter((check) => filter === "all" || (filter === "attention" ? check.status === "critical" || check.status === "warning" : check.status === filter))
+      .filter((check) => effectiveFilter === "all" || (effectiveFilter === "attention" ? check.status === "critical" || check.status === "warning" : check.status === effectiveFilter))
       .filter((check) => !needle || [check.target_name, check.host, check.web_title, check.registrar, check.cert_issuer].some((value) => String(value ?? "").toLowerCase().includes(needle)))
       .sort(compareChecks);
-  }, [data, filter, search]);
+  }, [data, effectiveFilter, search]);
   const noun = typeKey === "domains" ? "domains" : "certificates";
   if (loading) return <div className="sh-board"><div className="sh-grid">{Array.from({ length: 6 }, (_, i) => <Skeleton key={i} className="h-44" />)}</div></div>;
   if (error) return <BfAlert tone="danger" title="Health checks could not load">{error}</BfAlert>;
   if (!data.length) return <div className="sh-empty"><CircleDashed size={20} aria-hidden="true" /><p>No live checks yet. {noun === "domains" ? "Domains" : "Certificates"} are checked every morning; new records appear after the next run.</p></div>;
   const lastRun = data.reduce((latest, check) => (check.checked_at && check.checked_at > latest ? check.checked_at : latest), "");
   const segments: Array<{ key: Filter; label: string; count: number; status?: HealthStatus }> = [
-    { key: "all", label: `All ${noun}`, count: data.length },
-    { key: "attention", label: "Needs attention", count: counts.attention, status: counts.attention ? "warning" : "ok" },
-    { key: "ok", label: "Healthy", count: counts.ok, status: "ok" },
-    { key: "unknown", label: "Not checkable", count: counts.unknown, status: "unknown" },
+    { key: "all", label: "All", count: data.length },
+    { key: "attention", label: "Needs attention", count: counts.attention, status: counts.attention ? "warning" : undefined },
+    { key: "ok", label: "Healthy", count: counts.ok },
+    { key: "unknown", label: "Not checkable", count: counts.unknown },
   ];
   return <div className="sh-board">
     <div className="sh-summary" role="group" aria-label="Filter by health">
-      {segments.map((segment) => <button key={segment.key} type="button" className="sh-segment" data-status={segment.status} aria-pressed={filter === segment.key} onClick={() => setFilter(segment.key)}>
-        <span className="sh-segment__count">{segment.count.toLocaleString()}</span><span className="sh-segment__label">{segment.label}</span>
+      {segments.map((segment) => <button key={segment.key} type="button" className="sh-chip" data-status={segment.status} aria-pressed={effectiveFilter === segment.key} onClick={() => setFilter(segment.key)}>
+        {segment.label}<span className="sh-chip__count">{segment.count.toLocaleString()}</span>
       </button>)}
-      <span className="sh-summary__meta"><Clock3 size={13} aria-hidden="true" />Last checked {ago(lastRun)}</span>
+      <span className="sh-summary__meta"><Clock3 size={13} aria-hidden="true" />Checked {ago(lastRun)}</span>
     </div>
     {visible.length ? <div className="sh-grid">{visible.map((check) => <SiteCard key={check.id} check={check} href={hrefFor(check)} organizationName={organizationId ? undefined : organizationNames?.get(check.organization_id)} />)}</div>
       : <div className="sh-empty"><Search size={18} aria-hidden="true" /><p>No {noun} match this filter.</p></div>}
@@ -167,18 +132,16 @@ export function SiteHealthPanel({ typeKey, targetId, organizationId, canCheck }:
   const certDays = daysUntil(check.cert_expires_at);
   const regDays = daysUntil(check.registration_expires_at);
   const HeroIcon = STATUS_ICON[check.status];
-  const problems = (check.findings ?? []).filter((finding) => finding.level !== "ok");
-  const notes = (check.findings ?? []).filter((finding) => finding.level === "ok");
   const finalUrl = safeHttpUrl(check.web_final_url);
   const dnsTypes = DNS_ORDER.filter((type) => (check.dns?.[type] ?? []).length);
   return <div className="sh-panel">
     <div className="sh-hero" data-status={check.status}>
-      <HeroIcon size={22} aria-hidden="true" />
-      <div><strong>{check.status === "ok" ? "Healthy" : check.summary}</strong><p>Checked live {ago(check.checked_at)}{check.host ? <> · <span className="sh-mono">{hostLabel(check)}</span></> : null}</p></div>
+      <HeroIcon size={20} aria-hidden="true" />
+      <div><strong>{STATUS_LABEL[check.status]}</strong><p>Checked {ago(check.checked_at)}{check.host ? <> · <span className="sh-mono">{hostLabel(check)}</span></> : null}</p></div>
+      <Signals check={check} />
       {action}
     </div>
     {failure && <BfAlert tone="danger" title="Check failed">{failure}</BfAlert>}
-    {problems.length > 1 || notes.length ? <ul className="sh-findings">{[...problems, ...notes].map((finding, index) => { const Icon = STATUS_ICON[finding.level]; return <li key={index} data-status={finding.level}><Icon size={14} aria-hidden="true" />{finding.text}</li>; })}</ul> : null}
     <div className="sh-sections">
       <Section title="Certificate" icon={check.cert_trusted === false ? ShieldAlert : ShieldCheck} status={tls?.reachable ? (check.cert_trusted === false || tls.hostname_match === false ? "warning" : expiryLevel(certDays, ...CERT_LEVELS)) : check.cert_expires_at ? expiryLevel(certDays, ...CERT_LEVELS) : "unknown"}>
         {tls?.reachable ? <>
@@ -247,5 +210,5 @@ export function DashTiles({ organizationId }: { organizationId: string }) {
 /** Compact health cell for table views. */
 export function HealthCell({ check }: { check: SiteCheck | undefined }) {
   if (!check) return <span className="sh-dim">Not checked</span>;
-  return <span className="sh-cell" title={check.summary}><HealthBadge status={check.status} />{check.status !== "ok" && check.summary ? <span className="sh-cell__text">{check.summary}</span> : null}</span>;
+  return <Signals check={check} compact />;
 }

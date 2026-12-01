@@ -303,11 +303,11 @@ def test_unreachable_certificates_fall_back_to_the_recorded_certificate(env):
         checks.check_tls = original
     row = env.tables.rows["docs-site-checks"]["c-2"]
     assert row["host"] == "fw.example.com" and row["cert_live"] is False
-    assert row["status"] == "critical" and row["summary"] == "Recorded certificate expires in 4 days (not checkable live)"
+    assert row["status"] == "critical" and row["summary"] == "Stored certificate expires in 4 days"
 
 
 def test_no_hostname_and_no_pem_stays_unknown_but_uses_recorded_date(env):
     env.tables.rows["docs-ssl-certificates"]["c-3"] = {"organization_id": "org-a", "name": "Old VPN cert", "valid_until": (NOW + timedelta(days=300)).isoformat()}
     asyncio.run(sm.docs_site_checks_run())
     row = env.tables.rows["docs-site-checks"]["c-3"]
-    assert row["host"] is None and row["status"] == "ok" and row["summary"].startswith("Checked from the recorded expiry")
+    assert row["host"] is None and row["status"] == "ok" and row["summary"] == "Healthy"

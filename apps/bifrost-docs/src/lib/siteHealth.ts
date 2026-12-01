@@ -188,3 +188,57 @@ export function isStale(tile: Pick<DashTile, "updated_at" | "stale_after_hours">
   const at = new Date(tile.updated_at).valueOf();
   return Number.isNaN(at) || now - at > (tile.stale_after_hours ?? 36) * 3_600_000;
 }
+
+// ------------------------------------------------------------------ signals
+
+export type SignalStatus = HealthStatus | "info";
+export type Signal = { key: "cert" | "domain" | "web" | "dns"; label: string; value: string; status: SignalStatus; detail: string };
+
+function monthYear(value: unknown): string {
+  if (typeof value !== "string" || !value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.valueOf()) ? "—" : new Intl.DateTimeFormat(undefined, { month: "short", year: "numeric" }).format(date);
+}
+
+/** One short, coloured badge per thing we track. The words live in `detail` (a tooltip), not on the card. */
+export function signals(check: SiteCheck, now = Date.now()): Signal[] {
+  const out: Signal[] = [];
+  const tls = check.tls ?? {};
+  const certDays = daysUntil(check.cert_expires_at, now);
+  if (tls.reachable) {
+    const trustProblem = check.cert_trusted === false ? `Not trusted: ${tls.trust_error ?? "verification failed"}` : tls.hostname_match === false ? "Does not cover this hostname" : "";
+    out.push({
+      key: "cert", label: "Cert",
+      value: certDays === null ? "—" : certDays < 0 ? "Expired" : `${certDays}d`,
+      status: trustProblem ? worstOf("warning", expiryLevel(certDays, ...CERT_LEVELS)) : expiryLevel(certDays, ...CERT_LEVELS),
+      detail: [trustProblem, check.cert_expires_at ? `Expires ${shortDate(check.cert_expires_at)}` : "", tls.issuer ?? ""].filter(Boolean).join(" · "),
+    });
+  } else if (check.cert_expires_at) {
+    out.push({ key: "cert", label: "Cert", value: certDays !== null && certDays < 0 ? "Expired" : `${certDays}d`, status: certDays !== null && certDays < 0 ? "warning" : expiryLevel(certDays, ...CERT_LEVELS), detail: `Stored certificate, not reachable live · expires ${shortDate(check.cert_expires_at)}` });
+  } else if (check.type_key === "ssl-certificates" || check.web_state !== "no_site") {
+    out.push({ key: "cert", label: "Cert", value: "—", status: "unknown", detail: tls.error ?? "Not checked" });
+  }
+  if (check.type_key === "domains") {
+    const registration = check.registration ?? {};
+    const regDays = daysUntil(check.registration_expires_at, now);
+    if (registration.registered === false) out.push({ key: "domain", label: "Domain", value: "Lapsed", status: "warning", detail: "Not registered. Archive the record if it is no longer used." });
+    else if (check.registration_expires_at) out.push({ key: "domain", label: "Renews", value: monthYear(check.registration_expires_at), status: expiryLevel(regDays, ...REGISTRATION_LEVELS), detail: `${shortDate(check.registration_expires_at)}${check.registrar ? ` · ${check.registrar}` : ""}` });
+    else out.push({ key: "domain", label: "Renews", value: "—", status: "unknown", detail: registration.error ?? "Not checked" });
+    const state = check.web_state ?? "no_site";
+    const httpOnly = (state === "up" || state === "restricted") && String(check.web_final_url ?? "").startsWith("http://");
+    out.push({
+      key: "web", label: "Web",
+      value: state === "no_site" ? "None" : state === "down" ? "Down" : httpOnly ? "HTTP" : check.web_status ? String(check.web_status) : "—",
+      status: httpOnly ? "warning" : state === "no_site" ? "unknown" : webLevel(state),
+      detail: httpOnly ? "Served without HTTPS" : [WEB_LABEL[state], check.web_title ?? ""].filter(Boolean).join(" · "),
+    });
+    const changed = daysUntil(check.dns_changed_at, now);
+    if (changed !== null && changed >= -7) out.push({ key: "dns", label: "DNS", value: "Changed", status: "info", detail: `DNS changed ${ago(check.dns_changed_at, now)}` });
+  }
+  return out;
+}
+
+function worstOf(a: HealthStatus, b: HealthStatus): HealthStatus {
+  const order: HealthStatus[] = ["ok", "unknown", "warning", "critical"];
+  return order.indexOf(a) >= order.indexOf(b) ? a : b;
+}

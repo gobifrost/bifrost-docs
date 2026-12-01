@@ -128,7 +128,7 @@ async def check_target(run: Run, type_key: str, target_id: str, data: dict[str, 
         expiry = recorded_expiry(data) if type_key == "ssl-certificates" else None
         status, findings = sc.assess({"reachable": False, "error": "No checkable hostname on this record"}, None, None, at=at, recorded_expiry=expiry)
         problems = [item for item in findings if item["level"] in {"warning", "critical"}]
-        summary = problems[0]["text"] if problems else findings[0]["text"]
+        summary = problems[0]["text"] if problems else ("Healthy" if status == "ok" else findings[0]["text"])
         return {**base, "host": None, "status": status, "summary": summary, "findings": findings, "cert_expires_at": expiry}, []
     host, port = parsed
     tls = registration = web = None
@@ -174,7 +174,7 @@ async def check_target(run: Run, type_key: str, target_id: str, data: dict[str, 
     status, findings = sc.assess(tls, registration if type_key == "domains" else None, web, recent, at, recorded_expiry=expiry)
     problems = [item for item in findings if item["level"] in {"warning", "critical"}]
     live = bool((tls or {}).get("reachable")) or type_key == "domains"
-    summary = problems[0]["text"] if problems else ("Not reachable from Bifrost" if status == "unknown" else "Healthy" if live else "Healthy (recorded expiry; not reachable live)")
+    summary = problems[0]["text"] if problems else ("Not reachable from Bifrost" if status == "unknown" else "Healthy")
     row = {
         **base,
         "host": host, "port": port, "status": status, "summary": summary, "findings": findings,

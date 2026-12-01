@@ -35,3 +35,24 @@ describe("site health helpers", () => {
     expect(ago(undefined, now)).toBe("never");
   });
 });
+
+import { signals } from "./siteHealth";
+
+describe("signals", () => {
+  it("gives one short badge per tracked thing", () => {
+    const list = signals(check({
+      tls: { reachable: true, trusted: false, trust_error: "Hostname mismatch" }, cert_trusted: false, cert_expires_at: "2027-03-01T00:00:00Z",
+      registration: { verified: true, registered: true }, registration_expires_at: "2026-12-08T00:00:00Z", registrar: "NameCheap",
+      web_state: "up", web_status: 200, web_final_url: "https://example.com/", dns_changed_at: "2026-11-30T12:00:00Z",
+    }), now);
+    expect(list.map((item) => [item.key, item.value, item.status])).toEqual([
+      ["cert", "89d", "warning"], ["domain", expect.any(String), "critical"], ["web", "200", "ok"], ["dns", "Changed", "info"],
+    ]);
+    expect(list[0].detail).toContain("Not trusted: Hostname mismatch");
+  });
+  it("marks lapsed domains and plain-HTTP sites", () => {
+    const list = signals(check({ registration: { verified: true, registered: false }, web_state: "up", web_status: 200, web_final_url: "http://example.com/" }), now);
+    expect(list.find((item) => item.key === "domain")).toMatchObject({ value: "Lapsed", status: "warning" });
+    expect(list.find((item) => item.key === "web")).toMatchObject({ value: "HTTP", status: "warning" });
+  });
+});

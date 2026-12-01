@@ -477,13 +477,13 @@ def assess(tls: dict[str, Any] | None, registration: dict[str, Any] | None, web:
                 add("unknown", tls.get("error") or "Certificate could not be checked")
             elif left < 0:
                 # Only the stored copy can be checked; it is far likelier to be an outdated record than a live outage.
-                add("warning", f"Recorded certificate expired {-left} day{'s' if left != -1 else ''} ago; update or archive this record")
+                add("warning", "Stored certificate expired")
             elif left <= CERT_CRIT_DAYS:
-                add("critical", f"Recorded certificate expires in {left} day{'s' if left != 1 else ''} (not checkable live)")
+                add("critical", f"Stored certificate expires in {left} day{'s' if left != 1 else ''}")
             elif left <= CERT_WARN_DAYS:
-                add("warning", f"Recorded certificate expires in {left} days (not checkable live)")
+                add("warning", f"Stored certificate expires in {left} days")
             else:
-                add("ok", "Checked from the recorded expiry date; not reachable live")
+                add("ok", "Stored certificate only; not reachable live")
         else:
             left = days_until(tls.get("not_after"), at)
             if left is not None and left < 0:
@@ -493,9 +493,9 @@ def assess(tls: dict[str, Any] | None, registration: dict[str, Any] | None, web:
             elif left is not None and left <= CERT_WARN_DAYS:
                 add("warning", f"Certificate expires in {left} days")
             if tls.get("trusted") is False:
-                add("warning", f"Certificate is not trusted ({tls.get('trust_error') or 'verification failed'})")
+                add("warning", "Certificate not trusted")
             elif tls.get("hostname_match") is False:
-                add("warning", "Certificate does not cover this hostname")
+                add("warning", "Certificate does not cover this host")
     if registration is not None:
         if registration.get("registered") is False:
             add("warning", "Domain is not registered")
@@ -509,7 +509,7 @@ def assess(tls: dict[str, Any] | None, registration: dict[str, Any] | None, web:
                 add("warning", f"Registration expires in {left} days")
     if web is not None:
         if web.get("state") == "down":
-            add("warning", f"Website did not respond ({web.get('detail') or 'no response'})")
+            add("warning", "Website down")
         elif web.get("state") == "error":
             add("warning", f"Website returned HTTP {web.get('status')}")
         elif web.get("state") in {"up", "restricted"} and str(web.get("final_url") or "").startswith("http://"):
