@@ -18,6 +18,7 @@ import { loadAssetTypeCounts, loadGlobalAssetTypeGroups } from "@/lib/global-ass
 import { useTableInvalidations } from "@/lib/table-realtime";
 import { useDocsOrganizations } from "./useDocsOrganizations";
 import { useSidebarCollapse } from "./useSidebarCollapse";
+import { useMediaQuery } from "@/lib/use-media-query";
 import { BifrostSignature } from "./BifrostSignature";
 import { RecentDropdown } from "./RecentDropdown";
 import { ChevronDown } from "lucide-react";
@@ -209,12 +210,14 @@ export function Sidebar({
   const catalogKind = new URLSearchParams(search).get("type");
   const documentCatalog = /^(?:\/org\/[^/]+)?\/browse$/.test(pathname) && (!isCatalogKind(catalogKind) || catalogKind === "documents");
   const documentWorkspace = Boolean(organizationId) && (documentCatalog || /^(?:\/org\/[^/]+)?\/documents(?:\/|$)/.test(pathname));
-  const { isCollapsed: desktopCollapsed, toggle } = useSidebarCollapse(documentWorkspace);
-  const [isMobile, setIsMobile] = useState(() => typeof window.matchMedia === "function" ? !window.matchMedia("(min-width: 1024px)").matches : false);
+  // The folder tree only sits beside the sidebar on wide screens; elsewhere keep names by default.
+  const wide = useMediaQuery("(min-width: 1024px)");
+  const { isCollapsed: desktopCollapsed, toggle } = useSidebarCollapse(documentWorkspace && wide);
+  const [isMobile, setIsMobile] = useState(() => typeof window.matchMedia === "function" ? !window.matchMedia("(min-width: 640px)").matches : false);
   const isCollapsed = desktopCollapsed && !isMobile;
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
-    const media = window.matchMedia("(min-width: 1024px)");
+    const media = window.matchMedia("(min-width: 640px)");
     const update = () => { setIsMobile(!media.matches); if (media.matches) setIsMobileMenuOpen(false); };
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
@@ -251,17 +254,16 @@ export function Sidebar({
           </div>
         </div>
         <div className="docs-shell__rail-actions">
-          <Button variant="ghost" size="icon" className="docs-shell__rail-close lg:hidden" onClick={closeMobileMenu} aria-label="Close navigation">
+          {isMobile ? <Button variant="ghost" size="icon" className="docs-shell__rail-close" onClick={closeMobileMenu} aria-label="Close navigation">
             <X className="h-5 w-5" />
-          </Button>
-          <Tooltip delayDuration={0}>
+          </Button> : <Tooltip delayDuration={0}>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-sm" className="docs-shell__rail-toggle hidden lg:flex" onClick={toggle} aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!isCollapsed}>
+              <Button variant="ghost" size="icon-sm" className="docs-shell__rail-toggle" onClick={toggle} aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!isCollapsed}>
                 {isCollapsed ? <PanelLeft className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
               </Button>
             </TooltipTrigger>
             <TooltipContent side="right" sideOffset={8}>{isCollapsed ? "Expand sidebar" : "Collapse sidebar"}</TooltipContent>
-          </Tooltip>
+          </Tooltip>}
         </div>
         <nav className="docs-shell__sidebar-nav" aria-label="Documentation navigation" aria-busy={loading}>
           {(

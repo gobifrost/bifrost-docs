@@ -7,12 +7,12 @@
   z-index: 2;
   display: flex;
   min-width: 0;
-  height: calc(100dvh - 57px);
+  height: calc(100dvh - var(--docs-header-height, 57px));
   border-right: 1px solid var(--bf-line);
   background: var(--bf-paper);
 }
 .document-workspace__navigation > .document-sidebar { flex: 1 1 auto; }
-.document-workspace__resize { position: sticky; top: 0; z-index: 3; width: 9px; margin-left: -5px; height: calc(100dvh - 57px); cursor: col-resize; touch-action: none; }
+.document-workspace__resize { position: sticky; top: 0; z-index: 3; width: 9px; margin-left: -5px; height: calc(100dvh - var(--docs-header-height, 57px)); cursor: col-resize; touch-action: none; }
 .document-workspace__resize::before { content: ""; position: absolute; inset: 0 auto 0 4px; width: 1px; background: transparent; transition: background var(--bf-motion-feedback) var(--bf-ease-out); }
 .document-workspace__resize:hover::before, .document-workspace__resize:focus-visible::before { width: 2px; background: var(--bf-primary); }
 .document-workspace__resize:focus-visible { outline: none; }

@@ -1,8 +1,11 @@
 declare module "bifrost" {
   import type { ComponentType, ReactNode } from "react";
 
+  export type BifrostNavItem = { label: string; to: string; end?: boolean };
+  export type BifrostNavLinkProps = { to: string; end?: boolean; className?: string; style?: import("react").CSSProperties; onClick?: () => void; children: ReactNode };
   export const BifrostHeader: ComponentType<{
     action?: ReactNode;
+    nav?: { items: BifrostNavItem[]; link: ComponentType<BifrostNavLinkProps> };
     className?: string;
     logo?: string | null;
     title?: string;
