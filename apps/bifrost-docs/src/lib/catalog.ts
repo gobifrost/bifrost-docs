@@ -3,6 +3,8 @@ export type CatalogKind =
   | "passwords"
   | "configurations"
   | "locations"
+  | "domains"
+  | "ssl-certificates"
   | "flexible-asset-types"
   | "flexible-assets"
   | "document-folders"
@@ -25,6 +27,8 @@ export const catalogEntries: CatalogEntry[] = [
   { kind: "passwords", label: "Passwords", singular: "Password", table: "docs-passwords", description: "Usernames, sites, and categories. The secret values themselves stay in IT Glue.", searchField: "name", searchLabel: "record name", sourceUrl: true },
   { kind: "configurations", label: "Configurations", singular: "Configuration", table: "docs-configurations", description: "Devices, servers, and network equipment.", searchField: "name", searchLabel: "configuration name" },
   { kind: "locations", label: "Locations", singular: "Location", table: "docs-locations", description: "Offices, sites, and other places you support.", searchField: "name", searchLabel: "location name" },
+  { kind: "domains", label: "Domains", singular: "Domain", table: "docs-domains", description: "Registered domains, registrars, and renewal dates.", searchField: "name", searchLabel: "domain name", sourceUrl: true },
+  { kind: "ssl-certificates", label: "SSL certificates", singular: "SSL certificate", table: "docs-ssl-certificates", description: "Certificates, the hosts they protect, and when they expire.", searchField: "name", searchLabel: "certificate name", sourceUrl: true },
   { kind: "flexible-asset-types", label: "Flexible asset types", singular: "Flexible asset type", table: "docs-flexible-asset-types", description: "Custom asset types and field definitions.", searchField: "name", searchLabel: "asset type name" },
   { kind: "flexible-assets", label: "Custom assets", singular: "Custom asset", table: "docs-flexible-assets", description: "Structured documentation organized by asset type.", searchField: "name", searchLabel: "asset name" },
   { kind: "document-folders", label: "Document folders", singular: "Document folder", table: "docs-document-folders", description: "Folders for organizing documents.", searchField: "name", searchLabel: "folder name", folder: true },
@@ -66,6 +70,12 @@ const relationshipRoutes: Record<string, CatalogKind> = {
   configuration: "configurations",
   locations: "locations",
   location: "locations",
+  domains: "domains",
+  domain: "domains",
+  ssl_certificates: "ssl-certificates",
+  ssl_certificate: "ssl-certificates",
+  sslcertificate: "ssl-certificates",
+  "ssl-certificates": "ssl-certificates",
   flexible_assets: "flexible-assets",
   flexible_asset: "flexible-assets",
   "flexible-assets": "flexible-assets",

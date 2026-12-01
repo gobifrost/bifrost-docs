@@ -8,7 +8,7 @@ import { BfButton } from "@/components/bifrost/BfButton";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { useDocsOrganizations } from "./useDocsOrganizations";
 
-const KINDS = [{ kind: "documents", label: "Documents" }, { kind: "passwords", label: "Passwords" }, { kind: "configurations", label: "Configurations" }, { kind: "locations", label: "Locations" }, { kind: "flexible-assets", label: "Assets" }] as const;
+const KINDS = [{ kind: "documents", label: "Documents" }, { kind: "passwords", label: "Passwords" }, { kind: "configurations", label: "Configurations" }, { kind: "locations", label: "Locations" }, { kind: "domains", label: "Domains" }, { kind: "ssl-certificates", label: "SSL certificates" }, { kind: "flexible-assets", label: "Assets" }] as const;
 type SearchKind = typeof KINDS[number]["kind"];
 export type CatalogSearchResult = { id: string; kind: SearchKind; name: string; organizationId: string; preview: string; sourceId: string };
 type Result = CatalogSearchResult;
@@ -50,7 +50,7 @@ export function SearchDialog({ open, onOpenChange, title = "Search the catalog",
       const failures: string[] = [];
       const groups = await Promise.all(targets.map(async (target) => {
         const found = new Map<string, Result>();
-        const fields = target.kind === "documents" ? ["name", "content"] : target.kind === "configurations" ? ["name", "hostname", "ip_address"] : target.kind === "locations" ? ["name", "address_1", "notes"] : target.kind === "passwords" ? ["name", "username"] : ["name"];
+        const fields = target.kind === "documents" ? ["name", "content"] : target.kind === "configurations" ? ["name", "hostname", "ip_address"] : target.kind === "locations" ? ["name", "address_1", "notes"] : target.kind === "passwords" ? ["name", "username"] : target.kind === "ssl-certificates" ? ["name", "host"] : ["name"];
         try {
           for (const field of fields) {
             let offset = 0;

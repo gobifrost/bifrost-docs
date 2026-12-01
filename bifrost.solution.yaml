@@ -1,5 +1,5 @@
 slug: bifrost-docs
 name: Bifrost Docs
-version: 0.3.15
+version: 0.3.16
 allow_outbound_access: false
 allow_inbound_access: true

@@ -74,7 +74,7 @@ async def docs_list_organizations() -> dict[str, Any]:
 
 @tool(
     name="docs_search_catalog",
-    description="Search authorized Bifrost Docs documents, configurations, locations, flexible assets, and password metadata without revealing secrets.",
+    description="Search authorized Bifrost Docs documents, configurations, locations, domains, SSL certificates, flexible assets, and password metadata without revealing secrets.",
 )
 async def docs_search_catalog(
     query: str,
@@ -104,6 +104,8 @@ async def docs_search_catalog(
         ("location", "docs-locations", "name", "city"),
         ("flexible_asset", "docs-flexible-assets", "name", None),
         ("password_metadata", "docs-passwords", "name", "username"),
+        ("domain", "docs-domains", "name", "registrar_name"),
+        ("ssl_certificate", "docs-ssl-certificates", "name", "host"),
     )
     destination_routes = {
         "document": "documents",
@@ -111,13 +113,15 @@ async def docs_search_catalog(
         "location": "locations",
         "flexible_asset": "flexible-assets",
         "password_metadata": "passwords",
+        "domain": "domains",
+        "ssl_certificate": "ssl-certificates",
     }
     # Workflows bypass row policies, so restricted rows are excluded here
     # unless the caller is a Docs Administrator.
     include_restricted = await caller_is_docs_admin()
     granted = await allowed_types(target_org_id)
-    type_keys = {"document": "documents", "configuration": "configurations", "location": "locations", "flexible_asset": "flexible-assets", "password_metadata": "passwords"}
-    restricted_tables = {"docs-documents", "docs-passwords", "docs-flexible-assets"}
+    type_keys = {"document": "documents", "configuration": "configurations", "location": "locations", "flexible_asset": "flexible-assets", "password_metadata": "passwords", "domain": "domains", "ssl_certificate": "ssl-certificates"}
+    restricted_tables = {"docs-documents", "docs-passwords", "docs-flexible-assets", "docs-domains", "docs-ssl-certificates"}
     results: list[dict[str, Any]] = []
     for resource_type, table_name, name_field, secondary_field in specs:
         if resource_type != "flexible_asset" and not type_allowed(granted, type_keys[resource_type]):

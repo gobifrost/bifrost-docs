@@ -12,7 +12,7 @@ import "./AccessSettings.css";
 
 type Grant = { principal_kind: "organization" | "user"; principal_id: string; principal_label: string; type_keys: string[] };
 type Person = { id: string; name: string; email?: string };
-const CORE = [{ key: "documents", label: "Documents" }, { key: "passwords", label: "Passwords" }, { key: "configurations", label: "Configurations" }, { key: "locations", label: "Locations" }];
+const CORE = [{ key: "documents", label: "Documents" }, { key: "passwords", label: "Passwords" }, { key: "configurations", label: "Configurations" }, { key: "locations", label: "Locations" }, { key: "domains", label: "Domains" }, { key: "ssl-certificates", label: "SSL certificates" }];
 const ALL_ASSETS = "flexible-assets:*";
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, Clock3, FileText, History, KeyRound, Layers, MapPin, Search, Server, type LucideIcon } from "lucide-react";
+import { ArrowRight, Clock3, FileText, History, KeyRound, Layers, MapPin, Search, Server, type LucideIcon, Globe, ShieldCheck } from "lucide-react";
 import { tables } from "@/lib/data";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
@@ -18,10 +18,12 @@ const TILES: Tile[] = [
   { kind: "passwords", route: "passwords", label: "Passwords", icon: KeyRound, table: "docs-passwords", where: {} },
   { kind: "configurations", route: "configurations", label: "Configurations", icon: Server, table: "docs-configurations", where: enabledRecordWhere() },
   { kind: "locations", route: "locations", label: "Locations", icon: MapPin, table: "docs-locations", where: enabledRecordWhere() },
+  { kind: "domains", route: "domains", label: "Domains", icon: Globe, table: "docs-domains", where: { archived: { ne: true } } },
+  { kind: "ssl-certificates", route: "ssl-certificates", label: "SSL certificates", icon: ShieldCheck, table: "docs-ssl-certificates", where: { archived: { ne: true } } },
   { kind: "flexible-assets", route: "assets", label: "Custom assets", icon: Layers, table: "docs-flexible-assets", where: enabledRecordWhere() },
 ];
-export const RECORD_ICONS: Record<string, LucideIcon> = { documents: FileText, passwords: KeyRound, configurations: Server, locations: MapPin, "flexible-assets": Layers };
-const KIND_LABELS: Record<string, string> = { documents: "Document", passwords: "Password", configurations: "Configuration", locations: "Location", "flexible-assets": "Custom asset" };
+export const RECORD_ICONS: Record<string, LucideIcon> = { documents: FileText, passwords: KeyRound, configurations: Server, locations: MapPin, domains: Globe, "ssl-certificates": ShieldCheck, "flexible-assets": Layers };
+const KIND_LABELS: Record<string, string> = { documents: "Document", passwords: "Password", configurations: "Configuration", locations: "Location", domains: "Domain", "ssl-certificates": "SSL certificate", "flexible-assets": "Custom asset" };
 
 type RecentDocument = { id: string; name: string; updated?: string };
 

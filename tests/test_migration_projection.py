@@ -451,3 +451,32 @@ def test_document_fingerprint_ignores_signed_image_links_in_either_section_copy(
     changed = source("a")
     changed["_sections"] = [{"id": "s", "attributes": {"content": "<p>New</p>"}}]
     assert hydrated_document_content_fingerprint(changed) != hydrated_document_content_fingerprint(source("a"))
+
+
+def test_domains_and_certificates_project_queryable_expiry_dates() -> None:
+    domain = migration._domain_row(_spec("domains"), {"id": "7", "attributes": {
+        "name": "example.test", "registrar-name": "Registrar", "expires-on": "2027-09-14",
+        "restricted": True, "resource-url": "https://app.itglue.test/domains/7",
+    }}, "org-a", "domain-1")
+    assert domain["expires_on"] == "2027-09-14"
+    assert domain["registrar_name"] == "Registrar"
+    assert domain["restricted"] is True
+
+    pem = "-----BEGIN CERTIFICATE-----\nABC\n-----END CERTIFICATE-----"
+    cert = migration._domain_row(_spec("ssl_certificates"), {"id": "9", "attributes": {
+        "name": "vpn.example.test", "host": "vpn.example.test:443", "issued-by": "R10",
+        "valid-until": "2026-12-31T00:00:00.000Z", "certificate": pem, "restricted": False,
+    }}, "org-a", "cert-1")
+    assert cert["valid_until"] == "2026-12-31T00:00:00.000Z"
+    assert cert["certificate"] == pem and cert["issued_by"] == "R10" and cert["restricted"] is False
+    # The PEM lives in its own column, not duplicated in the stored source copy.
+    assert "certificate" not in cert["raw"]["attributes"]
+
+
+def test_configuration_dates_become_columns() -> None:
+    row = migration._domain_row(_spec("configurations"), {"id": "3", "attributes": {
+        "name": "Firewall", "warranty-expires-at": "2027-01-04", "purchased-at": "2024-01-04", "installed-at": "",
+    }}, "org-a", "cfg-1")
+    assert row["warranty_expires_at"] == "2027-01-04"
+    assert row["purchased_at"] == "2024-01-04"
+    assert row["installed_at"] is None

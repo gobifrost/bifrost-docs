@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { ExternalLink, Layers, Plus, RefreshCw, Trash2 } from "lucide-react";
 import { useBifrostContext } from "bifrost";
 import { tables, useWorkflowMutation } from "@/lib/data";
@@ -73,6 +73,7 @@ function BackupSection({ isPlatformAdmin }: { isPlatformAdmin: boolean }) {
         <li>The restore artifact is retained for seven days.</li>
         <li>Accounts, organizations, roles, and integration connections aren't included. Set them up in the destination and reconnect integrations before recovery.</li>
       </ul>
+      <p className="text-muted-foreground">Need a portable copy of specific organizations instead? <Link className="underline" to="/exports">Export organizations</Link> as CSV files with document HTML and attachments.</p>
     </CardContent>
   </Card>;
 }

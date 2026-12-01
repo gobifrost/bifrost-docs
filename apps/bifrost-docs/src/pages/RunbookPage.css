@@ -1,0 +1,50 @@
+.runbook-config { display: grid; gap: 18px; max-width: 760px; }
+.runbook-config__sections { display: grid; gap: 10px; margin: 0; padding: 14px 16px; border: 1px solid var(--bf-line); border-radius: var(--bf-radius-surface); background: var(--bf-paper); }
+.runbook-config__sections legend { padding: 0 4px; font-size: 13px; font-weight: 600; }
+.runbook-config__section { display: grid; gap: 2px; }
+.runbook-config__section small { padding-left: 28px; color: var(--bf-muted); font-size: 12px; }
+
+.runbook-toolbar { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-bottom: 20px; padding: 10px 0; background: var(--bf-canvas); }
+.runbook-output { display: grid; gap: 48px; max-width: 880px; margin: 0 auto; color: var(--bf-ink); }
+.runbook__organization { display: grid; gap: 28px; min-width: 0; }
+.runbook__cover { display: grid; align-content: center; gap: 8px; min-height: 280px; padding: 40px 32px; border: 1px solid var(--bf-line); border-radius: var(--bf-radius-surface); background: var(--bf-paper); }
+.runbook__cover h1 { margin: 0; font-size: 34px; line-height: 1.15; overflow-wrap: anywhere; }
+.runbook__kicker { margin: 0; color: var(--bf-primary); font-size: 12px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; }
+.runbook__meta { margin: 0; color: var(--bf-muted); font-size: 13px; }
+.runbook__toc h2, .runbook__section > h2 { margin: 0 0 12px; padding-bottom: 6px; border-bottom: 1px solid var(--bf-line); font-size: 22px; }
+.runbook__toc ol { margin: 0; padding-left: 20px; }
+.runbook__toc ol ol { margin: 4px 0 10px; color: var(--bf-muted); font-size: 13px; }
+.runbook__toc a { color: inherit; text-decoration: none; }
+.runbook__toc a:hover { text-decoration: underline; }
+.runbook__unavailable { margin: 12px 0 0; padding-left: 20px; color: var(--bf-muted); font-size: 13px; }
+.runbook__section { display: grid; gap: 16px; min-width: 0; }
+.runbook__section h3 { margin: 8px 0 4px; font-size: 17px; }
+.runbook__folder { color: var(--bf-muted); font-size: 13px !important; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
+.runbook__document { min-width: 0; padding-bottom: 20px; border-bottom: 1px solid var(--bf-line); }
+.runbook__document img { max-width: 100%; height: auto; }
+.runbook__records { display: grid; gap: 12px; }
+.runbook__record { min-width: 0; padding: 12px 14px; border: 1px solid var(--bf-line); border-radius: var(--bf-radius-control); break-inside: avoid; }
+.runbook__record h4 { margin: 0 0 8px; font-size: 15px; overflow-wrap: anywhere; }
+.runbook__record dl { display: grid; gap: 4px; margin: 0; }
+.runbook__record dl > div { display: grid; grid-template-columns: minmax(120px, 30%) minmax(0, 1fr); gap: 12px; font-size: 13px; }
+.runbook__record dt { color: var(--bf-muted); }
+.runbook__record dd { margin: 0; white-space: pre-line; overflow-wrap: anywhere; }
+.runbook__empty { margin: 0; color: var(--bf-muted); font-size: 13px; }
+@media (max-width: 480px) { .runbook__record dl > div { grid-template-columns: minmax(0, 1fr); gap: 0; } .runbook__cover { padding: 28px 20px; } }
+
+@media print {
+  .docs-shell:has(.runbook-output) { display: block; height: auto; overflow: visible; background: #fff; }
+  .docs-shell:has(.runbook-output) .docs-shell__sidebar, .docs-shell:has(.runbook-output) .docs-shell__header, .runbook-toolbar { display: none !important; }
+  .docs-shell:has(.runbook-output) .docs-shell__main { overflow: visible; padding: 0; }
+  .runbook-output { display: block; max-width: none; color: #000; }
+  .runbook__organization { display: block; break-before: page; }
+  .runbook__organization:first-child { break-before: auto; }
+  .runbook__cover { min-height: 60vh; border: 0; background: none; break-after: page; }
+  .runbook__toc { break-after: page; }
+  .runbook__section { display: block; break-before: page; }
+  .runbook__section h2, .runbook__section h3, .runbook__record h4 { break-after: avoid; }
+  .runbook__document { break-inside: auto; }
+  .runbook__document img { break-inside: avoid; }
+  .runbook__toc a { color: #000; }
+  .runbook-output .rich-table-scroll { overflow: visible; }
+}

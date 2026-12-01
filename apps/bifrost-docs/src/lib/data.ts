@@ -26,6 +26,8 @@ const SIDE_EFFECT_FREE = new Set([
   "functions/secrets.py::docs_reveal_secret",
   "functions/access.py::docs_access_overview",
   "functions/export_recovery.py::docs_export_recovery_status",
+  "functions/exports.py::docs_export_list",
+  "functions/exports.py::docs_export_download",
 ]);
 
 function settle<T>(run: () => T | Promise<T>): Promise<T> {

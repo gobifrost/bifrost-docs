@@ -115,7 +115,7 @@ workflows:
     path: functions/catalog.py
     function_name: docs_search_catalog
     type: tool
-    description: "Search authorized Bifrost Docs documents, configurations, locations, flexible assets, and password metadata without revealing secrets."
+    description: "Search authorized Bifrost Docs documents, configurations, locations, domains, SSL certificates, flexible assets, and password metadata without revealing secrets."
     category: Bifrost Docs
     access_level: role_based
     role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
@@ -468,3 +468,75 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
     timeout_seconds: 1800
+
+  b4752132-e309-5631-a27a-dc8b5561ec05:
+    id: b4752132-e309-5631-a27a-dc8b5561ec05
+    name: docs_export_start
+    path: functions/exports.py
+    function_name: docs_export_start
+    type: workflow
+    description: "Start an asynchronous CSV and file export for one or more organizations."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 120
+
+  a6480331-e546-5731-899e-835b99f61664:
+    id: a6480331-e546-5731-899e-835b99f61664
+    name: docs_export_step
+    path: functions/exports.py
+    function_name: docs_export_step
+    type: workflow
+    description: "Advance one checkpointed organization export by a bounded step."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+
+  92ff186f-c4be-54a9-9343-86d4c461fed9:
+    id: 92ff186f-c4be-54a9-9343-86d4c461fed9
+    name: docs_export_list
+    path: functions/exports.py
+    function_name: docs_export_list
+    type: workflow
+    description: "List organization exports the caller may see, with progress."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 60
+
+  5fb3662a-b262-5f67-a9b7-37fb0f4c0b21:
+    id: 5fb3662a-b262-5f67-a9b7-37fb0f4c0b21
+    name: docs_export_download
+    path: functions/exports.py
+    function_name: docs_export_download
+    type: workflow
+    description: "Return a short-lived download link for a completed organization export."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 60
+
+  63a28103-c8c9-5b5e-832f-f4b8a777eaa6:
+    id: 63a28103-c8c9-5b5e-832f-f4b8a777eaa6
+    name: docs_export_resume
+    path: functions/exports.py
+    function_name: docs_export_resume
+    type: workflow
+    description: "Resume a failed organization export from its last checkpoint."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 60
+
+  947a610a-32ff-5246-b63c-43975eb368dc:
+    id: 947a610a-32ff-5246-b63c-43975eb368dc
+    name: docs_export_delete
+    path: functions/exports.py
+    function_name: docs_export_delete
+    type: workflow
+    description: "Cancel or delete an organization export and its stored files."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 120

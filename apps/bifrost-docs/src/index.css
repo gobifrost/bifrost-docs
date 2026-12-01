@@ -524,3 +524,9 @@ dd { margin: 7px 0 0; overflow-wrap: anywhere; }
 :is(.rich-content, .ProseMirror) ol[type="i" s] { list-style-type: lower-roman; }
 :is(.rich-content, .ProseMirror) ol[type="I" s] { list-style-type: upper-roman; }
 :is(.rich-content, .ProseMirror) li > p { margin-top: 0; margin-bottom: 4px; }
+
+.expiry-date { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.expiry-date__note { font-size: 12px; font-weight: 600; }
+.expiry-date--expired .expiry-date__note { color: var(--bf-danger, #b42318); }
+.expiry-date--soon .expiry-date__note { color: var(--bf-warning, #b54708); }
+.record-certificate { margin: 0; max-height: 220px; overflow: auto; padding: 10px 12px; border: 1px solid var(--bf-line); border-radius: 8px; background: var(--bf-cool); font-family: var(--bf-font-mono); font-size: 11.5px; line-height: 1.45; white-space: pre; }

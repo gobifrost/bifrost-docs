@@ -119,8 +119,12 @@ cd apps/bifrost-docs && npm install && npm run build
 ```
 
 See [the cutover runbook](docs/CUTOVER_RUNBOOK.md) before any live migration.
-The legacy CSV export is replaced by Bifrost's operator-managed Solution full
-backup; it is not exposed as a Docs app feature. Select configs, secrets,
+Organization exports (Administration → Exports, `/exports`) give Docs
+Administrators a zip of per-kind CSVs, document HTML, attachments and a manifest
+for one or more organizations; password values are excluded unless a platform
+administrator opts in, and every export is audited. The printable runbook
+(`/runbook`) bundles selected organizations for printing or PDF. For disaster
+recovery use Bifrost's operator-managed Solution full backup. Select configs, secrets,
 table data, and files, then verify export warnings. Current platform export
 captures all registered managed files and preserves table document IDs. Tables
 above 50,000 rows fail closed; use a larger recovery path for that scope.

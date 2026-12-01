@@ -296,6 +296,8 @@ RESOURCE_SPECS: tuple[ResourceSpec, ...] = (
     ResourceSpec("documents", "/organizations/{org}/relationships/documents", "docs-documents", "attachments,related_items"),
     ResourceSpec("flexible_assets", "/organizations/{org}/relationships/flexible_assets", "docs-flexible-assets", "attachments,passwords,related_items"),
     ResourceSpec("passwords", "/organizations/{org}/relationships/passwords", "docs-passwords", "attachments,related_items"),
+    ResourceSpec("domains", "/organizations/{org}/relationships/domains", "docs-domains"),
+    ResourceSpec("ssl_certificates", "/organizations/{org}/relationships/ssl_certificates", "docs-ssl-certificates"),
 )
 
 
@@ -316,6 +318,11 @@ _RELATED_ITEM_RESOURCE_KIND_ALIASES = {
     "flexible_assets": "flexible_assets",
     "password": "passwords",
     "passwords": "passwords",
+    "domain": "domains",
+    "domains": "domains",
+    "ssl_certificate": "ssl_certificates",
+    "ssl_certificates": "ssl_certificates",
+    "sslcertificate": "ssl_certificates",
 }
 
 
@@ -338,7 +345,7 @@ _RELATIONSHIP_RAW_ATTRIBUTES = {
 # the row's ``content`` column, flexible-asset field definitions in ``fields``,
 # and image ``*-src`` values are signed links that expire within hours.
 _HEAVY_SOURCE_KEYS = {"_included", "_sections", "_fields"}
-_HEAVY_SOURCE_ATTRIBUTES = {"sections", "content", "rendered_content", "thumbnail_src", "slim_src"}
+_HEAVY_SOURCE_ATTRIBUTES = {"sections", "content", "rendered_content", "thumbnail_src", "slim_src", "certificate"}
 
 
 def stored_source_projection(source: Any, scrubber: Any) -> Any:

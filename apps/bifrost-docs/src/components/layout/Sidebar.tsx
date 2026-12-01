@@ -1,19 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
-import {
-  FileText,
-  History,
-  ScrollText,
-  Home,
-  KeyRound,
-  Layers,
-  MapPin,
-  PanelLeft,
-  PanelLeftClose,
-  Search,
-  Server,
-  X,
-} from "lucide-react";
+import { FileText, History, ScrollText, Home, KeyRound, Layers, MapPin, PanelLeft, PanelLeftClose, Search, Server, X, Globe, ShieldCheck, Printer } from "lucide-react";
 import { tables } from "@/lib/data";
 import { cn } from "@/lib/ds-utils";
 import { enabledRecordWhere, isCatalogKind } from "@/lib/catalog";
@@ -42,6 +29,8 @@ const CORE_TABLES: Array<{ kind: string; table: string }> = [
   { kind: "locations", table: "docs-locations" },
   { kind: "documents", table: "docs-documents" },
   { kind: "configurations", table: "docs-configurations" },
+  { kind: "domains", table: "docs-domains" },
+  { kind: "ssl-certificates", table: "docs-ssl-certificates" },
 ];
 
 function useCoreCounts(organizationId: string, ready = true) {
@@ -284,7 +273,10 @@ export function Sidebar({
                 {canSeeType(access, "locations") && <NavItem name="Locations" href={href("locations")} icon={MapPin} count={counts.locations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
                 {canSeeType(access, "documents") && <NavItem name="Documents" href={href("documents")} icon={FileText} count={counts.documents} onClick={closeMobileMenu} isCollapsed={isCollapsed} isCurrent={documentCatalog || undefined} />}
                 {canSeeType(access, "configurations") && <NavItem name="Configurations" href={href("configurations")} icon={Server} count={counts.configurations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
+                {canSeeType(access, "domains") && <NavItem name="Domains" href={href("domains")} icon={Globe} count={counts.domains} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
+                {canSeeType(access, "ssl-certificates") && <NavItem name="SSL certificates" href={href("ssl-certificates")} icon={ShieldCheck} count={counts["ssl-certificates"]} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
                 <NavItem name="Audit Trail" href={organizationId ? `/org/${organizationId}/audit-trail` : "/global/audit-trail"} icon={ScrollText} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                <NavItem name="Runbook" href="/runbook" icon={Printer} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
               </NavSection>
               <NavSection title="Custom Assets" isCollapsed={isCollapsed} count={customAssetCount}>
                 {typesError ? (

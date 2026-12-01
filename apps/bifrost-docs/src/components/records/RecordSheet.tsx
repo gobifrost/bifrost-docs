@@ -53,6 +53,8 @@ const traitKinds: Record<string, { resource: string; route: string }> = {
   configurations: { resource: "configurations", route: "configurations" },
   passwords: { resource: "passwords", route: "passwords" },
   locations: { resource: "locations", route: "locations" },
+  domains: { resource: "domains", route: "domains" },
+  sslcertificates: { resource: "ssl_certificates", route: "ssl-certificates" },
   documents: { resource: "documents", route: "documents" },
   flexibleassets: { resource: "flexible_assets", route: "flexible-assets" },
 };

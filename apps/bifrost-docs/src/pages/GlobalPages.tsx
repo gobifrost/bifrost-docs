@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { tables } from "@/lib/data";
-import { ArrowRight, FileText, KeyRound, Layers, MapPin, Server, type LucideIcon } from "lucide-react";
+import { ArrowRight, FileText, KeyRound, Layers, MapPin, Server, type LucideIcon, Globe, ShieldCheck } from "lucide-react";
 import { CatalogToolbar } from "@/components/CatalogToolbar";
 import { BfButton } from "@/components/bifrost/BfButton";
 import { BfAlert } from "@/components/bifrost/BfAlert";
@@ -193,6 +193,8 @@ function useListedAssetFields(typeId: string | undefined, organizationId: string
 const CORE_CARD_DETAILS: Record<string, { icon: LucideIcon; description: string }> = {
   passwords: { icon: KeyRound, description: "Metadata across organizations; values stay in IT Glue" },
   locations: { icon: MapPin, description: "Physical and virtual locations" },
+  domains: { icon: Globe, description: "Registered domains and renewal dates" },
+  "ssl-certificates": { icon: ShieldCheck, description: "Certificates and expiry dates" },
   documents: { icon: FileText, description: "Documentation across organizations" },
 };
 

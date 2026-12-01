@@ -7,7 +7,7 @@ import { useRecentRecords } from "@/components/layout/recentRecords";
 import { openCatalogSearch, RECORD_ICONS } from "./OrgHomePage";
 import "./HomePages.css";
 
-const ROUTES: Record<string, string> = { documents: "documents", passwords: "passwords", configurations: "configurations", locations: "locations", "flexible-assets": "flexible-assets" };
+const ROUTES: Record<string, string> = { documents: "documents", passwords: "passwords", configurations: "configurations", locations: "locations", domains: "domains", "ssl-certificates": "ssl-certificates", "flexible-assets": "flexible-assets" };
 
 export function DashboardPage() {
   const { organizations, mode, loading } = useDocsOrganizations();

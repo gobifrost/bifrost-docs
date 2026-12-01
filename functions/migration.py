@@ -1734,6 +1734,9 @@ def _domain_row(
             serial_number=attr(attrs, "serial_number"), manufacturer_name=attr(attrs, "manufacturer_name"),
             model_name=attr(attrs, "model_name"), configuration_type_name=attr(attrs, "configuration_type_name"),
             configuration_status_name=attr(attrs, "configuration_status_name"), interfaces=scrub_secrets(interfaces),
+            warranty_expires_at=attr(attrs, "warranty_expires_at") or None,
+            purchased_at=attr(attrs, "purchased_at") or None,
+            installed_at=attr(attrs, "installed_at") or None,
             archived=bool(attr(attrs, "archived", default=False)),
         )
     elif spec.name == "documents":
@@ -1779,6 +1782,25 @@ def _domain_row(
             archived=bool(attr(attrs, "archived", default=False)),
             restricted=bool(attr(attrs, "restricted", default=False)),
             **{name: None for name in SECRET_COLUMNS},
+        )
+    elif spec.name == "domains":
+        base.update(
+            name=attr(attrs, "name"), source_url=attr(attrs, "resource_url"),
+            registrar_name=attr(attrs, "registrar_name"), expires_on=attr(attrs, "expires_on") or None,
+            notes=attr(attrs, "notes"), restricted=_source_restricted(attrs),
+            archived=bool(attr(attrs, "archived", default=False)),
+        )
+    elif spec.name == "ssl_certificates":
+        base.update(
+            name=attr(attrs, "name"), source_url=attr(attrs, "resource_url"),
+            host=attr(attrs, "host"), issued_by=attr(attrs, "issued_by"),
+            issuer_organization=attr(attrs, "issuer_organization"),
+            signature_algorithm=attr(attrs, "signature_algorithm"),
+            valid_until=attr(attrs, "valid_until") or None,
+            # Public certificate only; IT Glue never holds the private key.
+            certificate=attr(attrs, "certificate"),
+            notes=attr(attrs, "notes"), restricted=_source_restricted(attrs),
+            archived=bool(attr(attrs, "archived", default=False)),
         )
     elif spec.name == "passwords":
         base["raw"] = None

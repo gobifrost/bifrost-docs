@@ -87,7 +87,7 @@ async def require_unrestricted_or_admin(data: dict[str, Any] | None, noun: str =
 
 
 GRANTS_TABLE = "docs-type-grants"
-CORE_TYPES = ("documents", "passwords", "configurations", "locations")
+CORE_TYPES = ("documents", "passwords", "configurations", "locations", "domains", "ssl-certificates")
 ALL_ASSETS = "flexible-assets:*"
 DEFAULT_CUSTOMER_TYPES = ("documents", "configurations", "locations")
 
