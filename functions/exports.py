@@ -615,7 +615,7 @@ async def docs_export_delete(export_id: str) -> dict[str, Any]:
             await files.delete(path, location=EXPORT_LOCATION, scope=data.get("scope"))
         except Exception:
             pass
-    await tables.delete(EXPORTS_TABLE, str(export_id))
+    await tables.delete_document(EXPORTS_TABLE, str(export_id))
     for org_id in data.get("organization_ids") or []:
         await _audit(org_id, "export.deleted", str(export_id), "Deleted an organization export")
     return {"id": export_id, "deleted": True}

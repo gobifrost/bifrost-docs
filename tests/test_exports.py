@@ -47,7 +47,7 @@ class FakeTables:
     async def update(self, table, row_id, data, **_):
         self.rows[table][row_id].update(json.loads(json.dumps(data)))
 
-    async def delete(self, table, row_id, **_):
+    async def delete_document(self, table, row_id, **_):
         self.rows[table].pop(row_id, None)
 
     def audit(self, event_type=None):
