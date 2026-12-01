@@ -73,3 +73,5 @@
   outline: 2px solid var(--bf-primary);
   outline-offset: -2px;
 }
+.bds-data-table__cell-with-trailing { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.bds-data-table__cell-with-trailing > :first-child { min-width: 0; }

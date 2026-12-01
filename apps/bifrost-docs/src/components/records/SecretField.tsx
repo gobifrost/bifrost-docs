@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useWorkflowMutation } from "@/lib/data";
-import { Check, Copy, Eye, EyeOff, KeyRound, Loader2, Pencil, ShieldCheck, Timer } from "lucide-react";
+import { Check, CircleUser, Copy, ExternalLink, Eye, EyeOff, KeyRound, Loader2, Pencil, ShieldCheck, Timer } from "lucide-react";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
 import { BfDialog } from "@/components/bifrost/BfDialog";
@@ -86,14 +86,14 @@ export function SecretField({ passwordId, hasPassword, hasTotp, itglueOtp = fals
   </div>;
 }
 
-/** List-row actions: copy the password or the current one-time code without opening the record. Both go through the audited reveal. */
-export function SecretCopyButtons({ passwordId, hasPassword, hasTotp }: { passwordId: string; hasPassword: boolean; hasTotp: boolean }) {
+/** List-row quick actions (IT Glue style): copy username, password and one-time code, open the URL. Secrets go through the audited reveal. */
+export function SecretCopyButtons({ passwordId, username, url, hasPassword, hasTotp }: { passwordId: string; username?: string; url?: string; hasPassword: boolean; hasTotp: boolean }) {
   const reveal = useWorkflowMutation<{ password?: string; otp_code?: string }>(REVEAL_SECRET);
   const [busy, setBusy] = useState<"" | "password" | "otp">("");
-  const [copied, setCopied] = useState<"" | "password" | "otp">("");
+  const [copied, setCopied] = useState<"" | "username" | "password" | "otp">("");
   const [error, setError] = useState("");
   useEffect(() => { if (!copied) return; const t = window.setTimeout(() => setCopied(""), 1500); return () => window.clearTimeout(t); }, [copied]);
-  async function copy(field: "password" | "otp") {
+  async function copySecret(field: "password" | "otp") {
     setBusy(field); setError("");
     try {
       const result = await reveal.mutate({ password_id: passwordId, field });
@@ -101,12 +101,17 @@ export function SecretCopyButtons({ passwordId, hasPassword, hasTotp }: { passwo
       setCopied(field);
     } catch (failure) { setError(errorText(failure)); } finally { setBusy(""); }
   }
-  if (!hasPassword && !hasTotp) return null;
-  const icon = (field: "password" | "otp") => busy === field ? <Loader2 className="spin" size={14} /> : copied === field ? <Check size={14} /> : field === "otp" ? <ShieldCheck size={14} /> : <Copy size={14} />;
-  return <span className="secret-copy" title={error || undefined}>
-    {hasPassword && <button type="button" className="secret-field__button" onClick={() => void copy("password")} disabled={busy !== ""} aria-label="Copy password" title="Copy password (clipboard clears after 30 seconds)">{icon("password")}</button>}
-    {hasTotp && <button type="button" className="secret-field__button" onClick={() => void copy("otp")} disabled={busy !== ""} aria-label="Copy one-time code" title="Copy one-time code">{icon("otp")}</button>}
-    {error && <span role="alert" className="secret-copy__error">Failed</span>}
+  async function copyUsername() {
+    try { await navigator.clipboard.writeText(username ?? ""); setCopied("username"); } catch (failure) { setError(errorText(failure)); }
+  }
+  const href = url && /^https?:\/\//i.test(url) ? url : url ? `https://${url}` : "";
+  const icon = (field: "username" | "password" | "otp", Idle: typeof Copy) => busy === field ? <Loader2 className="spin" size={15} /> : copied === field ? <Check size={15} /> : <Idle size={15} />;
+  return <span className="secret-actions" title={error || undefined}>
+    <button type="button" onClick={() => void copyUsername()} disabled={!username} aria-label="Copy username" title={username ? "Copy username" : "No username"}>{icon("username", CircleUser)}</button>
+    <button type="button" onClick={() => void copySecret("password")} disabled={!hasPassword || busy !== ""} aria-label="Copy password" title={hasPassword ? "Copy password (clipboard clears after 30 seconds)" : "No password stored"}>{icon("password", KeyRound)}</button>
+    <button type="button" onClick={() => void copySecret("otp")} disabled={!hasTotp || busy !== ""} aria-label="Copy one-time code" title={hasTotp ? "Copy one-time code" : "No one-time code"}>{icon("otp", ShieldCheck)}</button>
+    {href ? <a href={href} target="_blank" rel="noopener noreferrer" aria-label="Open URL" title={url}><ExternalLink size={15} /></a> : <span className="secret-actions__off" aria-hidden="true"><ExternalLink size={15} /></span>}
+    {error && <span role="alert" className="secret-actions__error">Failed</span>}
   </span>;
 }
 

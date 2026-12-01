@@ -21,6 +21,8 @@ export interface BfDataColumn<Row> {
    * (the full value moves to the cell's tooltip). Defaults to 2; 0 lets the cell wrap.
    */
   clampLines?: number;
+  /** Controls rendered after the cell (outside the row link), e.g. per-row quick actions. */
+  trailing?: (row: Row) => ReactNode;
   /** Marks the organization column; it is always rendered first. Columns with id "organization" are detected automatically. */
   organization?: boolean;
 }
@@ -301,8 +303,9 @@ export function BfDataTable<Row>({
                     const content = readCell(column, row);
                     const actionLabel = `Open ${typeof content === "string" || typeof content === "number" ? content : rowId}`;
                     const cell = <CellContent content={content} lines={column.clampLines ?? DEFAULT_CLAMP_LINES} />;
+                    const primary = column.id === actionColumnId && interactive ? href ? <a className="bds-data-table__row-action" href={href} aria-label={actionLabel} onClick={(event) => { event.stopPropagation(); if (onRowActivate) { event.preventDefault(); onRowActivate(row); } }}>{cell}</a> : <button className="bds-data-table__row-action" type="button" aria-label={actionLabel} onClick={(event) => { event.stopPropagation(); onRowActivate?.(row); }}>{cell}</button> : cell;
                     return <td key={column.id} className={column.className} data-align={column.align ?? "start"}>
-                      {column.id === actionColumnId && interactive ? href ? <a className="bds-data-table__row-action" href={href} aria-label={actionLabel} onClick={(event) => { event.stopPropagation(); if (onRowActivate) { event.preventDefault(); onRowActivate(row); } }}>{cell}</a> : <button className="bds-data-table__row-action" type="button" aria-label={actionLabel} onClick={(event) => { event.stopPropagation(); onRowActivate?.(row); }}>{cell}</button> : cell}
+                      {column.trailing ? <span className="bds-data-table__cell-with-trailing">{primary}{column.trailing(row)}</span> : primary}
                     </td>;
                   })}
                 </tr>
