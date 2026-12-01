@@ -1776,6 +1776,10 @@ tables:
         type: int
       - name: images_omitted
         type: int
+      - name: retention_days
+        type: int
+      - name: expires_at
+        type: datetime
       - name: file_path
         type: string
       - name: file_name

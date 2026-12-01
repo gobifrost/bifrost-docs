@@ -6,6 +6,8 @@ import { BfButton } from "@/components/bifrost/BfButton";
 import { BfChip } from "@/components/bifrost/BfChip";
 import { BfDataTable, type BfDataColumn } from "@/components/bifrost/BfDataTable";
 import { BfDialog } from "@/components/bifrost/BfDialog";
+import { BfSelect } from "@/components/bifrost/BfSelect";
+import { expiresLabel, RETENTION_DEFAULT_DAYS, RETENTION_OPTIONS } from "@/lib/retention";
 import { BfMultiSelect } from "@/components/bifrost/BfCombobox";
 import { BfCheckbox } from "@/components/bifrost/BfSelection";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
@@ -43,6 +45,8 @@ export type RunbookJob = {
   completed_at?: string | null;
   error?: string | null;
   downloadable: boolean;
+  expires_at?: string | null;
+  retention_days?: number | null;
 };
 type RunbookList = { runbooks: RunbookJob[]; is_admin?: boolean };
 
@@ -96,6 +100,7 @@ export function RunbookPage() {
   const [kinds, setKinds] = useState<RunbookKind[]>(ALL_KINDS);
   const [folderKeys, setFolderKeys] = useState<string[]>([]);
   const [assetTypeKeys, setAssetTypeKeys] = useState<string[]>([]);
+  const [retentionDays, setRetentionDays] = useState(String(RETENTION_DEFAULT_DAYS));
   const [choices, setChoices] = useState<{ folders: Array<{ key: string; label: string }>; assetTypes: Array<{ key: string; label: string }> }>({ folders: [], assetTypes: [] });
   const [jobs, setJobs] = useState<RunbookJob[]>([]);
   const [isAdmin, setIsAdmin] = useState(false);
@@ -152,6 +157,7 @@ export function RunbookPage() {
       await start.mutate({
         organization_ids: organizationIds,
         kinds,
+        retention_days: Number(retentionDays),
         ...(kinds.includes("documents") && folderKeys.length ? { folder_ids: folderKeys } : {}),
         ...(kinds.includes("flexible_assets") && assetTypeKeys.length ? { asset_type_ids: assetTypeKeys } : {}),
       });
@@ -198,6 +204,7 @@ export function RunbookPage() {
     { id: "records", header: "Records", align: "end", cell: (job) => recordTotal(job).toLocaleString() },
     { id: "requested", header: "Requested", cell: (job) => `${timeLabel(job.created_at)}${isAdmin && job.requested_by_name ? ` by ${job.requested_by_name}` : ""}` },
     { id: "size", header: "Size", align: "end", cell: (job) => sizeLabel(job.size_bytes) },
+    { id: "expires", header: "Expires", cell: (job) => job.status === "completed" ? <span title={timeLabel(job.expires_at)}>{expiresLabel(job.expires_at)}</span> : "—" },
     { id: "actions", header: "Actions", cell: (job) => <span className="flex flex-wrap gap-2">
       {job.downloadable && <BfButton variant="secondary" icon={<Download size={15} />} disabled={Boolean(busy)} onClick={() => void act(job, "download")} aria-label={`Download runbook ${organizationLabel(job)}`}>Download</BfButton>}
       {job.downloadable && <BfButton variant="ghost" icon={<ExternalLink size={15} />} disabled={Boolean(busy)} onClick={() => void act(job, "open")} aria-label={`Open runbook ${organizationLabel(job)}`}>Open</BfButton>}
@@ -226,7 +233,9 @@ export function RunbookPage() {
         {kinds.includes("flexible_assets") && <BfMultiSelect label="Custom asset types" value={assetTypeKeys} onValueChange={setAssetTypeKeys} disabled={!selected.length}
           placeholder="All asset types" searchPlaceholder="Search asset types" options={choices.assetTypes.map((type) => ({ value: type.key, label: type.label }))}
           hint="Leave empty to include every custom asset type." />}
-        <p className="text-sm text-muted-foreground">Password values are never included. Records you cannot see in Docs are left out. Images are embedded up to 60 MB per runbook; beyond that they appear as placeholders.</p>
+        <p className="text-sm text-muted-foreground">Password values are never included. Records you cannot see in Docs are left out. Images are embedded up to 150 MB per runbook; beyond that they appear as placeholders.</p>
+        <BfSelect label="Keep download for" value={retentionDays} onValueChange={setRetentionDays} options={RETENTION_OPTIONS} className="max-w-xs"
+          hint="After this the runbook file is deleted and its download link stops working." />
         <div><BfButton icon={<BookOpen size={15} />} disabled={busy === "start" || !organizationIds.length || !kinds.length} onClick={() => void generate()}>{busy === "start" ? "Starting…" : "Generate runbook"}</BfButton></div>
       </section>
       {notice && <BfAlert tone="success" title="Runbook started">{notice}</BfAlert>}
@@ -234,7 +243,7 @@ export function RunbookPage() {
       <BfDataTable<RunbookJob>
         rows={jobs} columns={columns} getRowId={(job) => job.id} ariaLabel="Runbooks" caption={isAdmin ? "Runbooks" : "Your runbooks"} loading={loading}
         toolbar={<div className="flex items-center justify-between gap-2"><h2 className="text-lg font-semibold">{isAdmin ? "Runbooks" : "Your runbooks"}</h2><BfButton variant="secondary" icon={<RefreshCw size={15} />} onClick={() => void refresh()}>Refresh</BfButton></div>}
-        emptyState={{ title: "No runbooks yet", description: "Generate one above. Finished runbooks stay available here until you delete them." }}
+        emptyState={{ title: "No runbooks yet", description: "Generate one above. Finished runbooks stay here until they expire or you delete them." }}
       />
     </div>
     <BfDialog open={Boolean(confirmDelete)} onOpenChange={(open) => { if (!open) setConfirmDelete(null); }} title={confirmDelete && ACTIVE.has(confirmDelete.status) ? "Cancel this runbook?" : "Delete this runbook?"}

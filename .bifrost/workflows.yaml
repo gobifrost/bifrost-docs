@@ -601,6 +601,18 @@ workflows:
     role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
     timeout_seconds: 60
 
+  b581698c-95a1-54df-aad1-9b7d209793f6:
+    id: b581698c-95a1-54df-aad1-9b7d209793f6
+    name: docs_exports_purge_expired
+    path: functions/exports.py
+    function_name: docs_exports_purge_expired
+    type: workflow
+    description: "Delete expired exports and runbooks and their stored files. Runs on a schedule."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 600
+
   3c7a22ed-9659-52d5-895e-0bdf97ef0b7d:
     id: 3c7a22ed-9659-52d5-895e-0bdf97ef0b7d
     name: docs_runbook_delete

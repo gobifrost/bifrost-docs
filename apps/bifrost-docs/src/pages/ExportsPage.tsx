@@ -6,6 +6,8 @@ import { BfButton } from "@/components/bifrost/BfButton";
 import { BfChip } from "@/components/bifrost/BfChip";
 import { BfDataTable, type BfDataColumn } from "@/components/bifrost/BfDataTable";
 import { BfDialog } from "@/components/bifrost/BfDialog";
+import { BfSelect } from "@/components/bifrost/BfSelect";
+import { expiresLabel, RETENTION_DEFAULT_DAYS, RETENTION_OPTIONS } from "@/lib/retention";
 import { BfMultiSelect } from "@/components/bifrost/BfCombobox";
 import { BfCheckbox, BfSwitch } from "@/components/bifrost/BfSelection";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
@@ -54,6 +56,8 @@ export type ExportJob = {
   completed_at?: string | null;
   error?: string | null;
   downloadable: boolean;
+  expires_at?: string | null;
+  retention_days?: number | null;
 };
 type ExportList = { exports: ExportJob[]; kinds?: ExportKind[]; can_include_passwords?: boolean };
 
@@ -90,6 +94,7 @@ export function ExportsPage() {
   const [organizationIds, setOrganizationIds] = useState<string[]>([]);
   const [kinds, setKinds] = useState<ExportKind[]>(ALL_KINDS);
   const [includePasswords, setIncludePasswords] = useState(false);
+  const [retentionDays, setRetentionDays] = useState(String(RETENTION_DEFAULT_DAYS));
   const [jobs, setJobs] = useState<ExportJob[]>([]);
   const [canIncludePasswords, setCanIncludePasswords] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -133,7 +138,7 @@ export function ExportsPage() {
   async function startExport() {
     setError(""); setNotice(""); setBusy("start");
     try {
-      await start.mutate({ organization_ids: organizationIds, kinds, include_passwords: includePasswords && canIncludePasswords });
+      await start.mutate({ organization_ids: organizationIds, kinds, include_passwords: includePasswords && canIncludePasswords, retention_days: Number(retentionDays) });
       setNotice(`Export started for ${organizationIds.length} ${organizationIds.length === 1 ? "organization" : "organizations"}. It continues in the background; this list updates as it runs.`);
       await refresh();
     } catch (failure) {
@@ -171,6 +176,7 @@ export function ExportsPage() {
     { id: "records", header: "Records", align: "end", cell: (job) => `${recordTotal(job).toLocaleString()} records · ${(job.files_included ?? 0).toLocaleString()} files` },
     { id: "requested", header: "Requested", cell: (job) => `${timeLabel(job.created_at)}${job.requested_by_name ? ` by ${job.requested_by_name}` : ""}` },
     { id: "size", header: "Size", align: "end", cell: (job) => sizeLabel(job.size_bytes) },
+    { id: "expires", header: "Expires", cell: (job) => job.status === "completed" ? <span title={timeLabel(job.expires_at)}>{expiresLabel(job.expires_at)}</span> : "—" },
     { id: "actions", header: "Actions", cell: (job) => <span className="flex flex-wrap gap-2">
       {job.downloadable && <BfButton variant="secondary" icon={<Download size={15} />} disabled={Boolean(busy)} onClick={() => void act(job, "download")} aria-label={`Download export ${job.id}`}>Download</BfButton>}
       {job.status === "failed" && <BfButton variant="secondary" icon={<RotateCcw size={15} />} disabled={Boolean(busy)} onClick={() => void act(job, "resume")}>Resume</BfButton>}
@@ -194,8 +200,10 @@ export function ExportsPage() {
         <p className="text-sm text-muted-foreground">Password values are excluded. Records you cannot see in Docs are not exported. Attachments over 10 MB, or beyond 50 MB per export, are listed in attachments.csv without their files.</p>
         {canIncludePasswords && kinds.includes("passwords") && <div className="grid gap-2">
           <BfSwitch checked={includePasswords} onChange={setIncludePasswords} label="Include password values" description="Platform administrators only. Decrypted values, notes, and one-time password seeds are written to passwords.csv and the export is audited." />
-          {includePasswords && <BfAlert tone="warning" title="This export will contain secrets">Store the downloaded zip securely and delete the export here once you have it.</BfAlert>}
+          {includePasswords && <BfAlert tone="warning" title="This export will contain secrets">Store the downloaded zip securely. It is deleted here automatically when it expires, or delete it yourself once you have it.</BfAlert>}
         </div>}
+        <BfSelect label="Keep download for" value={retentionDays} onValueChange={setRetentionDays} options={RETENTION_OPTIONS} className="max-w-xs"
+          hint="After this the zip is deleted and its download link stops working." />
         <div><BfButton icon={<Play size={15} />} disabled={busy === "start" || !organizationIds.length || !kinds.length} onClick={() => void startExport()}>{busy === "start" ? "Starting export…" : "Start export"}</BfButton></div>
       </section>
       {notice && <BfAlert tone="success" title="Export started">{notice}</BfAlert>}
@@ -203,7 +211,7 @@ export function ExportsPage() {
       <BfDataTable<ExportJob>
         rows={jobs} columns={columns} getRowId={(job) => job.id} ariaLabel="Exports" caption="Past exports" loading={loading}
         toolbar={<div className="flex items-center justify-between gap-2"><h2 className="text-lg font-semibold">Past exports</h2><BfButton variant="secondary" icon={<RefreshCw size={15} />} onClick={() => void refresh()}>Refresh</BfButton></div>}
-        emptyState={{ title: "No exports yet", description: "Start an export above. Completed zips stay available here until you delete them." }}
+        emptyState={{ title: "No exports yet", description: "Start an export above. Completed zips stay here until they expire or you delete them." }}
       />
     </div>
     <BfDialog open={Boolean(confirmDelete)} onOpenChange={(open) => { if (!open) setConfirmDelete(null); }} title={confirmDelete && ACTIVE.has(confirmDelete.status) ? "Cancel this export?" : "Delete this export?"}

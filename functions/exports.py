@@ -32,7 +32,7 @@ import re
 import time
 import uuid
 import zipfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from bifrost import UserError, context, files, organizations, tables, workflow, workflows
@@ -56,6 +56,12 @@ PAGE_SIZE = 500
 MAX_ROWS_PER_KIND = 50_000
 MAX_ORGANIZATIONS = 100
 STEP_BUDGET_SECONDS = 240
+# Finished files are deleted, and their links stop working, once they expire.
+RETENTION_MIN_DAYS = 1
+RETENTION_MAX_DAYS = 14
+RETENTION_DEFAULT_DAYS = 7
+# A job still marked active this long after its last update is abandoned and may be purged.
+STALE_ACTIVE = timedelta(days=1)
 MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_FILES_BYTES = 50 * 1024 * 1024
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
@@ -101,7 +107,7 @@ PASSWORD_SECRET_COLUMNS = ["password", "password_notes", "otp_secret"]
 _ATTACHMENT_PARENT_KINDS = {"documents": "documents", "configurations": "configurations", "locations": "locations", "flexible_assets": "flexible_assets"}
 PUBLIC_FIELDS = ("organization_ids", "organization_names", "kinds", "include_passwords", "status", "phase", "counts",
                  "files_included", "files_skipped", "file_name", "size_bytes", "requested_by", "requested_by_name",
-                 "created_at", "updated_at", "completed_at", "error", "images_included", "images_omitted")
+                 "created_at", "updated_at", "completed_at", "error", "images_included", "images_omitted", "retention_days")
 
 
 def _now() -> str:
@@ -171,9 +177,61 @@ def export_format(data: dict[str, Any]) -> str:
     return FORMAT_RUNBOOK if data.get("format") == FORMAT_RUNBOOK else FORMAT_ZIP
 
 
+def normalize_retention_days(value: Any) -> int:
+    if value is None or value == "":
+        return RETENTION_DEFAULT_DAYS
+    try:
+        days = int(value)
+    except (TypeError, ValueError):
+        raise UserError(f"Keep files for {RETENTION_MIN_DAYS} to {RETENTION_MAX_DAYS} days") from None
+    if not RETENTION_MIN_DAYS <= days <= RETENTION_MAX_DAYS or str(value).strip() not in {str(days), f"{days}.0"}:
+        raise UserError(f"Keep files for {RETENTION_MIN_DAYS} to {RETENTION_MAX_DAYS} days")
+    return days
+
+
+def _parse_time(value: Any) -> datetime | None:
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)
+
+
+def _expiry(days: int, start: datetime | None = None) -> str:
+    return ((start or datetime.now(timezone.utc)) + timedelta(days=days)).isoformat()
+
+
+def expires_at(data: dict[str, Any]) -> datetime | None:
+    """When the job and its file go away. Rows made before retention existed get the default."""
+    stamped = _parse_time(data.get("expires_at"))
+    if stamped:
+        return stamped
+    start = _parse_time(data.get("completed_at")) or _parse_time(data.get("created_at"))
+    return start + timedelta(days=RETENTION_DEFAULT_DAYS) if start else None
+
+
+def is_expired(data: dict[str, Any], now: datetime | None = None) -> bool:
+    when = expires_at(data)
+    return bool(when) and when <= (now or datetime.now(timezone.utc))
+
+
+def is_purgeable(data: dict[str, Any], now: datetime | None = None) -> bool:
+    """Expired, and not a job still being worked on (an abandoned one counts as purgeable)."""
+    now = now or datetime.now(timezone.utc)
+    if not is_expired(data, now):
+        return False
+    if data.get("status") in ACTIVE:
+        touched = _parse_time(data.get("updated_at")) or _parse_time(data.get("created_at"))
+        return touched is None or now - touched >= STALE_ACTIVE
+    return True
+
+
 def public_export(row_id: str, data: dict[str, Any]) -> dict[str, Any]:
     result = {"id": row_id, **{field: data.get(field) for field in PUBLIC_FIELDS}, "format": export_format(data)}
-    result["downloadable"] = data.get("status") == "completed" and bool(data.get("file_path"))
+    when = expires_at(data)
+    result["expires_at"] = when.isoformat() if when else None
+    result["retention_days"] = data.get("retention_days") or RETENTION_DEFAULT_DAYS
+    result["downloadable"] = data.get("status") == "completed" and bool(data.get("file_path")) and not is_expired(data)
     return result
 
 
@@ -735,7 +793,8 @@ def _may_view(data: dict[str, Any]) -> bool:
 
 
 def _new_row(fmt: str, org_ids: list[str], names: dict[str, str], kinds: list[str], plan: list[dict[str, Any]], *, include_passwords: bool,
-             include_restricted: bool, requester_org: str, export_id: str, generation: str) -> dict[str, Any]:
+             include_restricted: bool, requester_org: str, export_id: str, generation: str,
+             retention_days: int = RETENTION_DEFAULT_DAYS) -> dict[str, Any]:
     user_id, _ = docs_access._identity()
     created = _now()
     folder = "runbooks" if fmt == FORMAT_RUNBOOK else "exports"
@@ -768,12 +827,17 @@ def _new_row(fmt: str, org_ids: list[str], names: dict[str, str], kinds: list[st
         "updated_at": created,
         "completed_at": None,
         "error": None,
+        "retention_days": retention_days,
+        # Unfinished jobs expire too, so an abandoned one cannot hold files forever; completion restarts the clock.
+        "expires_at": _expiry(retention_days),
     }
 
 
 @workflow(name="docs_export_start", description="Start an asynchronous CSV and file export for one or more organizations.", category="Bifrost Docs")
-async def docs_export_start(organization_ids: list[str], kinds: list[str] | None = None, include_passwords: bool = False) -> dict[str, Any]:
+async def docs_export_start(organization_ids: list[str], kinds: list[str] | None = None, include_passwords: bool = False,
+                            retention_days: int = RETENTION_DEFAULT_DAYS) -> dict[str, Any]:
     await docs_access.require_docs_admin("Exporting organizations")
+    retention = normalize_retention_days(retention_days)
     org_ids = normalize_organization_ids(organization_ids)
     selected = normalize_kinds(kinds)
     if include_passwords and not _is_platform_admin():
@@ -789,11 +853,11 @@ async def docs_export_start(organization_ids: list[str], kinds: list[str] | None
     export_id = str(uuid.uuid4())
     generation = str(uuid.uuid4())
     data = _new_row(FORMAT_ZIP, org_ids, names, selected, plan, include_passwords=include_passwords, include_restricted=include_restricted,
-                    requester_org=requester_org, export_id=export_id, generation=generation)
+                    requester_org=requester_org, export_id=export_id, generation=generation, retention_days=retention)
     await tables.insert(EXPORTS_TABLE, data, id=export_id)
     for org in plan:
         await _audit(org["id"], "export.requested", export_id, f"Requested an export of {org['name']}",
-                     {"kinds": org["kinds"], "secrets_included": bool(include_passwords)})
+                     {"kinds": org["kinds"], "secrets_included": bool(include_passwords), "retention_days": retention})
         if include_passwords:
             await _audit(org["id"], "export.secrets_included", export_id, f"Requested decrypted password values in an export of {org['name']}")
     try:
@@ -858,7 +922,8 @@ async def _advance(export_id: str, generation: str, fmt: str) -> dict[str, Any]:
                 pass  # a leftover part holds no more than the finished file does
         state["parts"] = []
         await _save(export_id, {"status": "completed", "phase": "complete", "state": state, "file_path": file_path, "file_name": file_name,
-                                "size_bytes": len(content), "completed_at": _now(), **extra})
+                                "size_bytes": len(content), "completed_at": when.isoformat(),
+                                "expires_at": _expiry(int(export.get("retention_days") or RETENTION_DEFAULT_DAYS), when), **extra})
         for org, summary in zip(plan, summaries):
             if fmt == FORMAT_RUNBOOK:
                 await _audit(org["id"], "runbook.completed", export_id, f"Generated a runbook of {org['name']}", {"counts": summary["counts"]}, entity_type="runbook")
@@ -906,8 +971,11 @@ async def docs_export_list(limit: int = 50) -> dict[str, Any]:
         data = _data(row)
         if not _may_view(data) or export_format(data) != FORMAT_ZIP:
             continue
+        if is_purgeable(data):
+            await _purge(str(row.id), data)
+            continue
         exports.append(public_export(str(row.id), await _reconcile(str(row.id), data)))
-    return {"exports": exports, "kinds": list(KIND_ORDER), "can_include_passwords": _is_platform_admin()}
+    return {"exports": exports, "kinds": list(KIND_ORDER), "can_include_passwords": _is_platform_admin(), **_retention_options()}
 
 
 async def _viewable_export(export_id: str) -> dict[str, Any]:
@@ -928,6 +996,8 @@ async def docs_export_download(export_id: str) -> dict[str, Any]:
     data = await _viewable_export(export_id)
     if data.get("include_passwords") and not _is_platform_admin():
         raise UserError("Only platform administrators can download exports that contain password values")
+    if is_expired(data):
+        raise UserError("This export has expired. Start a new one.")
     if data.get("status") != "completed" or not data.get("file_path"):
         raise UserError("This export is not ready to download")
     url = await _signed_download(export_id, data)
@@ -939,11 +1009,15 @@ async def docs_export_download(export_id: str) -> dict[str, Any]:
 async def _resume(export_id: str, data: dict[str, Any]) -> dict[str, Any]:
     if data.get("status") != "failed":
         raise UserError(f"Only a failed {'runbook' if export_format(data) == FORMAT_RUNBOOK else 'export'} can be resumed")
+    if is_expired(data):
+        raise UserError(f"This {'runbook' if export_format(data) == FORMAT_RUNBOOK else 'export'} has expired. Start a new one.")
     state = dict(data.get("state") or {})
     state["generation"] = str(uuid.uuid4())
-    await _save(export_id, {"status": "queued", "error": None, "state": state})
+    changes = {"status": "queued", "error": None, "state": state,
+               "expires_at": _expiry(int(data.get("retention_days") or RETENTION_DEFAULT_DAYS))}
+    await _save(export_id, changes)
     await _dispatch(export_id, state["generation"], export_format(data))
-    return public_export(export_id, {**data, "status": "queued", "error": None})
+    return public_export(export_id, {**data, **changes})
 
 
 @workflow(name="docs_export_resume", description="Resume a failed organization export from its last checkpoint.", category="Bifrost Docs")
@@ -966,6 +1040,55 @@ async def _delete(export_id: str, data: dict[str, Any]) -> None:
         except Exception:
             pass
     await tables.delete_document(EXPORTS_TABLE, str(export_id))
+
+
+def _retention_options() -> dict[str, Any]:
+    return {"retention": {"min_days": RETENTION_MIN_DAYS, "max_days": RETENTION_MAX_DAYS, "default_days": RETENTION_DEFAULT_DAYS}}
+
+
+async def _purge(export_id: str, data: dict[str, Any]) -> bool:
+    """Delete an expired job and its files, with an audit event per organization. Never raises."""
+    try:
+        await _delete(export_id, data)
+    except Exception:
+        return False
+    runbook = export_format(data) == FORMAT_RUNBOOK
+    for org_id in data.get("organization_ids") or []:
+        try:
+            await _audit(org_id, "runbook.expired" if runbook else "export.expired", export_id,
+                         f"{'Runbook' if runbook else 'Export'} expired and its file was deleted",
+                         {"retention_days": data.get("retention_days") or RETENTION_DEFAULT_DAYS,
+                          "secrets_included": bool(data.get("include_passwords"))},
+                         entity_type="runbook" if runbook else "export")
+        except Exception:
+            pass
+    return True
+
+
+@workflow(name="docs_exports_purge_expired", description="Delete expired exports and runbooks and their stored files. Runs on a schedule.",
+          category="Bifrost Docs")
+async def docs_exports_purge_expired(dry_run: bool = False) -> dict[str, Any]:
+    now = datetime.now(timezone.utc)
+    expired: list[tuple[str, dict[str, Any]]] = []
+    scanned = 0
+    cursor = ""
+    while True:
+        page = await tables.query(EXPORTS_TABLE, after_document_id=cursor, limit=500, skip_count=True)
+        rows = list(page.documents or [])
+        for row in rows:
+            scanned += 1
+            data = _data(row)
+            if is_purgeable(data, now):
+                expired.append((str(row.id), data))
+        if len(rows) < 500:
+            break
+        cursor = str(rows[-1].id)
+    purged = 0
+    if not dry_run:
+        for export_id, data in expired:
+            purged += int(await _purge(export_id, data))
+    return {"scanned": scanned, "expired": len(expired), "purged": purged, "dry_run": dry_run,
+            "ids": [export_id for export_id, _ in expired][:200]}
 
 
 @workflow(name="docs_export_delete", description="Cancel or delete an organization export and its stored files.", category="Bifrost Docs")
@@ -1001,9 +1124,10 @@ def normalize_filter_keys(values: Any, org_ids: list[str]) -> dict[str, list[str
 
 @workflow(name="docs_runbook_start", description="Start generating a printable HTML runbook for one or more organizations.", category="Bifrost Docs")
 async def docs_runbook_start(organization_ids: list[str], kinds: list[str] | None = None, folder_ids: list[str] | None = None,
-                             asset_type_ids: list[str] | None = None) -> dict[str, Any]:
+                             asset_type_ids: list[str] | None = None, retention_days: int = RETENTION_DEFAULT_DAYS) -> dict[str, Any]:
     """Any Docs role may generate a runbook of what it can see. Password values are never included."""
     await docs_access.require_docs_user("Generating a runbook")
+    retention = normalize_retention_days(retention_days)
     org_ids = normalize_organization_ids(organization_ids)
     selected = normalize_kinds(kinds, RUNBOOK_KIND_ORDER)
     folders = normalize_filter_keys(folder_ids, org_ids)
@@ -1024,7 +1148,7 @@ async def docs_runbook_start(organization_ids: list[str], kinds: list[str] | Non
     export_id = str(uuid.uuid4())
     generation = str(uuid.uuid4())
     data = _new_row(FORMAT_RUNBOOK, org_ids, names, selected, plan, include_passwords=False, include_restricted=include_restricted,
-                    requester_org=requester_org, export_id=export_id, generation=generation)
+                    requester_org=requester_org, export_id=export_id, generation=generation, retention_days=retention)
     await tables.insert(EXPORTS_TABLE, data, id=export_id)
     for org in plan:
         await _audit(org["id"], "runbook.requested", export_id, f"Requested a runbook of {org['name']}", {"kinds": org["kinds"]}, entity_type="runbook")
@@ -1071,13 +1195,18 @@ async def docs_runbook_list(limit: int = 50) -> dict[str, Any]:
         data = _data(row)
         if export_format(data) != FORMAT_RUNBOOK or not _may_view(data) or (not is_admin and data.get("requested_by") != user_id):
             continue
+        if is_purgeable(data):
+            await _purge(str(row.id), data)
+            continue
         runbooks.append(public_export(str(row.id), await _reconcile(str(row.id), data)))
-    return {"runbooks": runbooks, "kinds": list(RUNBOOK_KIND_ORDER), "is_admin": is_admin}
+    return {"runbooks": runbooks, "kinds": list(RUNBOOK_KIND_ORDER), "is_admin": is_admin, **_retention_options()}
 
 
 @workflow(name="docs_runbook_download", description="Return a short-lived link to a completed runbook HTML file.", category="Bifrost Docs")
 async def docs_runbook_download(export_id: str) -> dict[str, Any]:
     data, _ = await _viewable_runbook(export_id)
+    if is_expired(data):
+        raise UserError("This runbook has expired. Generate a new one.")
     if data.get("status") != "completed" or not data.get("file_path"):
         raise UserError("This runbook is not ready to download")
     url = await _signed_download(export_id, data)
