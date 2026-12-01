@@ -530,3 +530,5 @@ dd { margin: 7px 0 0; overflow-wrap: anywhere; }
 .expiry-date--expired .expiry-date__note { color: var(--bf-danger, #b42318); }
 .expiry-date--soon .expiry-date__note { color: var(--bf-warning, #b54708); }
 .record-certificate { margin: 0; max-height: 220px; overflow: auto; padding: 10px 12px; border: 1px solid var(--bf-line); border-radius: 8px; background: var(--bf-cool); font-family: var(--bf-font-mono); font-size: 11.5px; line-height: 1.45; white-space: pre; }
+/* Compact document workspace: the "Browse folders" trigger gets its own row above the page. */
+.document-workspace:has(> .document-workspace__browse) { grid-template-rows: auto minmax(0, 1fr); row-gap: 16px; }
