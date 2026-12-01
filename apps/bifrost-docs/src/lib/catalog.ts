@@ -96,3 +96,8 @@ export function relatedRecordPath(type: unknown, id: unknown): string | null {
   const normalizedId = typeof id === "string" ? id.trim() : "";
   return entry && normalizedId ? `/${entry.kind}/${encodeURIComponent(normalizedId)}` : null;
 }
+
+/** Lowercase a record label for use mid-sentence, keeping acronyms such as "SSL". */
+export function lowerLabel(label: string): string {
+  return label.split(" ").map((word) => (/^[A-Z]{2,}$/.test(word) ? word : word.toLowerCase())).join(" ");
+}

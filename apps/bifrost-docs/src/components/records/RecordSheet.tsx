@@ -1,3 +1,4 @@
+import { lowerLabel } from "../../lib/catalog";
 import { useEffect, useState, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 import { Link } from "react-router-dom";
@@ -42,7 +43,7 @@ export function PropertySection({ title, icon: Icon, rows, hideEmpty = false, ch
     <h2 className="record-section__title">{Icon && <Icon size={15} aria-hidden={true} />}{title}</h2>
     {visible.length > 0 && <dl className="record-props">{visible.map(row => <div key={row.label} className={`record-prop${row.wide ? " is-wide" : ""}`}>
       <dt>{row.label}</dt>
-      <dd>{renderValue(row)}{row.copy && !isBlank(row.value) && typeof row.value !== "object" ? <CopyButton value={String(row.value)} label={row.label.toLowerCase()} /> : null}</dd>
+      <dd>{renderValue(row)}{row.copy && !isBlank(row.value) && typeof row.value !== "object" ? <CopyButton value={String(row.value)} label={lowerLabel(row.label)} /> : null}</dd>
     </div>)}</dl>}
     {rows && !visible.length && !children && <p className="record-section__empty">Nothing recorded yet.</p>}
     {children}
