@@ -9,7 +9,8 @@ import { splitDocumentContent, type DocumentHeading } from "@/lib/document-conte
  * The one rendering path for stored document HTML: sanitized with DOMPurify,
  * `bifrost-attachment:` image references resolved through the caller's own
  * permission-checked attachment-row read and managed-file download, then
- * cleaned by normalizeDocumentHtml. The reader and the printable runbook share it.
+ * cleaned by normalizeDocumentHtml. (Runbooks are rendered server-side; see
+ * modules/runbook_html.py.)
  */
 export function MermaidDiagram({ source }: { source: string }) {
   const diagramId = useId().replace(/[^a-zA-Z0-9_-]/g, "");

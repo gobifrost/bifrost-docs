@@ -1,162 +1,246 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, BookOpen, Loader2, Printer } from "lucide-react";
-import { tables } from "@/lib/data";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { BookOpen, Download, ExternalLink, RefreshCw, RotateCcw, Trash2 } from "lucide-react";
+import { tables, useWorkflowMutation } from "@/lib/data";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
+import { BfChip } from "@/components/bifrost/BfChip";
+import { BfDataTable, type BfDataColumn } from "@/components/bifrost/BfDataTable";
+import { BfDialog } from "@/components/bifrost/BfDialog";
 import { BfMultiSelect } from "@/components/bifrost/BfCombobox";
 import { BfCheckbox } from "@/components/bifrost/BfSelection";
-import { DocumentBody, RichContent } from "@/components/RichContent";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
-import { looksLikeHtml } from "@/lib/document-content";
-import { loadRunbook, loadRunbookChoices, RUNBOOK_SECTIONS, type RunbookOrganization, type RunbookRecord, type RunbookSectionKind } from "@/lib/runbook";
+import { loadRunbookChoices, RUNBOOK_KINDS, type RunbookKind } from "@/lib/runbook";
 import type { TableQuery } from "@/lib/table-query";
-import "./RunbookPage.css";
 
 export const RUNBOOK_PATH = "/runbook";
+export const runbookWorkflowRefs = {
+  start: "functions/exports.py::docs_runbook_start",
+  list: "functions/exports.py::docs_runbook_list",
+  download: "functions/exports.py::docs_runbook_download",
+  resume: "functions/exports.py::docs_runbook_resume",
+  remove: "functions/exports.py::docs_runbook_delete",
+} as const;
+
+const ALL_KINDS = RUNBOOK_KINDS.map((item) => item.kind);
+const ACTIVE = new Set(["queued", "running", "assembling"]);
+const POLL_MS = 5000;
 const query = tables.query as unknown as TableQuery;
-const DEFAULT_SECTIONS: RunbookSectionKind[] = ["documents", "configurations", "locations", "passwords", "domains", "ssl-certificates", "flexible-assets"];
+
+export type RunbookJob = {
+  id: string;
+  format?: string;
+  organization_ids: string[];
+  organization_names?: string[] | null;
+  kinds: RunbookKind[];
+  status: string;
+  counts?: Record<string, Record<string, number>> | null;
+  images_included?: number | null;
+  images_omitted?: number | null;
+  file_name?: string | null;
+  size_bytes?: number | null;
+  requested_by_name?: string | null;
+  created_at?: string | null;
+  completed_at?: string | null;
+  error?: string | null;
+  downloadable: boolean;
+};
+type RunbookList = { runbooks: RunbookJob[]; is_admin?: boolean };
+
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
-const anchor = (...parts: string[]) => `runbook-${parts.join("-").replace(/[^A-Za-z0-9_-]/g, "_")}`;
-const sectionLabel = (kind: RunbookSectionKind) => RUNBOOK_SECTIONS.find((section) => section.kind === kind)?.label ?? kind;
-
-function RecordList({ records, organizationId }: { records: RunbookRecord[]; organizationId: string }) {
-  if (!records.length) return <p className="runbook__empty">None recorded.</p>;
-  return <div className="runbook__records">{records.map((record) => <section key={record.id} className="runbook__record" id={anchor(organizationId, record.id)}>
-    <h4>{record.name}</h4>
-    {record.fields.length ? <dl>{record.fields.map((field) => <div key={field.label}><dt>{field.label}</dt><dd>{field.html && looksLikeHtml(field.value) ? <RichContent html={field.value} organizationId={organizationId} /> : field.value}</dd></div>)}</dl> : <p className="runbook__empty">No details recorded.</p>}
-  </section>)}</div>;
+function timeLabel(value: unknown) {
+  if (typeof value !== "string" || !value) return "—";
+  const date = new Date(value);
+  return Number.isNaN(date.valueOf()) ? value : new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }).format(date);
 }
+function sizeLabel(value: unknown) {
+  if (typeof value !== "number" || value < 0) return "—";
+  if (value < 1024) return `${value} B`;
+  return value < 1024 ** 2 ? `${(value / 1024).toFixed(1)} KB` : `${(value / 1024 ** 2).toFixed(1)} MB`;
+}
+function recordTotal(job: RunbookJob) {
+  return Object.values(job.counts ?? {}).reduce((sum, kinds) => sum + Object.values(kinds ?? {}).reduce((inner, count) => inner + (Number(count) || 0), 0), 0);
+}
+function statusTone(status: string): "neutral" | "success" | "warning" | "danger" | "info" {
+  if (status === "completed") return "success";
+  if (status === "failed") return "danger";
+  if (status === "cancelled") return "warning";
+  return ACTIVE.has(status) ? "info" : "neutral";
+}
+const statusLabel = (status: string) => ({ queued: "Queued", running: "Collecting records", assembling: "Building file", completed: "Ready", failed: "Failed", cancelled: "Cancelled" } as Record<string, string>)[status] ?? status;
 
-function OrganizationRunbook({ organization, sections, generatedAt }: { organization: RunbookOrganization; sections: RunbookSectionKind[]; generatedAt: string }) {
-  const shown = sections.filter((kind) => kind === "documents" ? organization.documents.length > 0 : (organization.groups[kind as Exclude<RunbookSectionKind, "documents">]?.length ?? 0) > 0);
-  const folders: Array<{ path: string; documents: RunbookOrganization["documents"] }> = [];
-  for (const document of organization.documents) {
-    const last = folders[folders.length - 1];
-    if (last && last.path === document.folderPath) last.documents.push(document);
-    else folders.push({ path: document.folderPath, documents: [document] });
+/** Save the signed file under its runbook name; a cross-origin refusal falls back to opening it. */
+async function saveFile(url: string, fileName: string) {
+  try {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const blob = new Blob([await response.blob()], { type: "text/html" });
+    const objectUrl = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = objectUrl; link.download = fileName; link.rel = "noopener";
+    document.body.append(link); link.click(); link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
+  } catch {
+    window.open(url, "_blank", "noopener");
   }
-  return <article className="runbook__organization" aria-label={`${organization.name} runbook`}>
-    <header className="runbook__cover">
-      <p className="runbook__kicker">IT documentation runbook</p>
-      <h1>{organization.name}</h1>
-      <p className="runbook__meta">Generated {generatedAt}</p>
-      <p className="runbook__meta">Password values are never included; they are shown masked.</p>
-    </header>
-    <nav className="runbook__toc" aria-label={`${organization.name} contents`}>
-      <h2>Contents</h2>
-      {shown.length ? <ol>{shown.map((kind) => <li key={kind}><a href={`#${anchor(organization.id, kind)}`}>{sectionLabel(kind)}</a>
-        <ol>{kind === "documents"
-          ? organization.documents.map((document) => <li key={document.id}><a href={`#${anchor(organization.id, document.id)}`}>{document.folderPath ? `${document.folderPath} / ` : ""}{document.name}</a></li>)
-          : (organization.groups[kind as Exclude<RunbookSectionKind, "documents">] ?? []).map((group) => kind === "flexible-assets" ? <li key={group.title}>{group.title} ({group.records.length})</li> : <li key={group.title}>{group.records.length} {group.records.length === 1 ? "record" : "records"}</li>)}
-        </ol>
-      </li>)}</ol> : <p className="runbook__empty">No records were found for the selected content.</p>}
-      {organization.unavailable.length > 0 && <ul className="runbook__unavailable">{organization.unavailable.map((item) => <li key={item.kind}>{sectionLabel(item.kind)}: {item.reason}</li>)}</ul>}
-    </nav>
-    {shown.map((kind) => <section key={kind} className="runbook__section" id={anchor(organization.id, kind)}>
-      <h2>{sectionLabel(kind)}</h2>
-      {kind === "documents" ? folders.map((folder) => <div key={folder.path || "unfiled"}>
-        <h3 className="runbook__folder">{folder.path || "Unfiled documents"}</h3>
-        {folder.documents.map((document) => <article key={document.id} className="runbook__document" id={anchor(organization.id, document.id)}>
-          <h3>{document.name}</h3>
-          {!document.content ? <p className="runbook__empty">This document has no content.</p> : looksLikeHtml(document.content) ? <RichContent html={document.content} title={document.name} organizationId={organization.id} /> : <DocumentBody content={document.content} />}
-        </article>)}
-      </div>) : (organization.groups[kind as Exclude<RunbookSectionKind, "documents">] ?? []).map((group) => <div key={group.title}>
-        {kind === "flexible-assets" && <h3>{group.title}</h3>}
-        <RecordList records={group.records} organizationId={organization.id} />
-      </div>)}
-    </section>)}
-  </article>;
 }
 
 export function RunbookPage() {
   const { organizations, organizationId, loading: organizationsLoading, error: organizationsError, mode } = useDocsOrganizations();
+  const start = useWorkflowMutation<RunbookJob>(runbookWorkflowRefs.start);
+  const list = useWorkflowMutation<RunbookList>(runbookWorkflowRefs.list);
+  const download = useWorkflowMutation<{ url: string; file_name?: string }>(runbookWorkflowRefs.download);
+  const resume = useWorkflowMutation(runbookWorkflowRefs.resume);
+  const remove = useWorkflowMutation(runbookWorkflowRefs.remove);
+  const listRef = useRef(list.mutate); listRef.current = list.mutate;
   const [organizationIds, setOrganizationIds] = useState<string[]>([]);
-  const [sections, setSections] = useState<RunbookSectionKind[]>(DEFAULT_SECTIONS);
+  const [kinds, setKinds] = useState<RunbookKind[]>(ALL_KINDS);
   const [folderKeys, setFolderKeys] = useState<string[]>([]);
   const [assetTypeKeys, setAssetTypeKeys] = useState<string[]>([]);
   const [choices, setChoices] = useState<{ folders: Array<{ key: string; label: string }>; assetTypes: Array<{ key: string; label: string }> }>({ folders: [], assetTypes: [] });
-  const [result, setResult] = useState<RunbookOrganization[] | null>(null);
-  const [building, setBuilding] = useState(false);
+  const [jobs, setJobs] = useState<RunbookJob[]>([]);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [generatedAt, setGeneratedAt] = useState("");
-  const request = useRef(0);
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState("");
+  const [confirmDelete, setConfirmDelete] = useState<RunbookJob | null>(null);
   const fixed = mode.kind === "fixed" || organizations.length === 1;
+  const names = new Map(organizations.map((organization) => [organization.id, organization.name]));
 
+  const refresh = useCallback(async () => {
+    try {
+      const result = await listRef.current({});
+      setJobs(Array.isArray(result?.runbooks) ? result.runbooks.filter((job) => !job.format || job.format === "runbook") : []);
+      setIsAdmin(result?.is_admin === true);
+      setError("");
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => { void refresh(); }, [refresh]);
+  const active = jobs.some((job) => ACTIVE.has(job.status));
+  useEffect(() => {
+    if (!active) return;
+    const timer = window.setInterval(() => { void refresh(); }, POLL_MS);
+    return () => window.clearInterval(timer);
+  }, [active, refresh]);
   useEffect(() => {
     if (organizationIds.length || !organizations.length) return;
     const initial = organizationId && organizations.some((organization) => organization.id === organizationId) ? organizationId : fixed ? organizations[0].id : "";
     if (initial) setOrganizationIds([initial]);
   }, [organizations, organizationId, fixed, organizationIds.length]);
 
-  const selectedOrganizations = useMemo(() => organizationIds.flatMap((id) => organizations.filter((organization) => organization.id === id)), [organizationIds, organizations]);
-  const choicesKey = selectedOrganizations.map((organization) => organization.id).join(",");
+  const selected = useMemo(() => organizationIds.flatMap((id) => organizations.filter((organization) => organization.id === id)), [organizationIds, organizations]);
+  const choicesKey = selected.map((organization) => organization.id).join(",");
   useEffect(() => {
-    let active = true;
+    let current = true;
     setFolderKeys([]); setAssetTypeKeys([]);
-    if (!selectedOrganizations.length) { setChoices({ folders: [], assetTypes: [] }); return; }
-    loadRunbookChoices(query, selectedOrganizations).then((loaded) => { if (active) setChoices(loaded); }).catch(() => { if (active) setChoices({ folders: [], assetTypes: [] }); });
-    return () => { active = false; };
+    if (!selected.length) { setChoices({ folders: [], assetTypes: [] }); return; }
+    loadRunbookChoices(query, selected).then((loaded) => { if (current) setChoices(loaded); }).catch(() => { if (current) setChoices({ folders: [], assetTypes: [] }); });
+    return () => { current = false; };
   }, [choicesKey]);
 
-  function toggleSection(kind: RunbookSectionKind, checked: boolean) {
-    setSections((current) => checked ? DEFAULT_SECTIONS.filter((candidate) => candidate === kind || current.includes(candidate)) : current.filter((candidate) => candidate !== kind));
+  function toggleKind(kind: RunbookKind, checked: boolean) {
+    setKinds((current) => checked ? ALL_KINDS.filter((candidate) => candidate === kind || current.includes(candidate)) : current.filter((candidate) => candidate !== kind));
   }
 
-  async function build() {
-    if (!selectedOrganizations.length || !sections.length) return;
-    const current = ++request.current;
-    setBuilding(true); setError("");
+  async function generate() {
+    setError(""); setNotice(""); setBusy("start");
     try {
-      const loaded = await loadRunbook(query, { organizations: selectedOrganizations, sections, folderKeys, assetTypeKeys }, () => current === request.current);
-      if (current !== request.current) return;
-      setGeneratedAt(new Intl.DateTimeFormat(undefined, { dateStyle: "long", timeStyle: "short" }).format(new Date()));
-      setResult(loaded);
+      await start.mutate({
+        organization_ids: organizationIds,
+        kinds,
+        ...(kinds.includes("documents") && folderKeys.length ? { folder_ids: folderKeys } : {}),
+        ...(kinds.includes("flexible_assets") && assetTypeKeys.length ? { asset_type_ids: assetTypeKeys } : {}),
+      });
+      setNotice(`Generating a runbook for ${organizationIds.length} ${organizationIds.length === 1 ? "organization" : "organizations"}. It continues in the background; download it from the list below when it is ready.`);
+      await refresh();
     } catch (failure) {
-      if (current === request.current) setError(errorText(failure));
+      setError(errorText(failure));
     } finally {
-      if (current === request.current) setBuilding(false);
+      setBusy("");
     }
   }
 
-  if (result) {
-    return <div className="docs-page runbook-page">
-      <div className="runbook-toolbar" role="toolbar" aria-label="Runbook actions">
-        <BfButton variant="secondary" icon={<ArrowLeft size={15} />} onClick={() => setResult(null)}>Change selection</BfButton>
-        <BfButton icon={<Printer size={15} />} onClick={() => window.print()}>Print / Save as PDF</BfButton>
-      </div>
-      <div className="runbook-output">
-        {result.map((organization) => <OrganizationRunbook key={organization.id} organization={organization} sections={sections} generatedAt={generatedAt} />)}
-      </div>
-    </div>;
+  async function act(job: RunbookJob, action: "download" | "open" | "resume" | "delete") {
+    setError(""); setNotice(""); setBusy(`${action}:${job.id}`);
+    // Open the tab inside the click so popup blockers allow it, then point it at the signed link.
+    const tab = action === "open" ? window.open("", "_blank") : null;
+    try {
+      if (action === "download" || action === "open") {
+        const result = await download.mutate({ export_id: job.id });
+        if (action === "open") {
+          if (tab) { tab.opener = null; tab.location.href = result.url; } else window.open(result.url, "_blank", "noopener");
+        } else {
+          await saveFile(result.url, result.file_name || job.file_name || "Runbook.html");
+        }
+      } else if (action === "resume") {
+        await resume.mutate({ export_id: job.id });
+      } else {
+        await remove.mutate({ export_id: job.id });
+        setConfirmDelete(null);
+      }
+      if (action === "resume" || action === "delete") await refresh();
+    } catch (failure) {
+      tab?.close();
+      setError(errorText(failure));
+    } finally {
+      setBusy("");
+    }
   }
 
+  const organizationLabel = (job: RunbookJob) => (job.organization_names?.length ? job.organization_names : job.organization_ids.map((id) => names.get(id) ?? id)).join(", ");
+  const columns: BfDataColumn<RunbookJob>[] = [
+    { id: "organizations", header: "Organization", cell: organizationLabel, clampLines: 3 },
+    { id: "status", header: "Status", cell: (job) => <span className="grid gap-1"><BfChip tone={statusTone(job.status)}>{statusLabel(job.status)}</BfChip>{job.error && <small className="text-xs text-muted-foreground">{job.error}</small>}{(job.images_omitted ?? 0) > 0 && job.status === "completed" && <small className="text-xs text-muted-foreground">{job.images_omitted} image{job.images_omitted === 1 ? "" : "s"} not embedded</small>}</span> },
+    { id: "records", header: "Records", align: "end", cell: (job) => recordTotal(job).toLocaleString() },
+    { id: "requested", header: "Requested", cell: (job) => `${timeLabel(job.created_at)}${isAdmin && job.requested_by_name ? ` by ${job.requested_by_name}` : ""}` },
+    { id: "size", header: "Size", align: "end", cell: (job) => sizeLabel(job.size_bytes) },
+    { id: "actions", header: "Actions", cell: (job) => <span className="flex flex-wrap gap-2">
+      {job.downloadable && <BfButton variant="secondary" icon={<Download size={15} />} disabled={Boolean(busy)} onClick={() => void act(job, "download")} aria-label={`Download runbook ${organizationLabel(job)}`}>Download</BfButton>}
+      {job.downloadable && <BfButton variant="ghost" icon={<ExternalLink size={15} />} disabled={Boolean(busy)} onClick={() => void act(job, "open")} aria-label={`Open runbook ${organizationLabel(job)}`}>Open</BfButton>}
+      {job.status === "failed" && <BfButton variant="secondary" icon={<RotateCcw size={15} />} disabled={Boolean(busy)} onClick={() => void act(job, "resume")}>Resume</BfButton>}
+      <BfButton variant="ghost" icon={<Trash2 size={15} />} disabled={Boolean(busy)} onClick={() => setConfirmDelete(job)} aria-label={`Delete runbook ${organizationLabel(job)}`}>{ACTIVE.has(job.status) ? "Cancel" : "Delete"}</BfButton>
+    </span> },
+  ];
+
   return <div className="docs-page runbook-page">
-    <section className="page-heading"><div><p className="section-kicker">Print</p><h1>Runbook</h1><p>Bundle documentation for one or more organizations into a printable runbook with a cover and contents for each.</p></div></section>
-    <div className="runbook-config">
-      {organizationsError && <BfAlert tone="danger" title="Organizations could not load">{organizationsError}</BfAlert>}
-      <BfMultiSelect label="Organizations" value={organizationIds} onValueChange={setOrganizationIds} loading={organizationsLoading} disabled={fixed && organizationIds.length > 0}
-        placeholder="Choose organizations" searchPlaceholder="Search organizations" maxDisplayedItems={3}
-        options={organizations.map((organization) => ({ value: organization.id, label: organization.name }))}
-        hint={fixed ? "Runbooks include your organization only." : "Each organization gets its own cover page and contents."} />
-      <fieldset className="runbook-config__sections">
-        <legend>Include</legend>
-        {RUNBOOK_SECTIONS.map((section) => <div key={section.kind} className="runbook-config__section">
-          <BfCheckbox checked={sections.includes(section.kind)} onChange={(checked) => toggleSection(section.kind, checked)}>{section.label}</BfCheckbox>
-          <small>{section.description}</small>
-        </div>)}
-      </fieldset>
-      {sections.includes("documents") && <BfMultiSelect label="Document folders" value={folderKeys} onValueChange={setFolderKeys} disabled={!selectedOrganizations.length}
-        placeholder="All folders" searchPlaceholder="Search folders" options={choices.folders.map((folder) => ({ value: folder.key, label: folder.label }))}
-        hint="Leave empty to include every document you can read." />}
-      {sections.includes("flexible-assets") && <BfMultiSelect label="Custom asset types" value={assetTypeKeys} onValueChange={setAssetTypeKeys} disabled={!selectedOrganizations.length}
-        placeholder="All asset types" searchPlaceholder="Search asset types" options={choices.assetTypes.map((type) => ({ value: type.key, label: type.label }))}
-        hint="Leave empty to include every custom asset type." />}
-      {error && <BfAlert tone="danger" title="The runbook could not be built">{error}</BfAlert>}
-      <div>
-        <BfButton icon={building ? <Loader2 size={15} className="spin" /> : <BookOpen size={15} />} disabled={building || !selectedOrganizations.length || !sections.length} onClick={() => void build()}>
-          {building ? "Building runbook…" : "Build runbook"}
-        </BfButton>
-      </div>
+    <section className="page-heading"><div><p className="section-kicker">Documentation</p><h1>Runbooks</h1><p>Generate a print-ready runbook for one or more organizations. It is built in the background as a single HTML file you download, open in a browser, and print or save as PDF.</p></div></section>
+    <div className="grid gap-6">
+      <section className="grid gap-4 max-w-3xl" aria-labelledby="new-runbook-heading">
+        <h2 id="new-runbook-heading" className="text-lg font-semibold">New runbook</h2>
+        {organizationsError && <BfAlert tone="danger" title="Organizations could not load">{organizationsError}</BfAlert>}
+        <BfMultiSelect label="Organizations" value={organizationIds} onValueChange={setOrganizationIds} loading={organizationsLoading} disabled={fixed && organizationIds.length > 0}
+          placeholder="Choose organizations" searchPlaceholder="Search organizations" maxDisplayedItems={3}
+          options={organizations.map((organization) => ({ value: organization.id, label: organization.name }))}
+          hint={fixed ? "Runbooks include your organization only." : "Each organization gets its own cover page and contents."} />
+        <fieldset className="grid gap-2 sm:grid-cols-2">
+          <legend className="mb-2 text-sm font-semibold">Include</legend>
+          {RUNBOOK_KINDS.map((item) => <BfCheckbox key={item.kind} checked={kinds.includes(item.kind)} onChange={(checked) => toggleKind(item.kind, checked)}>{item.label}<small className="block text-xs text-muted-foreground">{item.description}</small></BfCheckbox>)}
+        </fieldset>
+        {kinds.includes("documents") && <BfMultiSelect label="Document folders" value={folderKeys} onValueChange={setFolderKeys} disabled={!selected.length}
+          placeholder="All folders" searchPlaceholder="Search folders" options={choices.folders.map((folder) => ({ value: folder.key, label: folder.label }))}
+          hint="Leave empty to include every document you can read. A folder includes its subfolders." />}
+        {kinds.includes("flexible_assets") && <BfMultiSelect label="Custom asset types" value={assetTypeKeys} onValueChange={setAssetTypeKeys} disabled={!selected.length}
+          placeholder="All asset types" searchPlaceholder="Search asset types" options={choices.assetTypes.map((type) => ({ value: type.key, label: type.label }))}
+          hint="Leave empty to include every custom asset type." />}
+        <p className="text-sm text-muted-foreground">Password values are never included. Records you cannot see in Docs are left out. Images are embedded up to 60 MB per runbook; beyond that they appear as placeholders.</p>
+        <div><BfButton icon={<BookOpen size={15} />} disabled={busy === "start" || !organizationIds.length || !kinds.length} onClick={() => void generate()}>{busy === "start" ? "Starting…" : "Generate runbook"}</BfButton></div>
+      </section>
+      {notice && <BfAlert tone="success" title="Runbook started">{notice}</BfAlert>}
+      {error && <BfAlert tone="danger" title="Runbook action failed">{error}</BfAlert>}
+      <BfDataTable<RunbookJob>
+        rows={jobs} columns={columns} getRowId={(job) => job.id} ariaLabel="Runbooks" caption={isAdmin ? "Runbooks" : "Your runbooks"} loading={loading}
+        toolbar={<div className="flex items-center justify-between gap-2"><h2 className="text-lg font-semibold">{isAdmin ? "Runbooks" : "Your runbooks"}</h2><BfButton variant="secondary" icon={<RefreshCw size={15} />} onClick={() => void refresh()}>Refresh</BfButton></div>}
+        emptyState={{ title: "No runbooks yet", description: "Generate one above. Finished runbooks stay available here until you delete them." }}
+      />
     </div>
+    <BfDialog open={Boolean(confirmDelete)} onOpenChange={(open) => { if (!open) setConfirmDelete(null); }} title={confirmDelete && ACTIVE.has(confirmDelete.status) ? "Cancel this runbook?" : "Delete this runbook?"}
+      description="The runbook and its stored file are removed. The audit trail keeps a record."
+      footer={<><BfButton variant="secondary" onClick={() => setConfirmDelete(null)}>Keep runbook</BfButton><BfButton variant="danger" disabled={Boolean(busy)} onClick={() => confirmDelete && void act(confirmDelete, "delete")}>Delete runbook</BfButton></>}>
+      <p>{confirmDelete ? organizationLabel(confirmDelete) : ""}</p>
+    </BfDialog>
   </div>;
 }

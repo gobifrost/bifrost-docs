@@ -15,6 +15,8 @@ from bifrost import UserError, context, roles, tables
 
 ADMIN_ROLE = "Bifrost Docs Administrator"
 EDITOR_ROLE = "Bifrost Docs Editor"
+READER_ROLE = "Bifrost Docs Reader"
+DOCS_ROLES = frozenset({ADMIN_ROLE, EDITOR_ROLE, READER_ROLE})
 
 
 def _identity() -> tuple[str, bool]:
@@ -64,6 +66,19 @@ async def caller_can_edit() -> bool:
     if platform_admin:
         return True
     return bool(await _member_roles(user_id, {ADMIN_ROLE, EDITOR_ROLE}))
+
+
+async def caller_has_docs_role() -> bool:
+    """Any Docs role (Reader, Editor or Administrator), or a platform administrator."""
+    user_id, platform_admin = _identity()
+    if platform_admin:
+        return True
+    return bool(await _member_roles(user_id, set(DOCS_ROLES)))
+
+
+async def require_docs_user(action: str = "This action") -> None:
+    if not await caller_has_docs_role():
+        raise UserError(f"{action} requires a Bifrost Docs role")
 
 
 async def require_editor(action: str = "This action") -> None:

@@ -1,4 +1,9 @@
-"""Organization exports: one zip of per-kind CSVs, attachments and a manifest.
+"""Organization exports and runbooks, built by one checkpointed job machinery.
+
+An export row has a ``format``: ``zip`` (the default; per-kind CSVs,
+attachments and a manifest, Docs Administrators only) or ``runbook`` (one
+standalone, print-ready HTML file any Docs role may generate for the
+organizations and record kinds it can see; see ``modules/runbook_html``).
 
 An export covers one or more organizations. ``docs_export_start`` authorizes the
 caller and freezes a plan (organizations, the record kinds each may export, and
@@ -18,6 +23,8 @@ organization and its zip can be downloaded only by platform administrators.
 
 from __future__ import annotations
 
+import base64
+import hashlib
 import csv
 import io
 import json
@@ -31,11 +38,17 @@ from typing import Any
 from bifrost import UserError, context, files, organizations, tables, workflow, workflows
 
 from modules import docs_access
+from modules import runbook_html as rb
 from modules.docs_secrets import decrypt_with, load_keyring
+from modules.managed_files import complete_signed_upload
 
 EXPORTS_TABLE = "docs-exports"
 AUDIT_TABLE = "docs-audit-events"
 STEP_REF = "functions/exports.py::docs_export_step"
+RUNBOOK_STEP_REF = "functions/exports.py::docs_runbook_step"
+ATTACHMENTS_TABLE = "docs-attachments"
+FORMAT_ZIP = "zip"
+FORMAT_RUNBOOK = "runbook"
 EXPORT_LOCATION = "docs-exports"
 ACTIVE = frozenset({"queued", "running", "assembling"})
 FORMAT_VERSION = 1
@@ -46,6 +59,15 @@ STEP_BUDGET_SECONDS = 240
 MAX_FILE_BYTES = 10 * 1024 * 1024
 MAX_FILES_BYTES = 50 * 1024 * 1024
 _FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+# Runbooks embed images as data URIs; past these caps an image becomes a placeholder.
+RUNBOOK_MAX_IMAGE_BYTES = 10 * 1024 * 1024
+RUNBOOK_MAX_IMAGES_BYTES = 150 * 1024 * 1024
+RUNBOOK_PAGE_SIZES = {"documents": 25}
+RUNBOOK_META_MAX_ROWS = 20_000
+RUNBOOK_KIND_ORDER = ("documents", "configurations", "locations", "passwords", "domains", "ssl_certificates", "flexible_assets")
+META_TASK = "_meta"
+_IMAGE_TYPES = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp",
+                "bmp": "image/bmp", "svg": "image/svg+xml"}
 
 # Columns per kind are fixed so every CSV has a stable header and nothing new
 # (imported payloads, ciphertext) can leak in through a schema change.
@@ -79,7 +101,7 @@ PASSWORD_SECRET_COLUMNS = ["password", "password_notes", "otp_secret"]
 _ATTACHMENT_PARENT_KINDS = {"documents": "documents", "configurations": "configurations", "locations": "locations", "flexible_assets": "flexible_assets"}
 PUBLIC_FIELDS = ("organization_ids", "organization_names", "kinds", "include_passwords", "status", "phase", "counts",
                  "files_included", "files_skipped", "file_name", "size_bytes", "requested_by", "requested_by_name",
-                 "created_at", "updated_at", "completed_at", "error")
+                 "created_at", "updated_at", "completed_at", "error", "images_included", "images_omitted")
 
 
 def _now() -> str:
@@ -145,18 +167,23 @@ def kind_columns(kind: str, include_passwords: bool) -> list[str]:
     return columns
 
 
+def export_format(data: dict[str, Any]) -> str:
+    return FORMAT_RUNBOOK if data.get("format") == FORMAT_RUNBOOK else FORMAT_ZIP
+
+
 def public_export(row_id: str, data: dict[str, Any]) -> dict[str, Any]:
-    result = {"id": row_id, **{field: data.get(field) for field in PUBLIC_FIELDS}}
+    result = {"id": row_id, **{field: data.get(field) for field in PUBLIC_FIELDS}, "format": export_format(data)}
     result["downloadable"] = data.get("status") == "completed" and bool(data.get("file_path"))
     return result
 
 
-async def _audit(organization_id: str, event_type: str, export_id: str, summary: str, metadata: dict[str, Any] | None = None) -> None:
+async def _audit(organization_id: str, event_type: str, export_id: str, summary: str, metadata: dict[str, Any] | None = None,
+                 entity_type: str = "export") -> None:
     user_id, _ = docs_access._identity()
     await tables.insert(AUDIT_TABLE, {
         "organization_id": organization_id,
         "event_type": event_type,
-        "entity_type": "export",
+        "entity_type": entity_type,
         "entity_id": export_id,
         "summary": summary,
         "actor": user_id or "workflow",
@@ -183,18 +210,18 @@ def normalize_organization_ids(values: Any) -> list[str]:
     return result
 
 
-def normalize_kinds(values: Any) -> list[str]:
+def normalize_kinds(values: Any, order: tuple[str, ...] = KIND_ORDER) -> list[str]:
     if values is None:
-        return list(KIND_ORDER)
+        return list(order)
     if isinstance(values, str):
         values = [values]
     wanted = {str(value).strip() for value in values or [] if str(value).strip()}
-    unknown = wanted - set(KINDS)
+    unknown = wanted - set(order)
     if unknown:
         raise UserError(f"Unknown export kinds: {', '.join(sorted(unknown))}")
     if not wanted:
         raise UserError("Choose at least one kind of record to export")
-    return [kind for kind in KIND_ORDER if kind in wanted]
+    return [kind for kind in order if kind in wanted]
 
 
 async def _authorized_organizations(organization_ids: list[str]) -> dict[str, str]:
@@ -243,7 +270,10 @@ async def build_plan(organization_ids: list[str], kinds: list[str], names: dict[
     return plan
 
 
-def _tasks(plan: list[dict[str, Any]]) -> list[tuple[int, str]]:
+def _tasks(plan: list[dict[str, Any]], fmt: str = FORMAT_ZIP) -> list[tuple[int, str]]:
+    if fmt == FORMAT_RUNBOOK:
+        # Each organization first records its folder paths and asset type definitions.
+        return [(index, kind) for index, org in enumerate(plan) for kind in (META_TASK, *org["kinds"])]
     return [(index, kind) for index, org in enumerate(plan) for kind in org["kinds"]]
 
 
@@ -402,6 +432,282 @@ async def assemble(export_id: str, export: dict[str, Any], state: dict[str, Any]
     return buffer.getvalue(), manifest
 
 
+# ---------------------------------------------------------------- runbooks
+
+
+def _folder_paths(rows: dict[str, dict[str, Any]]) -> dict[str, str]:
+    def path(folder_id: str, depth: int = 0) -> str:
+        folder = rows.get(folder_id)
+        if folder is None or depth > 32:
+            return ""
+        name = rb.text(folder.get("name")) or "Untitled folder"
+        parent = rb.text(folder.get("parent_id"))
+        return " / ".join(part for part in (path(parent, depth + 1) if parent and parent != folder_id else "", name) if part)
+    return {folder_id: path(folder_id) for folder_id in rows}
+
+
+def _descendants(rows: dict[str, dict[str, Any]], roots: list[str]) -> list[str]:
+    children: dict[str, list[str]] = {}
+    for folder_id, data in rows.items():
+        children.setdefault(rb.text(data.get("parent_id")), []).append(folder_id)
+    found: list[str] = []
+    pending = [root for root in roots if root]
+    while pending:
+        current = pending.pop()
+        if current in found:
+            continue
+        found.append(current)
+        pending.extend(children.get(current, []))
+    return sorted(found) + ([""] if "" in roots else [])
+
+
+async def _all_rows(table: str, where: dict[str, Any]) -> list[Any]:
+    rows: list[Any] = []
+    cursor = ""
+    while True:
+        page = await tables.query(table, where=where, after_document_id=cursor, limit=PAGE_SIZE, skip_count=True)
+        batch = list(page.documents or [])
+        rows.extend(batch)
+        if len(batch) < PAGE_SIZE:
+            return rows
+        if len(rows) >= RUNBOOK_META_MAX_ROWS:
+            raise UserError(f"{table} has more than {RUNBOOK_META_MAX_ROWS:,} rows for one organization")
+        cursor = str(batch[-1].id)
+
+
+async def runbook_meta(export: dict[str, Any], state: dict[str, Any], org: dict[str, Any]) -> None:
+    """Freeze one organization's visible folder paths and asset type definitions into a part."""
+    include_restricted = bool(export.get("include_restricted"))
+    meta: dict[str, Any] = {"folders": {}, "password_folders": {}, "asset_types": {}, "document_folder_ids": None}
+    folder_sources = (("documents", "docs-document-folders", "folders", "document_folders"),
+                      ("passwords", "docs-password-folders", "password_folders", "password_folders"))
+    for owner, table, key, kind in folder_sources:
+        if owner in org["kinds"]:
+            try:
+                rows = await _all_rows(table, {"organization_id": org["id"], **_restriction_filter(kind, include_restricted)})
+            except Exception:
+                rows = []
+            visible = {str(row.id): _data(row) for row in rows if _row_visible(kind, _data(row), org, include_restricted)}
+            meta[key] = _folder_paths(visible)
+            if key == "folders" and org.get("folder_ids") is not None:
+                meta["document_folder_ids"] = _descendants(visible, list(org["folder_ids"]))
+    if "flexible_assets" in org["kinds"]:
+        rows = await _all_rows("docs-flexible-asset-types", {"organization_id": org["id"]})
+        granted = org.get("asset_type_ids")
+        chosen = org.get("asset_type_filter")
+        for row in rows:
+            row_id, data = str(row.id), _data(row)
+            if data.get("organization_id") != org["id"] or (granted is not None and row_id not in granted) or (chosen is not None and row_id not in chosen):
+                continue
+            meta["asset_types"][row_id] = {"name": rb.text(data.get("name")) or "Untitled type", "fields": data.get("fields") if isinstance(data.get("fields"), list) else []}
+    path = f"{export['prefix']}/parts/{state['task_index']:04d}-meta.json"
+    await files.write(path, json.dumps(meta, ensure_ascii=False), location=EXPORT_LOCATION, scope=export["scope"])
+    state["parts"] = [part for part in state.get("parts", []) if part["path"] != path] + [{"task": state["task_index"], "path": path, "meta": True}]
+    state.setdefault("meta", {})[org["id"]] = path
+
+
+async def _read_meta(export: dict[str, Any], state: dict[str, Any], org: dict[str, Any]) -> dict[str, Any]:
+    path = (state.get("meta") or {}).get(org["id"])
+    if not path:
+        return {"folders": {}, "password_folders": {}, "asset_types": {}, "document_folder_ids": None}
+    return json.loads(await files.read(path, location=EXPORT_LOCATION, scope=export["scope"]))
+
+
+def _image_type(data: dict[str, Any]) -> str | None:
+    declared = str(data.get("content_type") or "").split(";")[0].strip().lower()
+    if declared in _IMAGE_TYPES.values():
+        return declared
+    extension = str(data.get("file_name") or data.get("storage_path") or "").rsplit(".", 1)[-1].lower()
+    return _IMAGE_TYPES.get(extension)
+
+
+async def _resolve_images(ids: list[str], org: dict[str, Any], export: dict[str, Any], state: dict[str, Any],
+                          cache: dict[str, dict[str, str]]) -> dict[str, dict[str, str]]:
+    """Embed each referenced attachment the runbook may show as a data URI, within the size caps."""
+    include_restricted = bool(export.get("include_restricted"))
+    for attachment_id in ids:
+        if attachment_id in cache:
+            continue
+        try:
+            row = await tables.get(ATTACHMENTS_TABLE, attachment_id)
+        except Exception:
+            row = None
+        data = _data(row) if row is not None else {}
+        name = rb.text(data.get("file_name")) or "image"
+        content_type = _image_type(data)
+        visible = (
+            row is not None and data.get("organization_id") == org["id"] and not data.get("quarantined")
+            and (include_restricted or docs_access.is_unrestricted(data))
+            and bool(data.get("storage_path")) and bool(data.get("storage_location")) and content_type is not None
+        )
+        if not visible:
+            cache[attachment_id] = {"omitted": name, "reason": "unavailable"}
+            state["images_omitted"] = int(state.get("images_omitted") or 0) + 1
+            continue
+        used = int(state.get("images_bytes") or 0)
+        size = data.get("size_bytes")
+        if isinstance(size, int) and (size > RUNBOOK_MAX_IMAGE_BYTES or used + size > RUNBOOK_MAX_IMAGES_BYTES):
+            cache[attachment_id] = {"omitted": name, "reason": "limit"}
+            state["images_omitted"] = int(state.get("images_omitted") or 0) + 1
+            continue
+        try:
+            content = await files.read_bytes(str(data["storage_path"]), location=str(data["storage_location"]), scope=org["id"])
+        except Exception:
+            cache[attachment_id] = {"omitted": name, "reason": "unavailable"}
+            state["images_omitted"] = int(state.get("images_omitted") or 0) + 1
+            continue
+        if len(content) > RUNBOOK_MAX_IMAGE_BYTES or used + len(content) > RUNBOOK_MAX_IMAGES_BYTES:
+            cache[attachment_id] = {"omitted": name, "reason": "limit"}
+            state["images_omitted"] = int(state.get("images_omitted") or 0) + 1
+            continue
+        state["images_bytes"] = used + len(content)
+        state["images_included"] = int(state.get("images_included") or 0) + 1
+        cache[attachment_id] = {"src": f"data:{content_type};base64,{base64.b64encode(content).decode('ascii')}"}
+    return cache
+
+
+def _runbook_where(kind: str, org: dict[str, Any], include_restricted: bool) -> dict[str, Any]:
+    return {"organization_id": org["id"], **_restriction_filter(kind, include_restricted)}
+
+
+def _runbook_row_included(kind: str, data: dict[str, Any], org: dict[str, Any], include_restricted: bool, meta: dict[str, Any]) -> bool:
+    if not _row_visible(kind, data, org, include_restricted) or data.get("archived") is True:
+        return False
+    if kind in {"configurations", "locations", "flexible_assets"} and data.get("is_enabled") is False:
+        return False
+    if kind == "documents" and meta.get("document_folder_ids") is not None:
+        return rb.text(data.get("folder_id")) in meta["document_folder_ids"]
+    if kind == "flexible_assets":
+        return str(data.get("flexible_asset_type_id") or "") in meta.get("asset_types", {})
+    return True
+
+
+_HTML_FIELDS = ("content", "notes")
+
+
+async def runbook_page(export: dict[str, Any], state: dict[str, Any], org: dict[str, Any], kind: str) -> bool:
+    """Render the next page of one organization's kind into a JSON part; True when the kind is complete."""
+    if kind == META_TASK:
+        await runbook_meta(export, state, org)
+        return True
+    spec = KINDS[kind]
+    include_restricted = bool(export.get("include_restricted"))
+    page_size = RUNBOOK_PAGE_SIZES.get(kind, PAGE_SIZE)
+    try:
+        page = await tables.query(spec["table"], where=_runbook_where(kind, org, include_restricted), after_document_id=state.get("cursor") or "",
+                                  limit=page_size, skip_count=True)
+    except Exception:
+        if spec.get("optional") and not state.get("cursor"):
+            state.setdefault("unavailable", {}).setdefault(org["id"], []).append(kind)
+            return True
+        raise
+    rows = list(page.documents or [])
+    meta = await _read_meta(export, state, org)
+    images: dict[str, dict[str, str]] = {}
+    entries: list[dict[str, Any]] = []
+    for row in rows:
+        row_id, data = str(row.id), _data(row)
+        if not _runbook_row_included(kind, data, org, include_restricted, meta):
+            continue
+        referenced: list[str] = []
+        for key in _HTML_FIELDS:
+            referenced += rb.attachment_ids(data.get(key))
+        if kind == "flexible_assets" and isinstance(data.get("traits"), dict):
+            for value in data["traits"].values():
+                referenced += rb.attachment_ids(value)
+        if referenced:
+            await _resolve_images(list(dict.fromkeys(referenced)), org, export, state, images)
+        entries.append(_runbook_entry(kind, row, row_id, data, org, meta, images))
+    counts = state.setdefault("counts", {}).setdefault(org["id"], {})
+    counts[kind] = int(counts.get(kind) or 0) + len(entries)
+    if counts[kind] > MAX_ROWS_PER_KIND:
+        raise UserError(f"{org['name']} has more than {MAX_ROWS_PER_KIND:,} {kind.replace('_', ' ')}; choose fewer kinds")
+    if entries:
+        path = f"{export['prefix']}/parts/{state['task_index']:04d}-{state.get('page', 0):05d}.json"
+        await files.write(path, json.dumps(entries, ensure_ascii=False), location=EXPORT_LOCATION, scope=export["scope"])
+        state["parts"] = [part for part in state.get("parts", []) if part["path"] != path] + [{"task": state["task_index"], "path": path}]
+    state["page"] = int(state.get("page") or 0) + 1
+    if len(rows) < page_size:
+        return True
+    state["cursor"] = str(rows[-1].id)
+    return False
+
+
+def _runbook_entry(kind: str, row: Any, row_id: str, data: dict[str, Any], org: dict[str, Any], meta: dict[str, Any],
+                   images: dict[str, dict[str, str]]) -> dict[str, Any]:
+    if kind == "documents":
+        folder = meta.get("folders", {}).get(rb.text(data.get("folder_id")), "")
+        name = rb.text(data.get("name")) or "Untitled document"
+        anchor = rb.anchor(org["id"], "doc", row_id)
+        return {"sort": [0 if folder else 1, folder.casefold(), name.casefold(), row_id], "folder": folder, "name": name,
+                "anchor": anchor, "updated": data.get("source_updated_at") or data.get("updated_at") or getattr(row, "updated_at", None),
+                "body": rb.rich_or_text(data.get("content"), images, id_prefix=f"{anchor}-")}
+    if kind == "flexible_assets":
+        asset_type = meta.get("asset_types", {}).get(str(data.get("flexible_asset_type_id") or ""), {})
+        return rb.build_record_entry(kind, row_id, data, org, group=asset_type.get("name", "Custom assets"),
+                                     fields_builder=lambda: rb.asset_record_fields(data.get("traits"), asset_type.get("fields"), data.get("secret_fields"), images))
+    builders = {
+        "configurations": lambda: rb.configuration_fields(data, images),
+        "locations": lambda: rb.location_fields(data, images),
+        "passwords": lambda: rb.password_fields(data, meta.get("password_folders", {}).get(rb.text(data.get("folder_id")), "")),
+        "domains": lambda: rb.domain_fields(data, images),
+        "ssl_certificates": lambda: rb.certificate_fields(data, images),
+    }
+    return rb.build_record_entry(kind, row_id, data, org, fields_builder=builders[kind])
+
+
+def runbook_file_name(names: list[str], when: datetime) -> str:
+    label = re.sub(r'[\\/:*?"<>|\x00-\x1f]+', " ", names[0]).strip()[:80] if len(names) == 1 else f"{len(names)} organizations"
+    return f"Runbook - {label or 'Organization'} - {when.strftime('%Y-%m-%d')}.html"
+
+
+async def assemble_runbook(export: dict[str, Any], state: dict[str, Any], when: datetime) -> bytes:
+    plan = export["plan"]
+    tasks = _tasks(plan, FORMAT_RUNBOOK)
+    generated = rb.datetime_text(when)
+    body: list[str] = []
+    for org_index, org in enumerate(plan):
+        sections: list[tuple[str, list[dict[str, Any]]]] = []
+        for task_index, (index, kind) in enumerate(tasks):
+            if index != org_index or kind == META_TASK:
+                continue
+            entries: list[dict[str, Any]] = []
+            for part in state.get("parts", []):
+                if part["task"] == task_index and not part.get("meta"):
+                    entries.extend(json.loads(await files.read(part["path"], location=EXPORT_LOCATION, scope=export["scope"])))
+            entries.sort(key=lambda entry: entry["sort"])
+            sections.append((kind, entries))
+        body.append(rb.organization_html(org, sections, (state.get("unavailable") or {}).get(org["id"], []), generated))
+    notices = []
+    omitted = int(state.get("images_omitted") or 0)
+    if omitted:
+        notices.append(f"{omitted} image{'s were' if omitted != 1 else ' was'} not embedded (unavailable, or beyond the "
+                       f"{RUNBOOK_MAX_IMAGES_BYTES // (1024 * 1024)} MB image limit for one runbook) and appear as placeholders.")
+    names = [org["name"] for org in plan]
+    title = runbook_file_name(names, when)[: -len(".html")]
+    title_page = rb.title_page_html(names, generated, str(export.get("requested_by_name") or ""), notices)
+    return rb.document_shell(title, title_page, body).encode("utf-8")
+
+
+async def _store_file(path: str, content: bytes, content_type: str, scope: str | None) -> None:
+    """Upload a finished file through a signed PUT; large bodies drop the SDK's inline write connection."""
+    import httpx
+    from urllib.parse import urljoin, urlparse
+
+    signed = await files.get_signed_url(path, method="PUT", content_type=content_type, location=EXPORT_LOCATION, scope=scope)
+    url = str(signed.get("url") if isinstance(signed, dict) else getattr(signed, "url", signed) or "")
+    if not urlparse(url).netloc:
+        base = str(getattr(context, "public_url", "") or "").rstrip("/")
+        if not base:
+            raise UserError("Bifrost did not provide a usable upload address")
+        url = urljoin(f"{base}/", url.lstrip("/"))
+    async with httpx.AsyncClient(timeout=httpx.Timeout(600.0, connect=20.0)) as client:
+        response = await client.put(url, content=content, headers={"Content-Type": content_type})
+        response.raise_for_status()
+    await complete_signed_upload(path=path, location=EXPORT_LOCATION, scope=scope, content_type=content_type,
+                                 size_bytes=len(content), sha256=hashlib.sha256(content).hexdigest())
+
+
 async def _get_export(export_id: str) -> dict[str, Any]:
     row = await tables.get(EXPORTS_TABLE, str(export_id or "").strip())
     if row is None:
@@ -413,8 +719,9 @@ async def _save(export_id: str, changes: dict[str, Any]) -> None:
     await tables.update(EXPORTS_TABLE, export_id, {**changes, "updated_at": _now()})
 
 
-async def _dispatch(export_id: str, generation: str) -> None:
-    execution_id = await workflows.execute(STEP_REF, input_data={"export_id": export_id, "generation": generation})
+async def _dispatch(export_id: str, generation: str, fmt: str = FORMAT_ZIP) -> None:
+    ref = RUNBOOK_STEP_REF if fmt == FORMAT_RUNBOOK else STEP_REF
+    execution_id = await workflows.execute(ref, input_data={"export_id": export_id, "generation": generation})
     current = await _get_export(export_id)
     if (current.get("state") or {}).get("generation") == generation:
         await _save(export_id, {"execution_id": execution_id})
@@ -425,6 +732,43 @@ def _may_view(data: dict[str, Any]) -> bool:
         return True
     own = _caller_org_id()
     return bool(own) and data.get("requester_organization_id") == own and all(org_id == own for org_id in data.get("organization_ids") or [])
+
+
+def _new_row(fmt: str, org_ids: list[str], names: dict[str, str], kinds: list[str], plan: list[dict[str, Any]], *, include_passwords: bool,
+             include_restricted: bool, requester_org: str, export_id: str, generation: str) -> dict[str, Any]:
+    user_id, _ = docs_access._identity()
+    created = _now()
+    folder = "runbooks" if fmt == FORMAT_RUNBOOK else "exports"
+    return {
+        "format": fmt,
+        "requested_by": user_id,
+        "requested_by_name": str(getattr(context, "name", None) or getattr(context, "email", None) or "") or None,
+        "requester_organization_id": requester_org,
+        "organization_ids": org_ids,
+        "organization_names": [names[org_id] for org_id in org_ids],
+        "kinds": kinds,
+        "include_passwords": bool(include_passwords),
+        "include_restricted": include_restricted,
+        "plan": plan,
+        "prefix": f"{requester_org}/{folder}/{export_id}",
+        "scope": requester_org,
+        "status": "queued",
+        "phase": "records",
+        "state": {"generation": generation, "task_index": 0, "cursor": None, "page": 0, "parts": [], "counts": {}},
+        "counts": {},
+        "files_included": 0,
+        "files_skipped": 0,
+        "images_included": 0,
+        "images_omitted": 0,
+        "file_path": None,
+        "file_name": None,
+        "size_bytes": None,
+        "execution_id": None,
+        "created_at": created,
+        "updated_at": created,
+        "completed_at": None,
+        "error": None,
+    }
 
 
 @workflow(name="docs_export_start", description="Start an asynchronous CSV and file export for one or more organizations.", category="Bifrost Docs")
@@ -442,37 +786,10 @@ async def docs_export_start(organization_ids: list[str], kinds: list[str] | None
     requester_org = _caller_org_id()
     if not requester_org:
         raise UserError("No organization is available to hold this export")
-    user_id, _ = docs_access._identity()
     export_id = str(uuid.uuid4())
     generation = str(uuid.uuid4())
-    created = _now()
-    data = {
-        "requested_by": user_id,
-        "requested_by_name": str(getattr(context, "name", None) or getattr(context, "email", None) or "") or None,
-        "requester_organization_id": requester_org,
-        "organization_ids": org_ids,
-        "organization_names": [names[org_id] for org_id in org_ids],
-        "kinds": selected,
-        "include_passwords": bool(include_passwords),
-        "include_restricted": include_restricted,
-        "plan": plan,
-        "prefix": f"{requester_org}/exports/{export_id}",
-        "scope": requester_org,
-        "status": "queued",
-        "phase": "records",
-        "state": {"generation": generation, "task_index": 0, "cursor": None, "page": 0, "parts": [], "counts": {}},
-        "counts": {},
-        "files_included": 0,
-        "files_skipped": 0,
-        "file_path": None,
-        "file_name": None,
-        "size_bytes": None,
-        "execution_id": None,
-        "created_at": created,
-        "updated_at": created,
-        "completed_at": None,
-        "error": None,
-    }
+    data = _new_row(FORMAT_ZIP, org_ids, names, selected, plan, include_passwords=include_passwords, include_restricted=include_restricted,
+                    requester_org=requester_org, export_id=export_id, generation=generation)
     await tables.insert(EXPORTS_TABLE, data, id=export_id)
     for org in plan:
         await _audit(org["id"], "export.requested", export_id, f"Requested an export of {org['name']}",
@@ -487,52 +804,77 @@ async def docs_export_start(organization_ids: list[str], kinds: list[str] | None
     return public_export(export_id, data)
 
 
-@workflow(name="docs_export_step", description="Advance one checkpointed organization export by a bounded step.", category="Bifrost Docs")
-async def docs_export_step(export_id: str, generation: str) -> dict[str, Any]:
+def _progress(state: dict[str, Any]) -> dict[str, Any]:
+    return {"state": state, "counts": state.get("counts", {}), "files_included": state.get("files_included", 0), "files_skipped": state.get("files_skipped", 0),
+            "images_included": state.get("images_included", 0), "images_omitted": state.get("images_omitted", 0)}
+
+
+async def _advance(export_id: str, generation: str, fmt: str) -> dict[str, Any]:
+    """One bounded step of an export or runbook job, holding the generation lease."""
     export = await _get_export(export_id)
     state = dict(export.get("state") or {})
-    if not generation or state.get("generation") != generation or export.get("status") not in ACTIVE:
+    if not generation or state.get("generation") != generation or export.get("status") not in ACTIVE or export_format(export) != fmt:
         return {"id": export_id, "status": "superseded"}
+    noun = "runbook" if fmt == FORMAT_RUNBOOK else "export"
     execution_id = getattr(context, "execution_id", None)
     await _save(export_id, {"status": "running", **({"execution_id": str(execution_id)} if execution_id else {})})
     deadline = time.monotonic() + STEP_BUDGET_SECONDS
     plan = export["plan"]
-    tasks = _tasks(plan)
+    tasks = _tasks(plan, fmt)
     try:
         while state["task_index"] < len(tasks):
             if time.monotonic() >= deadline:
                 state["generation"] = generation = str(uuid.uuid4())
-                await _save(export_id, {"state": state, "counts": state.get("counts", {}), "files_included": state.get("files_included", 0), "files_skipped": state.get("files_skipped", 0)})
-                await _dispatch(export_id, state["generation"])
+                await _save(export_id, _progress(state))
+                await _dispatch(export_id, state["generation"], fmt)
                 return {"id": export_id, "status": "running"}
             if ((await _get_export(export_id)).get("state") or {}).get("generation") != generation:
                 return {"id": export_id, "status": "superseded"}
             org_index, kind = tasks[state["task_index"]]
-            if await export_page(export, state, plan[org_index], kind):
+            page = runbook_page if fmt == FORMAT_RUNBOOK else export_page
+            if await page(export, state, plan[org_index], kind):
                 state.update(task_index=state["task_index"] + 1, cursor=None, page=0)
-            await _save(export_id, {"state": state, "counts": state.get("counts", {}), "files_included": state.get("files_included", 0), "files_skipped": state.get("files_skipped", 0)})
+            await _save(export_id, _progress(state))
         await _save(export_id, {"status": "assembling", "phase": "assembling"})
-        content, manifest = await assemble(export_id, export, state)
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-        file_name = f"bifrost-docs-export-{stamp}.zip"
-        file_path = f"{export['prefix']}/{file_name}"
-        await files.write_bytes(file_path, content, location=EXPORT_LOCATION, scope=export["scope"])
+        when = datetime.now(timezone.utc)
+        if fmt == FORMAT_RUNBOOK:
+            content = await assemble_runbook(export, state, when)
+            file_name = runbook_file_name(export.get("organization_names") or [org["name"] for org in plan], when)
+            file_path = f"{export['prefix']}/runbook-{when.strftime('%Y%m%d-%H%M%S')}.html"
+            summaries = [{"counts": (state.get("counts") or {}).get(org["id"], {})} for org in plan]
+            extra: dict[str, Any] = {"images_included": state.get("images_included", 0), "images_omitted": state.get("images_omitted", 0)}
+        else:
+            content, manifest = await assemble(export_id, export, state)
+            file_name = f"bifrost-docs-export-{when.strftime('%Y%m%d-%H%M%S')}.zip"
+            file_path = f"{export['prefix']}/{file_name}"
+            summaries = manifest["organizations"]
+            extra = {"files_included": manifest["files"]["included"]}
+        content_type = "text/html; charset=utf-8" if fmt == FORMAT_RUNBOOK else "application/zip"
+        await _store_file(file_path, content, content_type.split(";")[0], export["scope"])
         for part in state.get("parts", []):
             try:
                 await files.delete(part["path"], location=EXPORT_LOCATION, scope=export["scope"])
             except Exception:
-                pass  # a leftover part holds no more than the finished zip does
+                pass  # a leftover part holds no more than the finished file does
         state["parts"] = []
         await _save(export_id, {"status": "completed", "phase": "complete", "state": state, "file_path": file_path, "file_name": file_name,
-                                "size_bytes": len(content), "completed_at": _now(), "files_included": manifest["files"]["included"]})
-        for org, summary in zip(plan, manifest["organizations"]):
-            await _audit(org["id"], "export.completed", export_id, f"Completed an export of {org['name']}",
-                         {"counts": summary["counts"], "secrets_included": bool(export.get("include_passwords"))})
+                                "size_bytes": len(content), "completed_at": _now(), **extra})
+        for org, summary in zip(plan, summaries):
+            if fmt == FORMAT_RUNBOOK:
+                await _audit(org["id"], "runbook.completed", export_id, f"Generated a runbook of {org['name']}", {"counts": summary["counts"]}, entity_type="runbook")
+            else:
+                await _audit(org["id"], "export.completed", export_id, f"Completed an export of {org['name']}",
+                             {"counts": summary["counts"], "secrets_included": bool(export.get("include_passwords"))})
         return {"id": export_id, "status": "completed"}
     except Exception as exc:
-        message = str(exc) if isinstance(exc, UserError) else f"The export stopped unexpectedly ({type(exc).__name__}). Resume it to continue from its checkpoint."
+        message = str(exc) if isinstance(exc, UserError) else f"The {noun} stopped unexpectedly ({type(exc).__name__}). Resume it to continue from its checkpoint."
         await _save(export_id, {"status": "failed", "error": message[:500], "state": state})
         return {"id": export_id, "status": "failed"}
+
+
+@workflow(name="docs_export_step", description="Advance one checkpointed organization export by a bounded step.", category="Bifrost Docs")
+async def docs_export_step(export_id: str, generation: str) -> dict[str, Any]:
+    return await _advance(export_id, generation, FORMAT_ZIP)
 
 
 async def _reconcile(export_id: str, data: dict[str, Any]) -> dict[str, Any]:
@@ -547,7 +889,8 @@ async def _reconcile(export_id: str, data: dict[str, Any]) -> dict[str, Any]:
     if status in {"failed", "cancelled", "timeout", "timed_out"}:
         latest = await _get_export(export_id)
         if latest.get("status") in ACTIVE and latest.get("execution_id") == data.get("execution_id"):
-            changes = {"status": "failed", "error": "The export worker stopped. Resume it to continue from its checkpoint."}
+            noun = "runbook" if export_format(latest) == FORMAT_RUNBOOK else "export"
+            changes = {"status": "failed", "error": f"The {noun} worker stopped. Resume it to continue from its checkpoint."}
             await _save(export_id, changes)
             return {**latest, **changes}
     return data
@@ -561,7 +904,7 @@ async def docs_export_list(limit: int = 50) -> dict[str, Any]:
     exports = []
     for row in page.documents or []:
         data = _data(row)
-        if not _may_view(data):
+        if not _may_view(data) or export_format(data) != FORMAT_ZIP:
             continue
         exports.append(public_export(str(row.id), await _reconcile(str(row.id), data)))
     return {"exports": exports, "kinds": list(KIND_ORDER), "can_include_passwords": _is_platform_admin()}
@@ -570,9 +913,14 @@ async def docs_export_list(limit: int = 50) -> dict[str, Any]:
 async def _viewable_export(export_id: str) -> dict[str, Any]:
     await docs_access.require_docs_admin("Managing exports")
     data = await _get_export(export_id)
-    if not _may_view(data):
+    if not _may_view(data) or export_format(data) != FORMAT_ZIP:
         raise UserError("Export not found")
     return data
+
+
+async def _signed_download(export_id: str, data: dict[str, Any]) -> str:
+    signed = await files.get_signed_url(str(data["file_path"]), method="GET", location=EXPORT_LOCATION, scope=data.get("scope"), expires_in=300)
+    return str(signed["url"])
 
 
 @workflow(name="docs_export_download", description="Return a short-lived download link for a completed organization export.", category="Bifrost Docs")
@@ -582,10 +930,20 @@ async def docs_export_download(export_id: str) -> dict[str, Any]:
         raise UserError("Only platform administrators can download exports that contain password values")
     if data.get("status") != "completed" or not data.get("file_path"):
         raise UserError("This export is not ready to download")
-    signed = await files.get_signed_url(str(data["file_path"]), method="GET", location=EXPORT_LOCATION, scope=data.get("scope"), expires_in=300)
+    url = await _signed_download(export_id, data)
     for org_id in data.get("organization_ids") or []:
         await _audit(org_id, "export.downloaded", str(export_id), "Downloaded an organization export", {"secrets_included": bool(data.get("include_passwords"))})
-    return {"url": signed["url"], "file_name": data.get("file_name")}
+    return {"url": url, "file_name": data.get("file_name")}
+
+
+async def _resume(export_id: str, data: dict[str, Any]) -> dict[str, Any]:
+    if data.get("status") != "failed":
+        raise UserError(f"Only a failed {'runbook' if export_format(data) == FORMAT_RUNBOOK else 'export'} can be resumed")
+    state = dict(data.get("state") or {})
+    state["generation"] = str(uuid.uuid4())
+    await _save(export_id, {"status": "queued", "error": None, "state": state})
+    await _dispatch(export_id, state["generation"], export_format(data))
+    return public_export(export_id, {**data, "status": "queued", "error": None})
 
 
 @workflow(name="docs_export_resume", description="Resume a failed organization export from its last checkpoint.", category="Bifrost Docs")
@@ -593,18 +951,10 @@ async def docs_export_resume(export_id: str) -> dict[str, Any]:
     data = await _viewable_export(export_id)
     if data.get("include_passwords") and not _is_platform_admin():
         raise UserError("Only platform administrators can resume exports that contain password values")
-    if data.get("status") != "failed":
-        raise UserError("Only a failed export can be resumed")
-    state = dict(data.get("state") or {})
-    state["generation"] = str(uuid.uuid4())
-    await _save(export_id, {"status": "queued", "error": None, "state": state})
-    await _dispatch(export_id, state["generation"])
-    return public_export(export_id, {**data, "status": "queued", "error": None})
+    return await _resume(export_id, data)
 
 
-@workflow(name="docs_export_delete", description="Cancel or delete an organization export and its stored files.", category="Bifrost Docs")
-async def docs_export_delete(export_id: str) -> dict[str, Any]:
-    data = await _viewable_export(export_id)
+async def _delete(export_id: str, data: dict[str, Any]) -> None:
     paths = [part["path"] for part in (data.get("state") or {}).get("parts", [])]
     if data.get("file_path"):
         paths.append(str(data["file_path"]))
@@ -616,6 +966,136 @@ async def docs_export_delete(export_id: str) -> dict[str, Any]:
         except Exception:
             pass
     await tables.delete_document(EXPORTS_TABLE, str(export_id))
+
+
+@workflow(name="docs_export_delete", description="Cancel or delete an organization export and its stored files.", category="Bifrost Docs")
+async def docs_export_delete(export_id: str) -> dict[str, Any]:
+    data = await _viewable_export(export_id)
+    await _delete(export_id, data)
     for org_id in data.get("organization_ids") or []:
         await _audit(org_id, "export.deleted", str(export_id), "Deleted an organization export")
+    return {"id": export_id, "deleted": True}
+
+
+# ---------------------------------------------------------------- runbook workflows (any Docs role)
+
+
+def normalize_filter_keys(values: Any, org_ids: list[str]) -> dict[str, list[str]] | None:
+    """``["<org id>:<id>", ...]`` -> {org id: [ids]}; None when no filter was chosen."""
+    if values is None:
+        return None
+    if isinstance(values, str):
+        values = [values]
+    if not isinstance(values, (list, tuple)):
+        raise UserError("Filters must be lists of organization-scoped IDs")
+    chosen: dict[str, list[str]] = {}
+    for value in values:
+        org_id, separator, item = str(value or "").partition(":")
+        if not separator or org_id not in org_ids:
+            continue
+        chosen.setdefault(org_id, [])
+        if item.strip() not in chosen[org_id]:
+            chosen[org_id].append(item.strip())
+    return chosen if values else None
+
+
+@workflow(name="docs_runbook_start", description="Start generating a printable HTML runbook for one or more organizations.", category="Bifrost Docs")
+async def docs_runbook_start(organization_ids: list[str], kinds: list[str] | None = None, folder_ids: list[str] | None = None,
+                             asset_type_ids: list[str] | None = None) -> dict[str, Any]:
+    """Any Docs role may generate a runbook of what it can see. Password values are never included."""
+    await docs_access.require_docs_user("Generating a runbook")
+    org_ids = normalize_organization_ids(organization_ids)
+    selected = normalize_kinds(kinds, RUNBOOK_KIND_ORDER)
+    folders = normalize_filter_keys(folder_ids, org_ids)
+    asset_types = normalize_filter_keys(asset_type_ids, org_ids)
+    try:
+        names = await _authorized_organizations(org_ids)
+    except UserError:
+        raise UserError("You can generate runbooks only for organizations you can see") from None
+    plan = await build_plan(org_ids, selected, names)
+    for org in plan:
+        # Unfiled documents ("") stay selectable; an organization the filter does not mention gets no documents.
+        org["folder_ids"] = None if folders is None else folders.get(org["id"], [])
+        org["asset_type_filter"] = None if asset_types is None else asset_types.get(org["id"], [])
+    include_restricted = await docs_access.caller_is_docs_admin()
+    requester_org = _caller_org_id()
+    if not requester_org:
+        raise UserError("No organization is available to hold this runbook")
+    export_id = str(uuid.uuid4())
+    generation = str(uuid.uuid4())
+    data = _new_row(FORMAT_RUNBOOK, org_ids, names, selected, plan, include_passwords=False, include_restricted=include_restricted,
+                    requester_org=requester_org, export_id=export_id, generation=generation)
+    await tables.insert(EXPORTS_TABLE, data, id=export_id)
+    for org in plan:
+        await _audit(org["id"], "runbook.requested", export_id, f"Requested a runbook of {org['name']}", {"kinds": org["kinds"]}, entity_type="runbook")
+    try:
+        await _dispatch(export_id, generation, FORMAT_RUNBOOK)
+    except Exception:
+        await _save(export_id, {"status": "failed", "error": "The runbook could not be scheduled. Resume it to try again."})
+        raise UserError("The runbook could not be scheduled; resume it from the runbook list") from None
+    return public_export(export_id, data)
+
+
+@workflow(name="docs_runbook_step", description="Advance one checkpointed runbook by a bounded step.", category="Bifrost Docs")
+async def docs_runbook_step(export_id: str, generation: str) -> dict[str, Any]:
+    return await _advance(export_id, generation, FORMAT_RUNBOOK)
+
+
+async def _viewable_runbook(export_id: str) -> tuple[dict[str, Any], bool]:
+    """Docs Administrators manage every runbook in their scope; everyone else only their own."""
+    await docs_access.require_docs_user("Managing runbooks")
+    row = await tables.get(EXPORTS_TABLE, str(export_id or "").strip())
+    if row is None:
+        raise UserError("Runbook not found")
+    data = _data(row)
+    is_admin = await docs_access.caller_is_docs_admin()
+    user_id, _ = docs_access._identity()
+    if export_format(data) != FORMAT_RUNBOOK or not _may_view(data) or (not is_admin and data.get("requested_by") != user_id):
+        raise UserError("Runbook not found")
+    return data, is_admin
+
+
+@workflow(name="docs_runbook_list", description="List runbooks the caller may see, with progress.", category="Bifrost Docs")
+async def docs_runbook_list(limit: int = 50) -> dict[str, Any]:
+    await docs_access.require_docs_user("Viewing runbooks")
+    is_admin = await docs_access.caller_is_docs_admin()
+    user_id, _ = docs_access._identity()
+    where: dict[str, Any] = {"format": FORMAT_RUNBOOK}
+    if not docs_access.caller_is_provider():
+        where["requester_organization_id"] = _caller_org_id() or "-"
+    if not is_admin:
+        where["requested_by"] = user_id or "-"
+    page = await tables.query(EXPORTS_TABLE, where=where, order_by="created_at", order_dir="desc", limit=max(1, min(int(limit or 50), 200)))
+    runbooks = []
+    for row in page.documents or []:
+        data = _data(row)
+        if export_format(data) != FORMAT_RUNBOOK or not _may_view(data) or (not is_admin and data.get("requested_by") != user_id):
+            continue
+        runbooks.append(public_export(str(row.id), await _reconcile(str(row.id), data)))
+    return {"runbooks": runbooks, "kinds": list(RUNBOOK_KIND_ORDER), "is_admin": is_admin}
+
+
+@workflow(name="docs_runbook_download", description="Return a short-lived link to a completed runbook HTML file.", category="Bifrost Docs")
+async def docs_runbook_download(export_id: str) -> dict[str, Any]:
+    data, _ = await _viewable_runbook(export_id)
+    if data.get("status") != "completed" or not data.get("file_path"):
+        raise UserError("This runbook is not ready to download")
+    url = await _signed_download(export_id, data)
+    for org_id in data.get("organization_ids") or []:
+        await _audit(org_id, "runbook.downloaded", str(export_id), "Downloaded a runbook", entity_type="runbook")
+    return {"url": url, "file_name": data.get("file_name")}
+
+
+@workflow(name="docs_runbook_resume", description="Resume a failed runbook from its last checkpoint.", category="Bifrost Docs")
+async def docs_runbook_resume(export_id: str) -> dict[str, Any]:
+    data, _ = await _viewable_runbook(export_id)
+    return await _resume(export_id, data)
+
+
+@workflow(name="docs_runbook_delete", description="Cancel or delete a runbook and its stored file.", category="Bifrost Docs")
+async def docs_runbook_delete(export_id: str) -> dict[str, Any]:
+    data, _ = await _viewable_runbook(export_id)
+    await _delete(export_id, data)
+    for org_id in data.get("organization_ids") or []:
+        await _audit(org_id, "runbook.deleted", str(export_id), "Deleted a runbook", entity_type="runbook")
     return {"id": export_id, "deleted": True}

@@ -1733,9 +1733,11 @@ tables:
   8c4f2b6e-3d1a-4e7b-9f05-6a2c1d8e4b37:
     id: 8c4f2b6e-3d1a-4e7b-9f05-6a2c1d8e4b37
     name: docs-exports
-    description: Organization export jobs (CSV and file zips). Written and read only through the guarded export workflows.
+    description: Organization export jobs (CSV and file zips) and printable HTML runbooks. Written and read only through the guarded export and runbook workflows.
     schema:
       columns:
+      - name: format
+        type: string
       - name: requested_by
         type: string
       - name: requested_by_name
@@ -1769,6 +1771,10 @@ tables:
       - name: files_included
         type: int
       - name: files_skipped
+        type: int
+      - name: images_included
+        type: int
+      - name: images_omitted
         type: int
       - name: file_path
         type: string

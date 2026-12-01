@@ -2,18 +2,26 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const refs = {
+  start: "functions/exports.py::docs_runbook_start",
+  list: "functions/exports.py::docs_runbook_list",
+  download: "functions/exports.py::docs_runbook_download",
+  resume: "functions/exports.py::docs_runbook_resume",
+  remove: "functions/exports.py::docs_runbook_delete",
+};
 const mocks = vi.hoisted(() => ({
+  mutate: new Map<string, ReturnType<typeof vi.fn>>(),
   query: vi.fn(),
-  get: vi.fn(),
-  download: vi.fn(),
   organizationId: "",
   mode: { kind: "picker" } as { kind: string; organizationId?: string },
-  organizations: [{ id: "org-a", name: "Alpha" }, { id: "org-b", name: "Beta" }],
+  organizations: [{ id: "org-a", name: "Alpha" }, { id: "org-b", name: "Beta" }, { id: "org-c", name: "Gamma" }],
 }));
 vi.mock("bifrost", () => ({
-  tables: { query: mocks.query, get: mocks.get },
-  files: { download: mocks.download },
-  useWorkflowMutation: () => ({ mutate: vi.fn(), loading: false }),
+  tables: { query: mocks.query },
+  useWorkflowMutation: (reference: string) => ({ loading: false, mutate: mocks.mutate.get(reference) ?? vi.fn() }),
+}));
+vi.mock("@/components/bifrost/BfDialog", () => ({
+  BfDialog: ({ open, title, children, footer }: { open: boolean; title: string; children: React.ReactNode; footer?: React.ReactNode }) => open ? <section role="dialog" aria-label={title}><h2>{title}</h2>{children}{footer}</section> : null,
 }));
 vi.mock("@/components/layout/useDocsOrganizations", () => ({
   useDocsOrganizations: () => ({ organizationId: mocks.organizationId, mode: mocks.mode, organizations: mocks.organizations, loading: false, error: "", retry: vi.fn() }),
@@ -22,87 +30,121 @@ vi.mock("@/components/layout/useDocsOrganizations", () => ({
 import { RunbookPage } from "./RunbookPage";
 import { clearDataCache } from "@/lib/data";
 
-const rows: Record<string, Array<{ id: string; data: Record<string, unknown> }>> = {
-  "docs-documents": [
-    { id: "doc-a", data: { organization_id: "org-a", name: "Alpha network", content: '<p>Rack layout</p><img alt="Rack" src="bifrost-attachment:att-1"><script>window.pwned=true</script>' } },
-    { id: "doc-b", data: { organization_id: "org-b", name: "Beta backups", content: "<p>Nightly</p>" } },
-  ],
-  "docs-passwords": [{ id: "pw-1", data: { organization_id: "org-a", name: "Firewall admin", username: "admin", has_password: true, secret_ciphertext: "CIPHER" } }],
-};
+const ready = { id: "rb-1", format: "runbook", organization_ids: ["org-a"], organization_names: ["Alpha"], kinds: ["documents"], status: "completed", counts: { "org-a": { documents: 3, passwords: 2 } }, size_bytes: 4096, created_at: "2026-11-30T10:00:00Z", file_name: "Runbook - Alpha - 2026-11-30.html", downloadable: true };
+const failed = { ...ready, id: "rb-2", organization_names: ["Beta"], organization_ids: ["org-b"], status: "failed", error: "The runbook stopped unexpectedly", downloadable: false };
+
+function setup(list: Record<string, unknown> = { runbooks: [ready, failed], is_admin: false }) {
+  mocks.mutate.clear();
+  mocks.mutate.set(refs.list, vi.fn().mockResolvedValue(list));
+  mocks.mutate.set(refs.start, vi.fn().mockResolvedValue({ id: "rb-3", status: "queued" }));
+  mocks.mutate.set(refs.download, vi.fn().mockResolvedValue({ url: "https://files.example/runbook.html?sig=1", file_name: "Runbook - Alpha - 2026-11-30.html" }));
+  mocks.mutate.set(refs.resume, vi.fn().mockResolvedValue({}));
+  mocks.mutate.set(refs.remove, vi.fn().mockResolvedValue({}));
+}
 
 beforeEach(() => {
   clearDataCache();
   mocks.organizationId = "";
   mocks.mode = { kind: "picker" };
-  mocks.organizations = [{ id: "org-a", name: "Alpha" }, { id: "org-b", name: "Beta" }];
-  mocks.query.mockImplementation(async (table: string, options: { where?: { organization_id?: string } }) => ({
-    documents: (rows[table] ?? []).filter((row) => row.data.organization_id === options.where?.organization_id),
-  }));
-  mocks.get.mockResolvedValue({ id: "att-1", data: { organization_id: "org-a", storage_path: "org-a/bifrost/documents/doc-a/att-1/rack.png", storage_location: "docs-content" } });
-  mocks.download.mockResolvedValue(new Blob(["png"]));
-  URL.createObjectURL = vi.fn(() => "blob:rack");
-  URL.revokeObjectURL = vi.fn();
+  mocks.organizations = [{ id: "org-a", name: "Alpha" }, { id: "org-b", name: "Beta" }, { id: "org-c", name: "Gamma" }];
+  mocks.query.mockResolvedValue({ documents: [] });
+  setup();
 });
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
-
-function chooseOrganizations(...names: string[]) {
-  fireEvent.click(screen.getByRole("combobox", { name: "Organizations" }));
-  for (const name of names) fireEvent.click(screen.getByRole("option", { name }));
-}
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
 describe("Runbook page", () => {
-  it("builds a printable runbook for several organizations with covers, contents, and resolved images", async () => {
-    const print = vi.spyOn(window, "print").mockImplementation(() => {});
+  it("starts one runbook job for several organizations and chosen kinds", async () => {
     render(<RunbookPage />);
-    chooseOrganizations("Alpha", "Beta");
-    fireEvent.click(screen.getByRole("button", { name: "Build runbook" }));
-
-    const alpha = await screen.findByRole("article", { name: "Alpha runbook" });
-    const beta = screen.getByRole("article", { name: "Beta runbook" });
-    expect(within(alpha).getByRole("heading", { level: 1, name: "Alpha" })).toBeInTheDocument();
-    expect(within(beta).getByRole("heading", { level: 1, name: "Beta" })).toBeInTheDocument();
-    expect(within(alpha).getByRole("navigation", { name: "Alpha contents" })).toHaveTextContent("Alpha network");
-    expect(await within(alpha).findByText("Rack layout")).toBeInTheDocument();
-    expect(within(beta).queryByText("Rack layout")).not.toBeInTheDocument();
-    expect(await within(beta).findByText("Nightly")).toBeInTheDocument();
-
-    // Images go through the permission-checked attachment row and file download for that organization.
-    await waitFor(() => expect(mocks.download).toHaveBeenCalledWith("org-a/bifrost/documents/doc-a/att-1/rack.png", { location: "docs-content", scope: "org-a" }));
-    await waitFor(() => expect(within(alpha).getByAltText("Rack")).toHaveAttribute("src", "blob:rack"));
-    expect(document.querySelector("script")).toBeNull();
-
-    // Password metadata is masked; secret columns never render.
-    expect(within(alpha).getByText("Firewall admin")).toBeInTheDocument();
-    expect(within(alpha).getByText("••••••••")).toBeInTheDocument();
-    expect(alpha).not.toHaveTextContent("CIPHER");
-
-    // Every read was scoped to one of the chosen organizations.
-    for (const [, options] of mocks.query.mock.calls) expect(["org-a", "org-b"]).toContain(options.where.organization_id);
-
-    fireEvent.click(screen.getByRole("button", { name: "Print / Save as PDF" }));
-    expect(print).toHaveBeenCalled();
+    await screen.findByRole("table", { name: "Runbooks" });
+    fireEvent.click(screen.getByRole("combobox", { name: "Organizations" }));
+    fireEvent.click(screen.getByRole("option", { name: "Alpha" }));
+    fireEvent.click(screen.getByRole("option", { name: "Gamma" }));
+    fireEvent.click(screen.getByText("Domains"));
+    fireEvent.click(screen.getByRole("button", { name: "Generate runbook" }));
+    await waitFor(() => expect(mocks.mutate.get(refs.start)).toHaveBeenCalledTimes(1));
+    const [payload] = mocks.mutate.get(refs.start)!.mock.calls[0];
+    expect(payload.organization_ids).toEqual(["org-a", "org-c"]);
+    expect(payload.kinds).toContain("documents");
+    expect(payload.kinds).not.toContain("domains");
+    expect(payload).not.toHaveProperty("folder_ids");
+    expect(await screen.findByText(/Generating a runbook for 2 organizations/)).toBeInTheDocument();
+    // No in-app preview is rendered.
+    expect(screen.queryByRole("article")).not.toBeInTheDocument();
   });
 
-  it("limits a customer to their own organization", async () => {
+  it("preselects the organization from the route", async () => {
+    mocks.organizationId = "org-b";
+    render(<RunbookPage />);
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "Organizations" })).toHaveTextContent("Beta"));
+    fireEvent.click(screen.getByRole("button", { name: "Generate runbook" }));
+    await waitFor(() => expect(mocks.mutate.get(refs.start)).toHaveBeenCalledWith(expect.objectContaining({ organization_ids: ["org-b"] })));
+  });
+
+  it("lists runbooks with the organization first and downloads through the guarded workflow", async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, blob: async () => new Blob(["<html></html>"]) });
+    vi.stubGlobal("fetch", fetchMock);
+    URL.createObjectURL = vi.fn(() => "blob:runbook");
+    URL.revokeObjectURL = vi.fn();
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    render(<RunbookPage />);
+    const table = await screen.findByRole("table", { name: "Runbooks" });
+    expect(within(table).getAllByRole("columnheader")[0]).toHaveTextContent("Organization");
+    expect(within(table).getByText("Ready")).toBeInTheDocument();
+    expect(within(table).getAllByText("5")).toHaveLength(2);
+    expect(within(table).getByText("The runbook stopped unexpectedly")).toBeInTheDocument();
+    fireEvent.click(within(table).getByRole("button", { name: "Download runbook Alpha" }));
+    await waitFor(() => expect(mocks.mutate.get(refs.download)).toHaveBeenCalledWith({ export_id: "rb-1" }));
+    await waitFor(() => expect(click).toHaveBeenCalled());
+    expect(fetchMock).toHaveBeenCalledWith("https://files.example/runbook.html?sig=1");
+    const anchor = click.mock.contexts[0] as HTMLAnchorElement;
+    expect(anchor.download).toBe("Runbook - Alpha - 2026-11-30.html");
+  });
+
+  it("opens a runbook in a new tab and resumes a failed one", async () => {
+    const tab = { opener: {}, location: { href: "" }, close: vi.fn() };
+    const open = vi.spyOn(window, "open").mockImplementation(() => tab as unknown as Window);
+    render(<RunbookPage />);
+    const table = await screen.findByRole("table", { name: "Runbooks" });
+    fireEvent.click(within(table).getByRole("button", { name: "Open runbook Alpha" }));
+    await waitFor(() => expect(tab.location.href).toBe("https://files.example/runbook.html?sig=1"));
+    expect(open).toHaveBeenCalledWith("", "_blank");
+    expect(tab.opener).toBeNull();
+    fireEvent.click(within(table).getByRole("button", { name: "Resume" }));
+    await waitFor(() => expect(mocks.mutate.get(refs.resume)).toHaveBeenCalledWith({ export_id: "rb-2" }));
+  });
+
+  it("confirms before deleting a runbook", async () => {
+    render(<RunbookPage />);
+    const table = await screen.findByRole("table", { name: "Runbooks" });
+    fireEvent.click(within(table).getByRole("button", { name: "Delete runbook Alpha" }));
+    const dialog = screen.getByRole("dialog", { name: "Delete this runbook?" });
+    expect(mocks.mutate.get(refs.remove)).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete runbook" }));
+    await waitFor(() => expect(mocks.mutate.get(refs.remove)).toHaveBeenCalledWith({ export_id: "rb-1" }));
+  });
+
+  it("keeps a customer to their own organization and shows the server's refusal", async () => {
     mocks.mode = { kind: "fixed", organizationId: "org-a" };
     mocks.organizations = [{ id: "org-a", name: "Alpha" }];
+    setup({ runbooks: [], is_admin: false });
+    mocks.mutate.set(refs.start, vi.fn().mockRejectedValue(new Error("You can generate runbooks only for organizations you can see")));
     render(<RunbookPage />);
     const picker = screen.getByRole("combobox", { name: "Organizations" });
     await waitFor(() => expect(picker).toHaveTextContent("Alpha"));
     expect(picker).toHaveAttribute("aria-disabled", "true");
-    fireEvent.click(screen.getByRole("button", { name: "Build runbook" }));
-    await screen.findByRole("article", { name: "Alpha runbook" });
-    expect(screen.queryByRole("article", { name: "Beta runbook" })).not.toBeInTheDocument();
-    expect(mocks.query.mock.calls.every(([, options]) => options.where.organization_id === "org-a")).toBe(true);
+    expect(await screen.findByText("No runbooks yet")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Generate runbook" }));
+    expect(await screen.findByText("You can generate runbooks only for organizations you can see")).toBeInTheDocument();
   });
 
-  it("lets the reader choose which kinds of content to include", async () => {
+  it("sends organization-scoped folder filters when chosen", async () => {
+    mocks.organizationId = "org-a";
+    mocks.query.mockImplementation(async (table: string) => ({ documents: table === "docs-document-folders" ? [{ id: "f-1", data: { name: "Network" } }] : [] }));
     render(<RunbookPage />);
-    chooseOrganizations("Alpha");
-    fireEvent.click(screen.getByText("Passwords (metadata only)"));
-    fireEvent.click(screen.getByRole("button", { name: "Build runbook" }));
-    const alpha = await screen.findByRole("article", { name: "Alpha runbook" });
-    expect(within(alpha).queryByText("Firewall admin")).not.toBeInTheDocument();
-    expect(mocks.query.mock.calls.some(([table]) => table === "docs-passwords")).toBe(false);
+    await waitFor(() => expect(mocks.query).toHaveBeenCalledWith("docs-document-folders", expect.objectContaining({ where: expect.objectContaining({ organization_id: "org-a" }) })));
+    fireEvent.click(screen.getByRole("combobox", { name: "Document folders" }));
+    fireEvent.click(await screen.findByRole("option", { name: "Network" }));
+    fireEvent.click(screen.getByRole("button", { name: "Generate runbook" }));
+    await waitFor(() => expect(mocks.mutate.get(refs.start)).toHaveBeenCalledWith(expect.objectContaining({ organization_ids: ["org-a"], folder_ids: ["org-a:f-1"] })));
   });
 });

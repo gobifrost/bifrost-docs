@@ -78,8 +78,9 @@ file_policies:
     id: 41d52b59-6c25-5239-a18b-577bdc18d5f5
     location: docs-exports
     path: ''
-    # Export zips (which may hold password values) are reachable only through the
-    # guarded docs_export_download workflow; no browser user reads them directly.
+    # Export zips (which may hold password values) and runbook HTML files are reachable
+    # only through the guarded docs_export_download / docs_runbook_download workflows;
+    # no browser user reads them directly.
     policies:
       - name: platform_admin_bypass
         actions: [read, write, delete, list]

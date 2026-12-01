@@ -540,3 +540,75 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
     timeout_seconds: 120
+
+  30d162f5-2810-5225-be97-267dec9eb9c1:
+    id: 30d162f5-2810-5225-be97-267dec9eb9c1
+    name: docs_runbook_start
+    path: functions/exports.py
+    function_name: docs_runbook_start
+    type: workflow
+    description: "Start generating a printable HTML runbook for one or more organizations."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 120
+
+  afce4bab-7cdd-59b2-b01e-71e97b9d905a:
+    id: afce4bab-7cdd-59b2-b01e-71e97b9d905a
+    name: docs_runbook_step
+    path: functions/exports.py
+    function_name: docs_runbook_step
+    type: workflow
+    description: "Advance one checkpointed runbook by a bounded step."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+
+  4b755360-d09a-56ca-90d4-036d09138330:
+    id: 4b755360-d09a-56ca-90d4-036d09138330
+    name: docs_runbook_list
+    path: functions/exports.py
+    function_name: docs_runbook_list
+    type: workflow
+    description: "List runbooks the caller may see, with progress."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 60
+
+  356f7fee-26cf-519d-98c6-5bbd42494950:
+    id: 356f7fee-26cf-519d-98c6-5bbd42494950
+    name: docs_runbook_download
+    path: functions/exports.py
+    function_name: docs_runbook_download
+    type: workflow
+    description: "Return a short-lived link to a completed runbook HTML file."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 60
+
+  8cde7bd0-2398-5bc0-aac3-df754a9df478:
+    id: 8cde7bd0-2398-5bc0-aac3-df754a9df478
+    name: docs_runbook_resume
+    path: functions/exports.py
+    function_name: docs_runbook_resume
+    type: workflow
+    description: "Resume a failed runbook from its last checkpoint."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 60
+
+  3c7a22ed-9659-52d5-895e-0bdf97ef0b7d:
+    id: 3c7a22ed-9659-52d5-895e-0bdf97ef0b7d
+    name: docs_runbook_delete
+    path: functions/exports.py
+    function_name: docs_runbook_delete
+    type: workflow
+    description: "Cancel or delete a runbook and its stored file."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 120

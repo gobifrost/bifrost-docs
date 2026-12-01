@@ -122,8 +122,11 @@ See [the cutover runbook](docs/CUTOVER_RUNBOOK.md) before any live migration.
 Organization exports (Administration → Exports, `/exports`) give Docs
 Administrators a zip of per-kind CSVs, document HTML, attachments and a manifest
 for one or more organizations; password values are excluded unless a platform
-administrator opts in, and every export is audited. The printable runbook
-(`/runbook`) bundles selected organizations for printing or PDF. For disaster
+administrator opts in, and every export is audited. Runbooks (`/runbook`, or
+"Print runbook" on an organization's home) are background jobs on the same
+machinery that produce one standalone, print-ready HTML file (images embedded,
+password values never included); any Docs role may generate one for what it can
+see, and only Docs Administrators see other people's runbooks. For disaster
 recovery use Bifrost's operator-managed Solution full backup. Select configs, secrets,
 table data, and files, then verify export warnings. Current platform export
 captures all registered managed files and preserves table document IDs. Tables

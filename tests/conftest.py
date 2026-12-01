@@ -8,11 +8,12 @@ from modules import docs_access
 
 
 class FakeRoles:
-    def __init__(self, admins=("user-1",), editors=("user-1",)) -> None:
-        self.members = {"role-admin": set(admins), "role-editor": set(editors)}
+    def __init__(self, admins=("user-1",), editors=("user-1",), readers=()) -> None:
+        self.members = {"role-admin": set(admins), "role-editor": set(editors), "role-reader": set(readers)}
 
     async def list(self):
-        return [SimpleNamespace(id="role-admin", name=docs_access.ADMIN_ROLE), SimpleNamespace(id="role-editor", name=docs_access.EDITOR_ROLE)]
+        return [SimpleNamespace(id="role-admin", name=docs_access.ADMIN_ROLE), SimpleNamespace(id="role-editor", name=docs_access.EDITOR_ROLE),
+                SimpleNamespace(id="role-reader", name=docs_access.READER_ROLE)]
 
     async def list_users(self, role_id):
         return sorted(self.members.get(role_id, set()))
@@ -48,3 +49,14 @@ def docs_roles(request, monkeypatch):
     monkeypatch.setattr(docs_access, "roles", roles)
     monkeypatch.setattr(docs_access, "_identity", lambda: ("user-1", False))
     return roles
+
+
+@pytest.fixture(autouse=True)
+def _exports_store_inline(monkeypatch):
+    """Fakes have no signed-upload endpoint; store finished export files through the faked files SDK."""
+    from functions import exports
+
+    async def store(path, content, content_type, scope):
+        await exports.files.write_bytes(path, content, location=exports.EXPORT_LOCATION, scope=scope)
+
+    monkeypatch.setattr(exports, "_store_file", store)

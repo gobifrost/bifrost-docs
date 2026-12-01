@@ -8,7 +8,7 @@ export const ADMINISTRATION_PATH = "/administration";
 export const ADMINISTRATION_SECTIONS = [
   { name: "Data operations", href: "/migration", icon: DatabaseZap, description: "Run and monitor IT Glue migrations, recover exports, and review reconciliation findings." },
   { name: "Exports", href: "/exports", icon: FileArchive, description: "Export one or more organizations as a zip of CSV files, document HTML, attachments, and a manifest." },
-  { name: "Runbooks", href: "/runbook", icon: Printer, description: "Print or save a runbook covering one or more organizations." },
+  { name: "Runbooks", href: "/runbook", icon: Printer, description: "Generate a print-ready runbook file for one or more organizations." },
   { name: "Audit trail", href: "/global/audit-trail", icon: ScrollText, description: "Who viewed, changed, revealed, or exported documentation, across every organization." },
   { name: "Configuration types & statuses", href: "/settings/configuration-types", icon: Tags, description: "Manage the configuration types and statuses used to classify devices." },
   { name: "Settings", href: "/settings", icon: SettingsIcon, description: "Access, IT Glue links, custom asset types, knowledge, and backup and recovery." },
