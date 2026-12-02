@@ -33,12 +33,26 @@ Version `0.1.0` is the migration foundation and control-plane slice. It includes
 - an agent-first native-document draft/revise/publish flow with no migration actions;
 - architecture, parity, cutover, rollback, and acceptance artifacts.
 
-An isolated debug deployment has passed synthetic API migration and browser
-attachment round trips, but this is not a production-readiness claim. A confirmed
-Bifrost core table-policy bypass currently permits an Editor to move an owned row
-across tenant organizations. Keep the app isolated until the platform authorizes
-both old and proposed rows on writes, the role matrix is rerun, and the real
-IT Glue, scale, backup-restore, and customer-acceptance gates in `docs/` are met.
+Version `0.2.0` adds the go-live review: a wiki-style Documents experience
+(tree navigator, folder index, reader with outline, in-place editor), redesigned
+record pages, and a security hardening pass. See
+[the 30 November go-live review](docs/GO_LIVE_REVIEW_20261130.md) for evidence.
+
+### Security model
+
+- Browser code reads and writes tables and files directly, so the row and file
+  policies in `.bifrost/` are the boundary for those calls. The platform checks
+  updates against both the stored row and the proposed row, so a row cannot be
+  moved into another organization.
+- Solution workflows run with Full Access and bypass those policies. Every
+  workflow therefore scopes the organization itself, and any workflow that can
+  touch a `restricted` row calls `modules/docs_access.py`, which resolves the
+  caller's `Bifrost Docs Administrator` membership from the role directory.
+- Customer Editors may write files only beneath `<org>/bifrost/` (native
+  authoring); IT Glue-owned files are migration-managed. File-grant rows are
+  created only by `docs_ensure_file_grant`.
+- Stored IT Glue payloads (`raw`) exclude embedded `_included` records, and
+  relationship payloads keep identifiers only.
 
 ## Install prerequisites
 
@@ -66,8 +80,9 @@ restore.
 
 The administrator's pilot run requires exactly one mapped Bifrost organization
 and writes that organization's selected resources. Bulk/delta runs can cover a
-selected set or all mapped organizations. Password values are not imported;
-password records are metadata and an IT Glue page link only. Do not enter an
+selected set or all mapped organizations. Password values, notes and one-time
+password seeds are imported encrypted and revealed through an audited workflow (see
+`docs/ARCHITECTURE.md`). Do not enter an
 API key in an app field or Solution config.
 
 ## App, sync, and authoring contract
@@ -82,8 +97,13 @@ The agent creates and revises native Bifrost document drafts first. Publishing n
 explicit confirmation and a provider or platform `Bifrost Docs Administrator`.
 Publishing a Contoso, Inc. document makes it available to Contoso staff only, not customer
 users. A future global library is a separate product/authorization decision; it is
-not implied by provider publication. Password values remain excluded from import,
-storage, agent context, and app display.
+not implied by provider publication. Password values are stored only encrypted and
+never enter agent context, logs, or the knowledge index; people reveal them through
+the audited reveal workflow.
+
+Data another system owns is shown live, not imported. To surface it on an
+organization's home page, push a dashboard tile through `modules/dash_tiles.py` or
+the `docs_dash_tile_put` workflow; see [dashboard tiles](docs/DASH_TILES.md).
 
 ## Development
 
@@ -103,8 +123,15 @@ cd apps/bifrost-docs && npm install && npm run build
 ```
 
 See [the cutover runbook](docs/CUTOVER_RUNBOOK.md) before any live migration.
-The legacy CSV export is replaced by Bifrost's operator-managed Solution full
-backup; it is not exposed as a Docs app feature. Select configs, secrets,
+Organization exports (Administration → Exports, `/exports`) give Docs
+Administrators a zip of per-kind CSVs, document HTML, attachments and a manifest
+for one or more organizations; password values are excluded unless a platform
+administrator opts in, and every export is audited. Runbooks (`/runbook`, or
+"Print runbook" on an organization's home) are background jobs on the same
+machinery that produce one standalone, print-ready HTML file (images embedded,
+password values never included); any Docs role may generate one for what it can
+see, and only Docs Administrators see other people's runbooks. For disaster
+recovery use Bifrost's operator-managed Solution full backup. Select configs, secrets,
 table data, and files, then verify export warnings. Current platform export
 captures all registered managed files and preserves table document IDs. Tables
 above 50,000 rows fail closed; use a larger recovery path for that scope.

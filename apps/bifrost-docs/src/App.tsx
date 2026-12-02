@@ -1,7 +1,8 @@
-import { FormEvent, useEffect, useId, useMemo, useRef, useState, isValidElement, type ReactNode } from "react";
-import { FileAccessDeniedError, FilePolicyError, TableAccessDeniedError, files, tables, useBifrostContext, useWorkflowMutation, useWorkflowQuery } from "bifrost";
-import { ArrowLeft, CheckCircle2, Download, ExternalLink, FileText, FolderOpen, KeyRound, Layers, Layers3, Link2, List, Loader2, MapPin, Network, Paperclip, Pencil, Play, Plus, RefreshCw, RotateCcw, Server, ShieldCheck, Trash2, Upload, XCircle } from "lucide-react";
-import { Link, Navigate, NavLink, Route, Routes, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { FormEvent, useEffect, useMemo, useRef, useState, isValidElement, type ReactNode } from "react";
+import { FileAccessDeniedError, FilePolicyError, TableAccessDeniedError, files, useBifrostContext, useWorkflowQuery } from "bifrost";
+import { tables, useFreshOnRefresh, useWorkflowMutation } from "@/lib/data";
+import { Archive, Globe, CalendarClock, ArchiveRestore, ArrowLeft, CheckCircle2, Clock3, Cloud, Copy, Download, ExternalLink, FileText, FolderOpen, KeyRound, Layers, Layers3, Link2, List, Loader2, Lock, MapPin, Network, Paperclip, PenLine, Pencil, Play, Plus, Printer, RefreshCw, RotateCcw, Server, ShieldCheck, Trash2, Upload, XCircle } from "lucide-react";
+import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { BfAlert } from "./components/bifrost/BfAlert";
 import { BfButton } from "./components/bifrost/BfButton";
 import { BfDataTable, type BfDataColumn, type BfDataTableSort } from "./components/bifrost/BfDataTable";
@@ -9,24 +10,37 @@ import { BfDialog } from "./components/bifrost/BfDialog";
 import { BfCombobox, BfMultiSelect, type BfComboboxOption } from "./components/bifrost/BfCombobox";
 import { BfRadioGroup, BfSwitch } from "./components/bifrost/BfSelection";
 import { BfChip } from "./components/bifrost/BfChip";
-import { BfSelect, BfTextField, BfTextarea } from "./components/bifrost/BfField";
-import { catalogEntries, catalogEntry, catalogSearchWhere, catalogEnabledWhere, isCatalogKind, relatedRecordEntry, relatedRecordPath, type CatalogEntry, type CatalogKind } from "./lib/catalog";
+import { BfTextField, BfTextarea } from "./components/bifrost/BfField";
+import { BfSelect } from "./components/bifrost/BfSelect";
+import { catalogEntries, catalogEntry, catalogSearchWhere, catalogEnabledWhere, isCatalogKind, relatedRecordEntry, relatedRecordPath, type CatalogEntry, type CatalogKind, lowerLabel } from "./lib/catalog";
 import { AppShell } from "./components/layout/AppShell";
 import { trackRecentRecord } from "./components/layout/recentRecords";
+import { ADMINISTRATION_PATH, AdministrationPage } from "./pages/AdministrationPage";
 import { AuditTrailPage } from "./pages/AuditTrailPage";
+import { RUNBOOK_PATH, RunbookPage } from "./pages/RunbookPage";
+import { EXPORTS_PATH, ExportsPage } from "./pages/ExportsPage";
 import { DocumentWorkspace } from "./components/DocumentWorkspace";
 import { RichEditor } from "./components/RichEditor";
+import { DocumentBody, RichContent } from "./components/RichContent";
 import { AssetTypeGrid, AssetTypeLink } from "./components/AssetTypeGrid";
 import { UtilityCard } from "./components/UtilityCard";
 import { RecordEnabledAction } from "./components/RecordEnabledAction";
-import { DocumentTools, type DocumentTool } from "./components/DocumentTools";
+import { BfActionMenu } from "./components/bifrost/BfActionMenu";
+import { DocumentBreadcrumbs, DocumentReaderLayout, relativeTime } from "./components/wiki/DocumentReader";
+import { type ReaderHeading } from "./lib/document-html";
+import { FolderOverview } from "./components/wiki/FolderOverview";
+import { LinkedTraitValue, PropertySection, RecordCrumbs, RecordLayout, safeHref, type PropertyRow } from "./components/records/RecordSheet";
+import { DocumentEditorShell } from "./components/wiki/DocumentEditorShell";
+import { useMediaQuery } from "./lib/use-media-query";
+import { useDocsSettings } from "./lib/docs-settings";
+import { SecretCopyButtons, SecretField } from "./components/records/SecretField";
 import { CatalogToolbar } from "./components/CatalogToolbar";
 import { DashboardPage } from "./pages/DashboardPage";
 import { GlobalKindPage, GlobalPage } from "./pages/GlobalPages";
 import { OrganizationsPage } from "./pages/OrganizationsPage";
 import { SettingsRoutes } from "./pages/SettingsPage";
 import { canPublishNativeDraft, documentMutationRefs, documentUpdatePayload, sourceSyncWarning } from "./lib/editing";
-import { extractHeadings, looksLikeHtml, splitDocumentContent, type DocumentHeading } from "./lib/document-content";
+import { looksLikeHtml } from "./lib/document-content";
 import { attachmentLocation, attachmentWorkflowRefs, nativeAttachmentPath, safeAttachmentFileName, type NativeAttachmentParentType } from "./lib/attachment-upload";
 import { draftContentWithoutPendingImages, pendingAttachmentRef, resolvePendingImageRefs } from "./lib/pending-images";
 import { ConfigurationTaxonomyAdmin, ConfigurationTaxonomySelect } from "./components/ConfigurationTaxonomy";
@@ -37,6 +51,8 @@ import { SearchDialog, type CatalogSearchResult } from "./components/layout/Sear
 import { OrgHomePage } from "./pages/OrgHomePage";
 import { queryAllPages } from "./lib/table-query";
 import { useTableInvalidation } from "./lib/table-realtime";
+import { HealthCell, SiteHealthBoard, SiteHealthPanel } from "@/components/site/SiteHealth";
+import { useSiteChecks, type SiteTypeKey } from "@/lib/siteHealth";
 
 type Row = Record<string, unknown> & { id: string };
 type TableDocument = { id: string; data?: Record<string, unknown>; created_at?: string; updated_at?: string };
@@ -83,6 +99,7 @@ function useCatalogPage(entry: CatalogEntry, search: string, page: number, organ
   const [tableScope, setTableScope] = useState("");
   const [realtimeRefresh, setRealtimeRefresh] = useState(0);
   const scope = `${entry.table}:${organizationId}`;
+  useFreshOnRefresh(entry.table, refreshKey);
   const where = useMemo(() => {
     const base = catalogSearchWhere(entry, search) as Record<string, unknown> | undefined;
     const extra: Record<string, unknown> = catalogEnabledWhere(entry.kind, showDisabled);
@@ -154,6 +171,7 @@ function useRecord(table: string, id: string | undefined, refreshKey = 0, realti
   const [tableScope, setTableScope] = useState("");
   const [realtimeRefresh, setRealtimeRefresh] = useState(0);
   const scope = `${table}:${id ?? ""}:${organizationId ?? ""}`;
+  useFreshOnRefresh(table, refreshKey);
   useEffect(() => { setTableId(null); setTableScope(""); setState({ row: null, loading: Boolean(id), error: id ? null : new Error("A record ID is required.") }); }, [scope, id]);
   useEffect(() => {
     let active = true;
@@ -175,6 +193,7 @@ function useRelatedRows(table: string, where: Record<string, unknown>, refreshKe
   const scopedWhere = organizationId ? { ...where, organization_id: organizationId } : where;
   const key = JSON.stringify(scopedWhere);
   const scope = `${table}:${key}`;
+  useFreshOnRefresh(table, refreshKey);
   useEffect(() => { setTableId(null); setTableScope(""); setState({ rows: [], loading: true, error: null }); }, [scope]);
   useEffect(() => {
     let active = true;
@@ -196,16 +215,28 @@ function useRelatedRows(table: string, where: Record<string, unknown>, refreshKe
   return state;
 }
 
-function kindIcon(kind: CatalogKind) { return kind === "documents" ? FileText : kind === "passwords" ? KeyRound : kind === "configurations" ? Server : kind === "locations" ? MapPin : kind === "flexible-assets" || kind === "flexible-asset-types" ? Layers3 : FolderOpen; }
+/** A date with a plain-language hint when it has passed or falls within 30 days. */
+function ExpiryDate({ value }: { value: unknown }) {
+  const day = dateOnly(value);
+  if (!day) return <>—</>;
+  const days = Math.round((Date.parse(`${day}T00:00:00Z`) - Date.now()) / 86_400_000);
+  const tone = days < 0 ? "expired" : days <= 30 ? "soon" : "ok";
+  const note = days < 0 ? "expired" : days <= 30 ? `in ${days} day${days === 1 ? "" : "s"}` : "";
+  return <span className={`expiry-date expiry-date--${tone}`}>{day}{note ? <span className="expiry-date__note"> · {note}</span> : null}</span>;
+}
+function kindIcon(kind: CatalogKind) { return kind === "documents" ? FileText : kind === "passwords" ? KeyRound : kind === "configurations" ? Server : kind === "locations" ? MapPin : kind === "domains" ? Globe : kind === "ssl-certificates" ? ShieldCheck : kind === "flexible-assets" || kind === "flexible-asset-types" ? Layers3 : FolderOpen; }
 
-type EditValues = { name: string; content: string; folderId: string; hostname: string; serial: string; assetTag: string; manufacturer: string; model: string; ipAddress: string; macAddress: string; notes: string; type: string; status: string; address1: string; address2: string; city: string; region: string; postal: string; country: string; phone: string; traits: string; parentId: string; icon: string; fields: string };
+type EditValues = { name: string; content: string; folderId: string; hostname: string; serial: string; assetTag: string; manufacturer: string; model: string; ipAddress: string; macAddress: string; notes: string; type: string; status: string; address1: string; address2: string; city: string; region: string; postal: string; country: string; phone: string; traits: string; parentId: string; icon: string; fields: string; registrar: string; expiresOn: string; host: string; issuedBy: string; validUntil: string; warrantyExpiresAt: string };
+function dateOnly(value: unknown): string { const text = typeof value === "string" ? value : ""; return /^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : ""; }
 function initialValues(row: Row): EditValues {
-  return { name: asText(row.name, ""), content: asText(row.content, asText(row.rendered_content, "")), folderId: asText(row.folder_id, ""), hostname: asText(row.hostname, ""), serial: asText(row.serial_number, ""), assetTag: asText(row.asset_tag, ""), manufacturer: asText(row.manufacturer_name ?? row.manufacturer, ""), model: asText(row.model_name ?? row.model, ""), ipAddress: asText(row.ip_address ?? row.primary_ip, ""), macAddress: asText(row.mac_address, ""), notes: asText(row.notes, ""), type: asText(row.configuration_type_name ?? row.flexible_asset_type_id, ""), status: asText(row.configuration_status_name, ""), address1: asText(row.address_1, ""), address2: asText(row.address_2, ""), city: asText(row.city, ""), region: asText(row.region, ""), postal: asText(row.postal_code, ""), country: asText(row.country, ""), phone: asText(row.phone, ""), traits: row.traits && typeof row.traits === "object" ? JSON.stringify(row.traits, null, 2) : "", parentId: asText(row.parent_id, ""), icon: asText(row.icon, ""), fields: row.fields && typeof row.fields === "object" ? JSON.stringify(row.fields, null, 2) : "" };
+  return { name: asText(row.name, ""), content: asText(row.content, ""), folderId: asText(row.folder_id, ""), hostname: asText(row.hostname, ""), serial: asText(row.serial_number, ""), assetTag: asText(row.asset_tag, ""), manufacturer: asText(row.manufacturer_name ?? row.manufacturer, ""), model: asText(row.model_name ?? row.model, ""), ipAddress: asText(row.ip_address ?? row.primary_ip, ""), macAddress: asText(row.mac_address, ""), notes: asText(row.notes, ""), type: asText(row.configuration_type_name ?? row.flexible_asset_type_id, ""), status: asText(row.configuration_status_name, ""), address1: asText(row.address_1, ""), address2: asText(row.address_2, ""), city: asText(row.city, ""), region: asText(row.region, ""), postal: asText(row.postal_code, ""), country: asText(row.country, ""), phone: asText(row.phone, ""), traits: row.traits && typeof row.traits === "object" ? JSON.stringify(row.traits, null, 2) : "", parentId: asText(row.parent_id, ""), icon: asText(row.icon, ""), fields: row.fields && typeof row.fields === "object" ? JSON.stringify(row.fields, null, 2) : "" , registrar: asText(row.registrar_name, ""), expiresOn: dateOnly(row.expires_on), host: asText(row.host, ""), issuedBy: asText(row.issued_by, ""), validUntil: dateOnly(row.valid_until), warrantyExpiresAt: dateOnly(row.warranty_expires_at) };
 }
 function editablePayload(entry: CatalogEntry, values: EditValues) {
   if (entry.kind === "documents") return documentUpdatePayload({ title: values.name, content: values.content, folderId: values.folderId });
-  if (entry.kind === "configurations") return { name: values.name.trim(), hostname: values.hostname.trim(), serial_number: values.serial.trim(), asset_tag: values.assetTag.trim(), manufacturer_name: values.manufacturer.trim(), model_name: values.model.trim(), ip_address: values.ipAddress.trim(), mac_address: values.macAddress.trim(), notes: values.notes.trim(), configuration_type_name: values.type.trim(), configuration_status_name: values.status.trim() };
+  if (entry.kind === "configurations") return { name: values.name.trim(), hostname: values.hostname.trim(), serial_number: values.serial.trim(), asset_tag: values.assetTag.trim(), manufacturer_name: values.manufacturer.trim(), model_name: values.model.trim(), ip_address: values.ipAddress.trim(), mac_address: values.macAddress.trim(), notes: values.notes.trim(), configuration_type_name: values.type.trim(), configuration_status_name: values.status.trim(), warranty_expires_at: values.warrantyExpiresAt || null };
   if (entry.kind === "locations") return { name: values.name.trim(), notes: values.notes.trim(), address_1: values.address1.trim(), address_2: values.address2.trim(), city: values.city.trim(), region: values.region.trim(), postal_code: values.postal.trim(), country: values.country.trim(), phone: values.phone.trim() };
+  if (entry.kind === "domains") return { name: values.name.trim(), registrar_name: values.registrar.trim(), expires_on: values.expiresOn || null, notes: values.notes.trim() };
+  if (entry.kind === "ssl-certificates") return { name: values.name.trim(), host: values.host.trim(), issued_by: values.issuedBy.trim(), valid_until: values.validUntil || null, notes: values.notes.trim() };
   if (entry.kind === "flexible-asset-types") return { name: values.name.trim(), icon: values.icon.trim(), fields: values.fields.trim() ? JSON.parse(values.fields) : [] };
   if (entry.kind === "flexible-assets") return { name: values.name.trim(), flexible_asset_type_id: values.type.trim(), traits: values.traits.trim() ? JSON.parse(values.traits) : {} };
   return { name: values.name.trim(), parent_id: values.parentId.trim() || null };
@@ -249,12 +280,39 @@ function FlexibleAssetEditor({ values, organizationId, onChange, onValidationCha
 function EditorFields({ entry, values, organizationId, documentId, restricted, onChange, onAssetValidationChange }: { entry: CatalogEntry; values: EditValues; organizationId: string; documentId?: string; restricted?: boolean; onChange: (changes: Partial<EditValues>) => void; onAssetValidationChange?: (errors: Record<string, string>) => void }) {
   const uploadImage = useImageUploader(organizationId, entry.kind === "documents" ? documentId : undefined, Boolean(restricted));
   const input = (label: string, key: keyof EditValues, hint?: string) => <BfTextField label={label} hint={hint} value={values[key]} onChange={(event) => onChange({ [key]: event.target.value })} />;
+  const dateInput = (label: string, key: keyof EditValues) => <BfTextField type="date" label={label} value={values[key]} onChange={(event) => onChange({ [key]: event.target.value })} />;
   if (entry.kind === "documents") return <>{input("Title", "name")}<DocumentFolderField organizationId={organizationId} value={values.folderId} onValueChange={(folderId) => onChange({ folderId })} /><RichEditor label="Content" organizationId={organizationId} value={values.content} onChange={(content) => onChange({ content })} onImageUpload={documentId ? uploadImage : undefined} /></>;
-  if (entry.kind === "configurations") return <div className="editor-grid">{input("Name", "name")}{input("Hostname", "hostname")}{input("Serial number", "serial")}{input("Asset tag", "assetTag")}{input("Manufacturer", "manufacturer")}{input("Model", "model")}{input("IP address", "ipAddress")}{input("MAC address", "macAddress")}<ConfigurationTaxonomySelect kind="type" organizationId={organizationId} value={values.type} onValueChange={(type) => onChange({ type })} /><ConfigurationTaxonomySelect kind="status" organizationId={organizationId} value={values.status} onValueChange={(status) => onChange({ status })} /><BfTextarea label="Notes" value={values.notes} onChange={(event) => onChange({ notes: event.target.value })} /></div>;
+  if (entry.kind === "configurations") return <div className="editor-grid">{input("Name", "name")}{input("Hostname", "hostname")}{input("Serial number", "serial")}{input("Asset tag", "assetTag")}{input("Manufacturer", "manufacturer")}{input("Model", "model")}{input("IP address", "ipAddress")}{input("MAC address", "macAddress")}{dateInput("Warranty expires", "warrantyExpiresAt")}<ConfigurationTaxonomySelect kind="type" organizationId={organizationId} value={values.type} onValueChange={(type) => onChange({ type })} /><ConfigurationTaxonomySelect kind="status" organizationId={organizationId} value={values.status} onValueChange={(status) => onChange({ status })} /><BfTextarea label="Notes" value={values.notes} onChange={(event) => onChange({ notes: event.target.value })} /></div>;
   if (entry.kind === "locations") return <div className="editor-grid">{input("Name", "name")}{input("Address line 1", "address1")}{input("Address line 2", "address2")}{input("City", "city")}{input("Region", "region")}{input("Postal code", "postal")}{input("Country", "country")}{input("Phone", "phone")}<BfTextarea label="Notes" value={values.notes} onChange={(event) => onChange({ notes: event.target.value })} /></div>;
+  if (entry.kind === "domains") return <div className="editor-grid">{input("Domain", "name")}{input("Registrar", "registrar")}{dateInput("Expires on", "expiresOn")}<BfTextarea label="Notes" value={values.notes} onChange={(event) => onChange({ notes: event.target.value })} /></div>;
+  if (entry.kind === "ssl-certificates") return <div className="editor-grid">{input("Name", "name")}{input("Host", "host")}{input("Issued by", "issuedBy")}{dateInput("Valid until", "validUntil")}<BfTextarea label="Notes" value={values.notes} onChange={(event) => onChange({ notes: event.target.value })} /></div>;
   if (entry.kind === "flexible-assets") return <>{input("Name", "name")}<FlexibleAssetEditor values={values} organizationId={organizationId} onChange={onChange} onValidationChange={onAssetValidationChange} /></>;
   if (entry.kind === "flexible-asset-types") return <>{input("Name", "name")}{input("Icon", "icon")}<BfTextarea label="Field definitions (JSON)" value={values.fields} onChange={(event) => onChange({ fields: event.target.value })} /></>;
   return <>{input("Name", "name")}{input("Parent folder ID", "parentId", "Leave blank for a top-level folder.")}</>;
+}
+function DocumentEditMode({ row, onClose, onSaved }: { row: Row; onClose: () => void; onSaved: () => void }) {
+  const organizationId = asText(row.organization_id, "");
+  const initial = useMemo(() => ({ title: asText(row.name, ""), content: asText(row.content, ""), folderId: asText(row.folder_id, "") }), [row]);
+  const [values, setValues] = useState(initial); const [error, setError] = useState(""); const [saving, setSaving] = useState(false);
+  const updateDraft = useWorkflowMutation("functions/authoring.py::docs_update_draft");
+  const updateDocument = useWorkflowMutation(documentMutationRefs.update);
+  const uploadImage = useImageUploader(organizationId, row.id, Boolean(row.restricted));
+  const warning = sourceSyncWarning(row.source_system);
+  const dirty = values.title !== initial.title || values.content !== initial.content || values.folderId !== initial.folderId;
+  async function save() {
+    if (!values.title.trim()) { setError("A title is required."); return; }
+    if (!dirty) { onClose(); return; }
+    setSaving(true); setError("");
+    try {
+      const payload = { document_id: row.id, title: values.title.trim(), content: values.content, folder_id: values.folderId.trim() || null };
+      if (String(row.source_system) === "bifrost" && String(row.status) === "draft") await updateDraft.mutate(payload); else await updateDocument.mutate(payload);
+      onSaved(); onClose();
+    } catch (saveError) { setError(isDenied(saveError) ? "Your Bifrost role cannot edit this document." : errorText(saveError)); setSaving(false); }
+  }
+  return <DocumentEditorShell heading="Editing" title={values.title} onTitleChange={title => setValues(current => ({ ...current, title }))} dirty={dirty} saving={saving} saveLabel="Save" onSave={() => void save()} onCancel={onClose}
+    notices={<>{warning && <BfAlert tone="warning" title="Synced from IT Glue">{warning}</BfAlert>}{error && <BfAlert tone="danger" title="Could not save">{error}</BfAlert>}</>}
+    properties={<DocumentFolderField organizationId={organizationId} value={values.folderId} onValueChange={folderId => setValues(current => ({ ...current, folderId }))} label="Folder" />}
+    editor={<RichEditor label="Document content" organizationId={organizationId} value={values.content} onChange={content => setValues(current => ({ ...current, content }))} onImageUpload={uploadImage} />} />;
 }
 function RecordEditor({ entry, row, onClose, onSaved }: { entry: CatalogEntry; row: Row; onClose: () => void; onSaved: () => void }) {
   const [values, setValues] = useState(() => initialValues(row)); const [error, setError] = useState(""); const [assetErrors, setAssetErrors] = useState<Record<string, string>>({}); const [saving, setSaving] = useState(false);
@@ -268,36 +326,39 @@ function RecordEditor({ entry, row, onClose, onSaved }: { entry: CatalogEntry; r
     setSaving(true); setError("");
     try { if (entry.kind === "documents" && String(row.source_system) === "bifrost" && String(row.status) === "draft") await updateDraft.mutate({ document_id: row.id, title: values.name, content: values.content, folder_id: values.folderId.trim() || null }); else if (entry.kind === "documents") await updateDocument.mutate({ document_id: row.id, title: values.name, content: values.content, folder_id: values.folderId.trim() || null }); else await tables.update(entry.table, row.id, editablePayload(entry, values)); onSaved(); onClose(); } catch (saveError) { setError(isDenied(saveError) ? "Your Bifrost role cannot edit this record." : errorText(saveError)); } finally { setSaving(false); }
   }
-  return <BfDialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }} title={`Edit ${entry.singular}`} description="Changes are saved in Bifrost immediately." footer={<><BfButton variant="secondary" disabled={saving} onClick={onClose}>Cancel</BfButton><BfButton disabled={saving} icon={saving ? <Loader2 className="spin" size={15} /> : <CheckCircle2 size={15} />} onClick={save}>{saving ? "Saving" : "Save changes"}</BfButton></>}><div className="editor-form">{warning && <BfAlert tone="warning" title="Source-mapped record">{warning}</BfAlert>}<EditorFields entry={entry} values={values} organizationId={asText(row.organization_id, "")} documentId={row.id} restricted={Boolean(row.restricted)} onChange={(changes) => setValues((current) => ({ ...current, ...changes }))} onAssetValidationChange={setAssetErrors} />{error && <BfAlert tone="danger" title="Could not save">{error}</BfAlert>}</div></BfDialog>;
+  return <BfDialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }} title={`Edit ${lowerLabel(entry.singular)}`} description={asText(row.name, "")} footer={<><BfButton variant="secondary" disabled={saving} onClick={onClose}>Cancel</BfButton><BfButton disabled={saving} icon={saving ? <Loader2 className="spin" size={15} /> : <CheckCircle2 size={15} />} onClick={save}>{saving ? "Saving" : "Save changes"}</BfButton></>}><div className="editor-form">{warning && <BfAlert tone="warning" title="Source-mapped record">{warning}</BfAlert>}<EditorFields entry={entry} values={values} organizationId={asText(row.organization_id, "")} documentId={row.id} restricted={Boolean(row.restricted)} onChange={(changes) => setValues((current) => ({ ...current, ...changes }))} onAssetValidationChange={setAssetErrors} />{error && <BfAlert tone="danger" title="Could not save">{error}</BfAlert>}</div></BfDialog>;
 }
 function CreateRecordDialog({ entry, initialAssetTypeId = "", onClose, onCreated }: { entry: CatalogEntry; initialAssetTypeId?: string; onClose: () => void; onCreated: (id: string) => void }) {
-  const target = useCreationOrganization(); const [values, setValues] = useState<EditValues>(() => ({ ...initialValues({ id: "" }), type: initialAssetTypeId })); const [error, setError] = useState(""); const [assetErrors, setAssetErrors] = useState<Record<string, string>>({}); const [saving, setSaving] = useState(false);
+  const target = useCreationOrganization(); const { orgId: scopedCreationOrg } = useParams<{ orgId: string }>(); const creationOrganizationId = scopedCreationOrg || target.organizationId; const [values, setValues] = useState<EditValues>(() => ({ ...initialValues({ id: "" }), type: initialAssetTypeId })); const [error, setError] = useState(""); const [assetErrors, setAssetErrors] = useState<Record<string, string>>({}); const [saving, setSaving] = useState(false);
   async function create() {
     if (!values.name.trim()) { setError("A name is required."); return; }
     if (entry.kind === "flexible-assets" && !values.type.trim()) { setError("A flexible asset type is required."); return; }
     if (entry.kind === "flexible-assets" && Object.keys(assetErrors).length) { setError("Complete the required asset fields before creating the record."); return; }
-    if (!target.organizationId) { setError("Choose a Bifrost organization for this record."); return; }
+    if (!creationOrganizationId) { setError("Choose a Bifrost organization for this record."); return; }
     setSaving(true); setError("");
     try {
-      const record = await tables.insert(entry.table, { organization_id: target.organizationId, source_system: "bifrost", source_id: crypto.randomUUID(), source_updated_at: new Date().toISOString(), archived: false, restricted: false, ...editablePayload(entry, values) });
+      const record = await tables.insert(entry.table, { organization_id: creationOrganizationId, source_system: "bifrost", source_id: crypto.randomUUID(), source_updated_at: new Date().toISOString(), archived: false, restricted: false, ...editablePayload(entry, values) });
       onCreated(record.id);
     } catch (createError) { setError(isDenied(createError) ? "Your Bifrost role cannot create this record type." : errorText(createError)); } finally { setSaving(false); }
   }
-  return <BfDialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }} title={`Create ${entry.singular}`} description="Add a record to this organization." footer={<><BfButton variant="secondary" disabled={saving} onClick={onClose}>Cancel</BfButton><BfButton disabled={saving || !target.organizationId} icon={saving ? <Loader2 className="spin" size={15} /> : <Plus size={15} />} onClick={create}>{saving ? "Creating" : "Create record"}</BfButton></>}><div className="editor-form"><CreationOrganizationField target={target} /><EditorFields entry={entry} values={values} organizationId={target.organizationId} onChange={(changes) => setValues((current) => ({ ...current, ...changes }))} onAssetValidationChange={setAssetErrors} />{error && <BfAlert tone="danger" title="Could not create">{error}</BfAlert>}</div></BfDialog>;
+  return <BfDialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }} title={`New ${lowerLabel(entry.singular)}`} description={target.selected?.name ? `Adds it to ${target.selected.name}. Attachments and related items can be added after it is created.` : "Choose the organization that should own it."} footer={<><BfButton variant="secondary" disabled={saving} onClick={onClose}>Cancel</BfButton><BfButton disabled={saving || !creationOrganizationId} icon={saving ? <Loader2 className="spin" size={15} /> : <Plus size={15} />} onClick={create}>{saving ? "Creating…" : `Create ${lowerLabel(entry.singular)}`}</BfButton></>}><div className="editor-form">{!scopedCreationOrg && <CreationOrganizationField target={target} />}<EditorFields entry={entry} values={values} organizationId={creationOrganizationId} onChange={(changes) => setValues((current) => ({ ...current, ...changes }))} onAssetValidationChange={setAssetErrors} />{error && <BfAlert tone="danger" title="Could not create">{error}</BfAlert>}</div></BfDialog>;
 }
 function NewDocument() {
   const target = useCreationOrganization();
   const { orgId } = useParams<{ orgId: string }>();
+  // An org-scoped route is authoritative; the shared selection can briefly reset during a session refresh.
+  const draftOrganizationId = orgId ? decodeURIComponent(orgId) : target.organizationId;
   const navigate = useNavigate();
-  const create = useWorkflowMutation<{ document_id: string }>("functions/authoring.py::docs_create_draft");
+  const create = useWorkflowMutation<{ document_id: string; restricted?: boolean }>("functions/authoring.py::docs_create_draft");
   const updateDraft = useWorkflowMutation("functions/authoring.py::docs_update_draft");
   const ensureGrant = useWorkflowMutation(attachmentWorkflowRefs.ensureGrant);
   const registerAttachment = useWorkflowMutation(attachmentWorkflowRefs.register);
   const deleteAttachment = useWorkflowMutation(attachmentWorkflowRefs.delete);
   const pendingImages = useRef(new Map<string, File>());
+  const [searchParams] = useSearchParams();
   const [title, setTitle] = useState("");
   const [content, setContent] = useState("");
-  const [folderId, setFolderId] = useState("");
+  const [folderId, setFolderId] = useState(() => searchParams.get("folder") ?? "");
   const [error, setError] = useState("");
 
   async function stageImage(file: File) {
@@ -305,54 +366,60 @@ function NewDocument() {
     pendingImages.current.set(reference, file);
     return reference;
   }
-  async function uploadStagedImage(documentId: string, pendingReference: string, file: File) {
+  async function uploadStagedImage(documentId: string, pendingReference: string, file: File, restricted: boolean) {
     const attachmentId = pendingReference.slice("bifrost-pending:".length);
     const fileName = safeAttachmentFileName(file.name);
-    const location = attachmentLocation(false);
-    const path = nativeAttachmentPath(target.organizationId, documentId, attachmentId, fileName);
+    // The server decides restriction (inherited from the folder); never guess it client-side.
+    const location = attachmentLocation(restricted);
+    const path = nativeAttachmentPath(draftOrganizationId, documentId, attachmentId, fileName);
     let uploaded = false;
     try {
-      await ensureGrant.mutate({ organization_id: target.organizationId });
-      await files.upload(path, file, { location, scope: target.organizationId, contentType: file.type || "application/octet-stream" });
+      await ensureGrant.mutate({ organization_id: draftOrganizationId });
+      await files.upload(path, file, { location, scope: draftOrganizationId, contentType: file.type || "application/octet-stream" });
       uploaded = true;
       await registerAttachment.mutate({ parent_document_id: documentId, storage_path: path, file_name: fileName, content_type: file.type || "application/octet-stream", size_bytes: file.size });
     } catch (uploadError) {
-      if (uploaded) await files.delete(path, { location, scope: target.organizationId }).catch(() => undefined);
+      if (uploaded) await files.delete(path, { location, scope: draftOrganizationId }).catch(() => undefined);
       throw uploadError;
     }
     return { attachmentId, reference: `bifrost-attachment:${attachmentId}` };
   }
   async function saveDraft() {
     if (!title.trim() || !content.trim()) { setError("A title and content are required."); return; }
-    if (!target.organizationId) { setError("Choose a Bifrost organization for this draft."); return; }
+    if (!draftOrganizationId) { setError("Choose a Bifrost organization for this draft."); return; }
     setError("");
     let documentId = "";
     const uploadedAttachmentIds: string[] = [];
     try {
-      const result = await create.mutate({ organization_id: target.organizationId, title, content: draftContentWithoutPendingImages(content), folder_id: folderId.trim() || null });
+      const result = await create.mutate({ organization_id: draftOrganizationId, title, content: draftContentWithoutPendingImages(content), folder_id: folderId.trim() || null });
       documentId = result.document_id;
       const resolvedReferences = new Map<string, string>();
       for (const [pendingReference, file] of pendingImages.current) {
-        const upload = await uploadStagedImage(documentId, pendingReference, file);
+        const upload = await uploadStagedImage(documentId, pendingReference, file, result.restricted !== false);
         uploadedAttachmentIds.push(upload.attachmentId);
         resolvedReferences.set(pendingReference, upload.reference);
       }
       if (resolvedReferences.size) await updateDraft.mutate({ document_id: documentId, title, content: resolvePendingImageRefs(content, resolvedReferences) });
       pendingImages.current.clear();
-      navigate(recordPath("documents", documentId, orgId ?? target.organizationId), { replace: true });
+      navigate(recordPath("documents", documentId, orgId ?? draftOrganizationId), { replace: true });
     } catch (createError) {
       await Promise.all(uploadedAttachmentIds.map((attachmentId) => deleteAttachment.mutate({ attachment_id: attachmentId }).catch(() => undefined)));
       setError(documentId ? "The draft was created without its staged images. Open it to continue editing, then try those images again." : errorText(createError));
     }
   }
   const creating = create.loading || updateDraft.loading || ensureGrant.loading || registerAttachment.loading;
-  return <div className="docs-page detail-page"><BfButton variant="ghost" className="back-button" icon={<ArrowLeft size={16} />} onClick={() => navigate(catalogPath("documents", orgId ?? target.organizationId))}>Back to documents</BfButton><section className="record-heading"><div><p className="section-kicker">Bifrost-authored document</p><h1>New draft</h1><p className="muted">Drafts stay within their selected Bifrost organization until an authorized publisher publishes them.</p></div></section><section className="record-content"><div className="editor-form"><CreationOrganizationField target={target} /><DocumentFolderField organizationId={target.organizationId} value={folderId} onValueChange={setFolderId} /><BfTextField label="Title" value={title} onChange={(event) => setTitle(event.target.value)} /><RichEditor label="Content" value={content} onChange={setContent} onImageUpload={stageImage} organizationId={target.organizationId} />{error && <BfAlert tone="danger" title="Could not create draft">{error}</BfAlert>}<BfButton disabled={creating || !target.organizationId} icon={creating ? <Loader2 className="spin" size={15} /> : <Plus size={15} />} onClick={saveDraft}>{creating ? "Creating draft" : "Create draft"}</BfButton></div></section></div>;
+  const dirty = Boolean(title.trim() || content.replace(/<[^>]*>/g, "").trim() || /<img\b/i.test(content) || folderId !== (searchParams.get("folder") ?? ""));
+  return <DocumentEditorShell heading="New draft" title={title} onTitleChange={setTitle} dirty={dirty} saving={creating} saveLabel="Create draft" onSave={() => void saveDraft()} onCancel={() => { const destination = catalogPath("documents", orgId ?? draftOrganizationId); navigate(folderId ? `${destination}${destination.includes("?") ? "&" : "?"}folder=${encodeURIComponent(folderId)}` : destination); }}
+    notices={<>{!orgId && <CreationOrganizationField target={target} />}<p className="wiki-editor__note">Drafts stay inside {target.selected?.name || "the selected organization"} until a Bifrost Docs Administrator publishes them.</p>{error && <BfAlert tone="danger" title="Could not create draft">{error}</BfAlert>}</>}
+    properties={<DocumentFolderField organizationId={draftOrganizationId} value={folderId} onValueChange={setFolderId} label="Folder" />}
+    editor={<RichEditor label="Document content" value={content} onChange={setContent} onImageUpload={stageImage} organizationId={draftOrganizationId} placeholder="Start writing, or paste from Word…" />} />;
 }
 
 type BulkArchiveResult = {
   archived_document_ids?: string[];
+  restored_document_ids?: string[];
   already_archived_document_ids?: string[];
-  skipped_source_owned_document_ids?: string[];
+  already_active_document_ids?: string[];
   pending_index_cleanup_document_ids?: string[];
 };
 
@@ -389,9 +456,36 @@ function useTaxonomyFilterOptions(organizationId: string, table: string) {
   useTableInvalidation(tableScope === scope ? tableId : null, organizationId || null, () => setRefresh((value) => value + 1), () => { setTableId(null); setTableScope(""); setOptions([]); });
   return options;
 }
-function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId }: { canWrite: boolean; isAdmin: boolean; forcedKind?: CatalogKind; forcedAssetTypeId?: string }) {
+/**
+ * One workspace for every documents route, so opening a document keeps the
+ * folder tree, its scroll position and the document index mounted.
+ */
+/** Where a record came from; imported records open their IT Glue page in a new tab while links are enabled. */
+function SourceBadge({ row, href }: { row: Row; href: string | null }) {
+  if (String(row.source_system) === "bifrost") return <span className="wiki-doc__source" title="Created in Bifrost Docs"><PenLine aria-hidden="true" />Bifrost</span>;
+  if (!href) return <span className="wiki-doc__source" title="Imported from IT Glue"><Cloud aria-hidden="true" />IT Glue</span>;
+  return <a className="wiki-doc__source wiki-doc__source--link" href={href} target="_blank" rel="noopener noreferrer" title="Open in IT Glue (new tab). A later change in IT Glue replaces local edits."><Cloud aria-hidden="true" />IT Glue<ExternalLink className="wiki-doc__source-external" aria-hidden="true" /><span className="sr-only"> (opens in a new tab)</span></a>;
+}
+
+function DocumentsLayout({ canWrite }: { canWrite: boolean }) {
+  const navigate = useNavigate();
+  const { pathname, search } = useLocation();
+  const { orgId } = useParams<{ orgId: string }>();
+  const listing = /^\/org\/[^/]+\/documents\/?$/.test(pathname);
+  const folder = listing ? new URLSearchParams(search).get("folder") : null;
+  function chooseFolder(folderId: string | null) {
+    const next = new URLSearchParams(listing ? search : "");
+    if (folderId) next.set("folder", folderId); else next.delete("folder");
+    next.delete("page");
+    const query = next.toString();
+    navigate(`/org/${encodeURIComponent(orgId ?? "")}/documents${query ? `?${query}` : ""}`);
+  }
+  return <DocumentWorkspace canWrite={canWrite} selectedFolderId={folder} onSelect={orgId ? chooseFolder : undefined}><Outlet /></DocumentWorkspace>;
+}
+
+function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId, withinWorkspace = false }: { canWrite: boolean; isAdmin: boolean; forcedKind?: CatalogKind; forcedAssetTypeId?: string; withinWorkspace?: boolean }) {
   const [params, setParams] = useSearchParams();
-  const { organizationId, viewerId } = useDocsOrganizations();
+  const { organizationId, viewerId, organizations } = useDocsOrganizations();
   const { orgId: routeOrganizationId, typeId: routeAssetTypeId } = useParams<{ orgId: string; typeId: string }>();
   const scopedOrganizationId = routeOrganizationId ?? organizationId;
   const isScopedRoute = Boolean(routeOrganizationId);
@@ -406,13 +500,22 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId }: { c
   const assetType = kind === "flexible-assets" ? forcedAssetTypeId ?? routeAssetTypeId ?? params.get("assetType") : null;
   const configurationType = kind === "configurations" ? params.get("configurationType") : null;
   const configurationStatus = kind === "configurations" ? params.get("configurationStatus") : null;
+  const siteTypeKey: SiteTypeKey | null = kind === "domains" || kind === "ssl-certificates" ? kind : null;
+  const siteView = siteTypeKey && params.get("view") !== "table" ? "overview" : "table";
+  const siteChecks = useSiteChecks(siteTypeKey && siteView === "table" ? siteTypeKey : null, scopedOrganizationId ?? "");
+  const siteChecksById = useMemo(() => new Map(siteChecks.data.map((check) => [check.id, check])), [siteChecks.data]);
+  const organizationNames = useMemo(() => new Map(organizations.map((organization) => [organization.id, organization.name])), [organizations]);
+  const setSiteView = (view: "overview" | "table") => { const value = new URLSearchParams(params); if (view === "table") value.set("view", "table"); else value.delete("view"); setParams(value, { replace: true }); };
   const supportsEnabledState = ["configurations", "locations", "flexible-assets"].includes(kind);
-  const showDisabled = supportsEnabledState && ["1", "true"].includes(params.get("showDisabled") ?? "");
+  const supportsVisibilityFilter = supportsEnabledState || kind === "documents";
+  const showDisabled = supportsVisibilityFilter && ["1", "true"].includes(params.get("showDisabled") ?? "");
+  const compactList = useMediaQuery("(max-width: 700px)");
   const data = useCatalogPage(entry, search, page, scopedOrganizationId, catalogSort, catalogRefreshKey, folder, assetType, configurationType, configurationStatus, showDisabled);
   const navigate = useNavigate();
   const [createOpen, setCreateOpen] = useState(false);
   const [selectedDocumentIds, setSelectedDocumentIds] = useState<string[]>([]);
   const [bulkArchiveOpen, setBulkArchiveOpen] = useState(false);
+  const [bulkArchiveTarget, setBulkArchiveTarget] = useState(true);
   const [bulkArchiveError, setBulkArchiveError] = useState("");
   const [bulkArchiveNotice, setBulkArchiveNotice] = useState("");
   const [bulkArchiving, setBulkArchiving] = useState(false);
@@ -486,16 +589,17 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId }: { c
   useTableInvalidation(kind === "flexible-assets" && assetType && assetFieldsTableScope === assetFieldsScope ? assetFieldsTableId : null, scopedOrganizationId || null, () => setAssetFieldsRefresh((value) => value + 1), () => { setAssetFields([]); setAssetFieldsTableId(null); setAssetFieldsTableScope(""); });
   const columns: BfDataColumn<Row>[] = useMemo(() => {
     const supportsEnabledState = ["configurations", "locations", "flexible-assets"].includes(kind);
-    const shared: BfDataColumn<Row>[] = [{ id: "name", header: supportsEnabledState ? "Name" : entry.singular, accessor: (row) => supportsEnabledState && row.is_enabled === false ? <span className="inline-flex items-center gap-2 opacity-60"><span className="line-through">{asText(row.name)}</span><BfChip tone="warning">Disabled</BfChip></span> : asText(row.name), sortable: true, sortValue: (row) => asText(row.name, "") }];
-    if (kind === "documents") shared.push({ id: "folder", header: "Folder", accessor: (row) => {
-      if (!row.folder_id) return "Unfiled";
-      const folderName = documentFolderNames[String(row.folder_id)];
-      if (folderName) return folderName;
-      return documentFolders.loading ? "Loading folder…" : "Folder unavailable";
-    }, width: "20%" });
+    const documentFolderLabel = (row: Row) => !row.folder_id ? "Unfiled" : documentFolderNames[String(row.folder_id)] ?? (documentFolders.loading ? "Loading folder…" : "Folder unavailable");
+    const shared: BfDataColumn<Row>[] = [{ id: "name", header: supportsEnabledState || kind === "passwords" ? "Name" : entry.singular, accessor: (row) => kind === "documents" ? <span className="doc-row"><FileText className="doc-row__icon" aria-hidden="true" /><span className="doc-row__text"><span className="doc-row__title">{asText(row.name, "Untitled document")}</span><span className="doc-row__meta">{[folder ? null : documentFolderLabel(row), relativeTime(row.source_updated_at ?? row.updated_at)?.label].filter(Boolean).join(" · ")}</span></span>{row.restricted ? <Lock className="doc-row__lock" aria-label="Restricted: visible to Docs administrators only"><title>Restricted: visible to Docs administrators only</title></Lock> : null}{row.archived ? <BfChip tone="warning">Archived</BfChip> : null}</span> : supportsEnabledState && row.is_enabled === false ? <span className="inline-flex items-center gap-2 opacity-60"><span className="line-through">{asText(row.name)}</span><BfChip tone="warning">Disabled</BfChip></span> : asText(row.name), sortable: true, sortValue: (row) => asText(row.name, "") }];
+    if (kind === "documents" && compactList) return shared;
+    if (kind === "documents" && !folder) shared.push({ id: "folder", header: "Folder", accessor: documentFolderLabel, width: "24%" });
+    if (kind === "passwords") shared[0].trailing = (row) => <SecretCopyButtons passwordId={row.id} username={asText(row.username, "") || undefined} url={asText(row.url, "") || undefined} hasPassword={Boolean(row.has_password || row.secret_ciphertext)} hasTotp={Boolean(row.has_totp)} />;
     if (kind === "passwords") shared.push({ id: "username", header: "Username", accessor: (row) => asText(row.username), width: "22%" }, { id: "category", header: "Category", accessor: (row) => asText(row.category_name), width: "18%" });
     if (kind === "configurations") shared.push({ id: "type", header: "Type", accessor: (row) => asText(row.configuration_type_name), width: "15%" }, { id: "status", header: "Status", accessor: (row) => asText(row.configuration_status_name), width: "14%" }, { id: "manufacturer", header: "Manufacturer", accessor: (row) => asText(row.manufacturer_name ?? row.manufacturer), width: "15%" }, { id: "ip", header: "IP Address", accessor: (row) => asText(row.ip_address ?? row.primary_ip), width: "15%" });
     if (kind === "locations") shared.push({ id: "address", header: "Address", accessor: (row) => [asText(row.address_1, ""), asText(row.city, ""), asText(row.region, ""), asText(row.postal_code, "")].filter(Boolean).join(", ") || "—", width: "25%" }, { id: "notes", header: "Notes", accessor: (row) => asText(row.notes).replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").slice(0, 100), width: "20%" });
+    if (kind === "domains") shared.push({ id: "registrar", header: "Registrar", accessor: (row) => asText(row.registrar_name), width: "25%" }, { id: "expires_on", header: "Expires", accessor: (row) => <ExpiryDate value={row.expires_on} />, sortValue: (row) => String(row.expires_on ?? ""), width: "18%" });
+    if (kind === "ssl-certificates") shared.push({ id: "host", header: "Host", accessor: (row) => asText(row.host), width: "24%" }, { id: "issued_by", header: "Issued by", accessor: (row) => asText(row.issued_by), width: "20%" }, { id: "valid_until", header: "Valid until", accessor: (row) => <ExpiryDate value={row.valid_until} />, sortValue: (row) => String(row.valid_until ?? ""), width: "16%" });
+    if (kind === "domains" || kind === "ssl-certificates") shared.push({ id: "health", header: "Live health", accessor: (row) => <HealthCell check={siteChecksById.get(row.id)} />, width: "26%" });
     if (kind === "flexible-assets") {
       shared.push({ id: "type", header: "Asset type", accessor: (row) => assetTypeNames[String(row.flexible_asset_type_id ?? "")] ?? asText(row.flexible_asset_type_id), width: "20%" });
       for (const field of assetFields.filter((field) => field.showInList)) {
@@ -503,29 +607,28 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId }: { c
       }
     }
     if (entry.folder) shared.push({ id: "parent", header: "Parent folder", accessor: (row) => <FolderReference key={`${viewerId}:${entry.kind}:${row.parent_id}:${row.organization_id}`} kind={entry.kind === "password-folders" ? "password-folders" : "document-folders"} folderId={row.parent_id} organizationId={row.organization_id} emptyLabel="Top-level folder" />, width: "28%" });
-    shared.push({ id: "updated", header: "Updated", accessor: (row) => timeLabel(row.source_updated_at ?? row.updated_at), sortable: true, sortValue: (row) => asText(row.source_updated_at ?? row.updated_at, ""), width: "18%" });
+    shared.push({ id: "updated", header: "Updated", accessor: (row) => kind === "documents" ? <span title={timeLabel(row.source_updated_at ?? row.updated_at)}>{relativeTime(row.source_updated_at ?? row.updated_at)?.label ?? "—"}</span> : timeLabel(row.source_updated_at ?? row.updated_at), sortable: true, sortValue: (row) => asText(row.source_updated_at ?? row.updated_at, ""), width: "18%" });
     return shared;
-  }, [entry.folder, entry.singular, kind, assetTypeNames, assetFields, documentFolderNames, documentFolders.loading, viewerId]);
-  const canBulkArchive = isAdmin && kind === "documents";
+  }, [entry.folder, entry.singular, kind, assetTypeNames, assetFields, documentFolderNames, documentFolders.loading, viewerId, compactList, folder, siteChecksById]);
+  const canBulkArchive = canWrite && kind === "documents";
   const canBulkMove = canWrite && kind === "documents" && Boolean(scopedOrganizationId);
   const canBulkToggle = canWrite && ["configurations", "locations", "flexible-assets"].includes(kind);
   const canSelectRows = canBulkArchive || canBulkMove || canBulkToggle;
   const selectedRows = useMemo(() => data.rows.filter((row) => selectedDocumentIds.includes(row.id)), [data.rows, selectedDocumentIds]);
   const selectionSourceWarning = selectedRows.some((row) => String(row.source_system).toLowerCase() === "itglue");
-  const selectedDocumentsAreNative = selectedRows.every((row) => String(row.source_system).toLowerCase() === "bifrost");
   useEffect(() => { setSelectedDocumentIds([]); setBulkArchiveOpen(false); setBulkArchiveError(""); setBulkMoveOpen(false); setBulkMoveError(""); setBulkToggleOpen(false); setBulkToggleError(""); }, [kind, page, search, scopedOrganizationId, folder, assetType, configurationType, configurationStatus, showDisabled]);
   async function archiveSelectedDocuments() {
     if (!selectedDocumentIds.length || bulkArchiving) return;
-    if (!selectedDocumentsAreNative) { setBulkArchiveError("Only Bifrost-authored documents can be archived in bulk."); return; }
+    const target = bulkArchiveTarget;
     setBulkArchiving(true); setBulkArchiveError("");
     try {
-      const result = await bulkArchive.mutate({ document_ids: selectedDocumentIds });
-      const archived = result.archived_document_ids?.length ?? 0;
-      const skipped = result.skipped_source_owned_document_ids?.length ?? 0;
+      const result = await bulkArchive.mutate({ document_ids: selectedDocumentIds, archived: target });
+      const changed = (target ? result.archived_document_ids : result.restored_document_ids)?.length ?? 0;
+      const unchanged = (target ? result.already_archived_document_ids : result.already_active_document_ids)?.length ?? 0;
       const pending = result.pending_index_cleanup_document_ids?.length ?? 0;
-      setBulkArchiveNotice(`${archived} document${archived === 1 ? "" : "s"} archived${skipped ? `; ${skipped} IT Glue source-owned document${skipped === 1 ? " was" : "s were"} left unchanged` : ""}${pending ? `; knowledge cleanup is pending for ${pending}` : ""}.`);
+      setBulkArchiveNotice(`${changed} document${changed === 1 ? "" : "s"} ${target ? "archived" : "restored"}${unchanged ? `; ${unchanged} ${unchanged === 1 ? "was" : "were"} already ${target ? "archived" : "active"}` : ""}${pending ? `; search indexing is pending for ${pending}` : ""}.`);
       setSelectedDocumentIds([]); setBulkArchiveOpen(false); setCatalogRefreshKey((value) => value + 1);
-    } catch (archiveError) { setBulkArchiveError(isDenied(archiveError) ? "Your Bifrost role cannot archive this document selection." : errorText(archiveError)); }
+    } catch (archiveError) { setBulkArchiveError(isDenied(archiveError) ? `Your Bifrost role cannot ${target ? "archive" : "restore"} this document selection.` : errorText(archiveError)); }
     finally { setBulkArchiving(false); }
   }
   async function toggleSelectedRecords() {
@@ -536,7 +639,7 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId }: { c
     const succeeded = results.filter((result) => result.status === "fulfilled").length;
     const failed = results.length - succeeded;
     if (failed) setBulkToggleError(`${failed} record${failed === 1 ? " could" : "s could"} not be ${bulkToggleEnabled ? "enabled" : "disabled"}. ${succeeded ? `${succeeded} record${succeeded === 1 ? " was" : "s were"} updated.` : ""}`);
-    if (succeeded) setBulkToggleNotice(`${succeeded} ${entry.singular.toLowerCase()}${succeeded === 1 ? " was" : "s were"} ${bulkToggleEnabled ? "enabled" : "disabled"}.${selectionSourceWarning ? " IT Glue may overwrite source-mapped fields when it next syncs." : ""}`);
+    if (succeeded) setBulkToggleNotice(`${succeeded} ${lowerLabel(entry.singular)}${succeeded === 1 ? " was" : "s were"} ${bulkToggleEnabled ? "enabled" : "disabled"}.${selectionSourceWarning ? " IT Glue may overwrite source-mapped fields when it next syncs." : ""}`);
     setSelectedDocumentIds([]); setBulkToggleOpen(false); setCatalogRefreshKey((value) => value + 1); setBulkToggling(false);
   }
   async function moveSelectedDocuments() {
@@ -554,16 +657,20 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId }: { c
     if (succeeded) setBulkMoveNotice(`${succeeded} document${succeeded === 1 ? " was" : "s were"} moved to the selected folder.`);
     setSelectedDocumentIds([]); setBulkMoveOpen(false); setBulkMoveFolderId(""); setCatalogRefreshKey((value) => value + 1); setBulkMoving(false);
   }
-  const tableMinWidth = kind === "configurations" ? "56rem" : kind === "locations" ? "48rem" : kind === "flexible-assets" ? "52rem" : kind === "documents" ? "46rem" : "40rem";
-  return <DocumentWorkspace canWrite={canWrite} enabled={kind === "documents"} selectedFolderId={folder} onSelect={(folderId) => change({ folder: folderId, page: 1 })}><div className="docs-page">
-    <section className="page-heading catalog-heading"><div><h1>{isScopedRoute ? entry.label : "Records"}</h1>{isScopedRoute && <p>{entry.description}</p>}</div><div className="page-heading__actions">{canWrite && kind !== "passwords" && <BfButton aria-label={`New ${entry.singular.toLowerCase()}`} icon={<Plus size={15} />} onClick={() => kind === "documents" ? navigate(scopedOrganizationId ? `/org/${encodeURIComponent(scopedOrganizationId)}/documents/new` : "/documents/new") : setCreateOpen(true)}><span className="catalog-create-label">New {entry.singular.toLowerCase()}</span><span className="catalog-create-short">New</span></BfButton>}</div></section>
-    <CatalogToolbar label={`Search ${entry.label.toLowerCase()}`} value={search} onValueChange={value => change({ q: value, page: 1 })} placeholder={`Search by ${entry.searchLabel}`}>
-      {!isScopedRoute && !forcedKind ? <BfSelect label="Record type" value={kind} options={catalogEntries.map(item => ({ value: item.kind, label: item.label }))} onChange={event => { if (isCatalogKind(event.target.value)) change({ type: event.target.value, page: 1, q: "" }); }} /> : null}
-      {kind === "configurations" ? <><BfSelect label="Type" options={[{ label: "All types", value: "" }, ...configurationTypeOptions]} value={configurationType ?? ""} onChange={event => change({ configurationType: event.target.value || null, page: 1 })} /><BfSelect label="Status" options={[{ label: "All statuses", value: "" }, ...configurationStatusOptions]} value={configurationStatus ?? ""} onChange={event => change({ configurationStatus: event.target.value || null, page: 1 })} /></> : null}
-      {supportsEnabledState && !(kind === "flexible-assets" && !assetType && !search.trim()) && <div className="catalog-visibility-filter"><BfSwitch label="Show disabled" checked={showDisabled} onChange={checked => change({ showDisabled: checked, page: 1 })} /></div>}
+  const tableMinWidth = kind === "configurations" ? "56rem" : kind === "locations" ? "48rem" : kind === "flexible-assets" ? "52rem" : kind === "documents" ? (compactList ? "0" : "40rem") : "40rem";
+  const wikiIndex = kind === "documents" && Boolean(scopedOrganizationId) && isScopedRoute;
+  const newDocumentPath = `${scopedOrganizationId ? `/org/${encodeURIComponent(scopedOrganizationId)}/documents/new` : "/documents/new"}${folder ? `?folder=${encodeURIComponent(folder)}` : ""}`;
+  const showsTable = !(kind === "flexible-assets" && !assetType && !search.trim()) && !(siteTypeKey && siteView === "overview");
+  const page_ = <div className={`docs-page${showsTable ? " docs-page--table" : ""}${wikiIndex ? " wiki-index" : ""}${kind === "documents" && compactList ? " doc-list--compact" : ""}`}>
+    {wikiIndex ? <FolderOverview organizationId={scopedOrganizationId} folderId={folder} total={data.loading ? undefined : data.total} actions={canWrite ? <BfButton icon={<Plus size={15} />} onClick={() => navigate(newDocumentPath)}>New document</BfButton> : undefined} /> : <section className="page-heading catalog-heading"><div><h1>{isScopedRoute ? entry.label : "Records"}</h1>{isScopedRoute && <p>{entry.description}</p>}</div><div className="page-heading__actions">{canWrite && kind !== "passwords" && <BfButton aria-label={`New ${lowerLabel(entry.singular)}`} icon={<Plus size={15} />} onClick={() => kind === "documents" ? navigate(scopedOrganizationId ? `/org/${encodeURIComponent(scopedOrganizationId)}/documents/new` : "/documents/new") : setCreateOpen(true)}><span className="catalog-create-label">New {lowerLabel(entry.singular)}</span><span className="catalog-create-short">New</span></BfButton>}</div></section>}
+    <CatalogToolbar label={`Search ${lowerLabel(entry.label)}`} value={search} onValueChange={value => change({ q: value, page: 1 })} placeholder={`Search by ${entry.searchLabel}`}>
+      {!isScopedRoute && !forcedKind ? <BfSelect label="Record type" value={kind} options={catalogEntries.map(item => ({ value: item.kind, label: item.label }))} onValueChange={value => { if (isCatalogKind(value)) change({ type: value, page: 1, q: "" }); }} /> : null}
+      {kind === "configurations" ? <><BfSelect label="Type" options={[{ label: "All types", value: "" }, ...configurationTypeOptions]} value={configurationType ?? ""} onValueChange={value => change({ configurationType: value || null, page: 1 })} /><BfSelect label="Status" options={[{ label: "All statuses", value: "" }, ...configurationStatusOptions]} value={configurationStatus ?? ""} onValueChange={value => change({ configurationStatus: value || null, page: 1 })} /></> : null}
+      {siteTypeKey ? <div className="sh-view-toggle" role="group" aria-label="View"><button type="button" aria-pressed={siteView === "overview"} onClick={() => setSiteView("overview")}>Health</button><button type="button" aria-pressed={siteView === "table"} onClick={() => setSiteView("table")}>Table</button></div> : null}
+      {supportsVisibilityFilter && !(kind === "flexible-assets" && !assetType && !search.trim()) && <div className="catalog-visibility-filter"><BfSwitch label={kind === "documents" ? "Show archived" : "Show disabled"} checked={showDisabled} onChange={checked => change({ showDisabled: checked, page: 1 })} /></div>}
     </CatalogToolbar>
 
-    <div className="min-w-0">{kind === "flexible-assets" && assetType && !forcedAssetTypeId ? <p className="muted"><BfButton variant="ghost" onClick={() => change({ assetType: null, page: 1 })}>← All asset types</BfButton></p> : null}{kind === "flexible-assets" && !assetType && !search.trim() ? <AssetTypeGrid onSelect={(typeId) => scopedOrganizationId ? change({ assetType: typeId, page: 1 }) : navigate(`/global/assets/${encodeURIComponent(typeId)}`)} /> : <BfDataTable rows={data.rows} columns={columns} getRowId={(row) => row.id} ariaLabel={entry.label} caption={`${data.total} ${data.total === 1 ? entry.singular.toLowerCase() : entry.label.toLowerCase()}`} loading={data.loading} error={data.error ? { title: isDenied(data.error) ? "Catalog access denied" : "Catalog could not load", description: isDenied(data.error) ? "Your Bifrost role cannot read this record type." : errorText(data.error), onRetry: () => change({ page }) } : undefined} emptyState={{ title: search.trim() ? "No matching records" : "No records yet", description: search.trim() ? "Try a different name." : "Records appear here as documentation is added." }} pagination={{ page, pageSize: PAGE_SIZE, total: data.total, onPageChange: (nextPage) => change({ page: nextPage }) }} sort={catalogSort} onSortChange={(nextSort) => { setCatalogSort(nextSort); change({ page: 1 }); }} minWidth={tableMinWidth} selection={canSelectRows ? "multiple" : "none"} selectedRowIds={selectedDocumentIds} onSelectionChange={canSelectRows ? setSelectedDocumentIds : undefined} isRowSelectable={kind === "documents" ? (row) => !row.archived : undefined} toolbar={canSelectRows && selectedDocumentIds.length > 0 ? <><span>{`${selectedDocumentIds.length} selected`}</span><div className="catalog-bulk-actions" role="group" aria-label="Selected record actions">{canBulkMove ? <BfButton variant="secondary" disabled={!selectedDocumentIds.length || bulkMoving} onClick={() => setBulkMoveOpen(true)}>{bulkMoving ? "Moving" : "Move selected"}</BfButton> : null}{canBulkArchive ? <BfButton variant="danger" disabled={!selectedDocumentIds.length || !selectedDocumentsAreNative || bulkArchiving} icon={bulkArchiving ? <Loader2 className="spin" size={15} /> : <Trash2 size={15} />} onClick={() => setBulkArchiveOpen(true)}>{bulkArchiving ? "Archiving" : "Archive selected"}</BfButton> : null}{canBulkToggle ? <><BfButton variant="secondary" disabled={!selectedDocumentIds.length || bulkToggling} onClick={() => { setBulkToggleEnabled(true); setBulkToggleOpen(true); }}>Enable selected</BfButton><BfButton variant="danger" disabled={!selectedDocumentIds.length || bulkToggling} onClick={() => { setBulkToggleEnabled(false); setBulkToggleOpen(true); }}>Disable selected</BfButton></> : null}</div></> : undefined} onRowActivate={(row) => navigate(recordPath(kind, row.id, scopedOrganizationId, assetType ?? ""))} />}</div>
+    <div className={showsTable ? "docs-table-region" : "min-w-0"}>{kind === "flexible-assets" && assetType && !forcedAssetTypeId ? <p className="muted"><BfButton variant="ghost" onClick={() => change({ assetType: null, page: 1 })}>← All asset types</BfButton></p> : null}{siteTypeKey && siteView === "overview" ? <SiteHealthBoard typeKey={siteTypeKey} organizationId={scopedOrganizationId ?? ""} search={search} organizationNames={organizationNames} hrefFor={(check) => recordPath(kind, check.target_id, scopedOrganizationId, "")} /> : kind === "flexible-assets" && !assetType && !search.trim() ? <AssetTypeGrid onSelect={(typeId) => scopedOrganizationId ? change({ assetType: typeId, page: 1 }) : navigate(`/global/assets/${encodeURIComponent(typeId)}`)} /> : <BfDataTable rows={data.rows} columns={columns} getRowId={(row) => row.id} ariaLabel={entry.label} caption={`${data.total} ${data.total === 1 ? lowerLabel(entry.singular) : lowerLabel(entry.label)}`} loading={data.loading} error={data.error ? { title: isDenied(data.error) ? "Catalog access denied" : "Catalog could not load", description: isDenied(data.error) ? "Your Bifrost role cannot read this record type." : errorText(data.error), onRetry: () => change({ page }) } : undefined} emptyState={{ title: search.trim() ? "No matching records" : "No records yet", description: search.trim() ? "Try a different name." : "Records appear here as documentation is added." }} pagination={{ page, pageSize: PAGE_SIZE, total: data.total, onPageChange: (nextPage) => change({ page: nextPage }) }} sort={catalogSort} onSortChange={(nextSort) => { setCatalogSort(nextSort); change({ page: 1 }); }} minWidth={tableMinWidth} selection={canSelectRows ? "multiple" : "none"} selectedRowIds={selectedDocumentIds} onSelectionChange={canSelectRows ? setSelectedDocumentIds : undefined} isRowSelectable={undefined} toolbar={canSelectRows && selectedDocumentIds.length > 0 ? <><span>{`${selectedDocumentIds.length} selected`}</span><div className="catalog-bulk-actions" role="group" aria-label="Selected record actions">{canBulkMove ? <BfButton variant="secondary" disabled={!selectedDocumentIds.length || bulkMoving} onClick={() => setBulkMoveOpen(true)}>{bulkMoving ? "Moving" : "Move selected"}</BfButton> : null}{canBulkArchive ? <><BfButton variant="secondary" disabled={!selectedDocumentIds.length || bulkArchiving} icon={bulkArchiving && bulkArchiveTarget ? <Loader2 className="spin" size={15} /> : <Archive size={15} />} onClick={() => { setBulkArchiveTarget(true); setBulkArchiveOpen(true); }}>{bulkArchiving && bulkArchiveTarget ? "Archiving" : "Archive selected"}</BfButton>{showDisabled ? <BfButton variant="secondary" disabled={!selectedDocumentIds.length || bulkArchiving} icon={bulkArchiving && !bulkArchiveTarget ? <Loader2 className="spin" size={15} /> : <ArchiveRestore size={15} />} onClick={() => { setBulkArchiveTarget(false); setBulkArchiveOpen(true); }}>{bulkArchiving && !bulkArchiveTarget ? "Restoring" : "Restore selected"}</BfButton> : null}</> : null}{canBulkToggle ? <><BfButton variant="secondary" disabled={!selectedDocumentIds.length || bulkToggling} onClick={() => { setBulkToggleEnabled(true); setBulkToggleOpen(true); }}>Enable selected</BfButton><BfButton variant="danger" disabled={!selectedDocumentIds.length || bulkToggling} onClick={() => { setBulkToggleEnabled(false); setBulkToggleOpen(true); }}>Disable selected</BfButton></> : null}</div></> : undefined} onRowActivate={(row) => navigate(recordPath(kind, row.id, scopedOrganizationId, assetType ?? ""))} />}</div>
     {bulkArchiveNotice && <BfAlert tone="success" title="Document archive complete">{bulkArchiveNotice}</BfAlert>}
     {bulkArchiveError && <BfAlert tone="danger" title="Document archive failed">{bulkArchiveError}</BfAlert>}
     {bulkMoveNotice && <BfAlert tone="success" title="Documents moved">{bulkMoveNotice}</BfAlert>}
@@ -571,43 +678,14 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId }: { c
     {bulkToggleNotice && <BfAlert tone="success" title="Bulk update complete">{bulkToggleNotice}</BfAlert>}
     {bulkToggleError && <BfAlert tone="danger" title="Bulk update incomplete">{bulkToggleError}</BfAlert>}
     {canWrite && createOpen && <CreateRecordDialog entry={entry} initialAssetTypeId={assetType ?? ""} onClose={() => setCreateOpen(false)} onCreated={(id) => navigate(recordPath(kind, id, scopedOrganizationId, assetType ?? ""))} />}
-    {canBulkArchive && <BfDialog open={bulkArchiveOpen} onOpenChange={(open) => { if (!bulkArchiving) setBulkArchiveOpen(open); }} title="Archive selected documents?" description="Only Bifrost-authored documents are archived. IT Glue source-owned documents in this selection stay unchanged." footer={<><BfButton variant="secondary" disabled={bulkArchiving} onClick={() => setBulkArchiveOpen(false)}>Cancel</BfButton><BfButton variant="danger" disabled={bulkArchiving} onClick={archiveSelectedDocuments}>{`Archive ${selectedDocumentIds.length} document${selectedDocumentIds.length === 1 ? "" : "s"}`}</BfButton></>}><p className="muted">Archiving removes native documents from normal discovery but retains their Bifrost audit trail.</p></BfDialog>}
+    {canBulkArchive && <BfDialog open={bulkArchiveOpen} onOpenChange={(open) => { if (!bulkArchiving) setBulkArchiveOpen(open); }} title={bulkArchiveTarget ? "Archive selected documents?" : "Restore selected documents?"} description={bulkArchiveTarget ? "Archived documents leave the folder tree, search and the agent's knowledge, but keep their content, attachments and audit history. Turn on Show archived to find and restore them." : "Restored documents return to the folder tree, search and the agent's knowledge."} footer={<><BfButton variant="secondary" disabled={bulkArchiving} onClick={() => setBulkArchiveOpen(false)}>Cancel</BfButton><BfButton variant={bulkArchiveTarget ? "danger" : "primary"} disabled={bulkArchiving} onClick={archiveSelectedDocuments}>{`${bulkArchiveTarget ? "Archive" : "Restore"} ${selectedDocumentIds.length} document${selectedDocumentIds.length === 1 ? "" : "s"}`}</BfButton></>}>{selectionSourceWarning ? <p className="muted">IT Glue still owns imported documents until cutover: if one changes in IT Glue, the next sync applies IT Glue's archive state.</p> : null}</BfDialog>}
     {canBulkMove && <BfDialog open={bulkMoveOpen} onOpenChange={(open) => { if (!bulkMoving) setBulkMoveOpen(open); }} title="Move selected documents?" description="Move up to 100 documents to a folder in this organization. Drafts and published records retain their current publication state." footer={<><BfButton variant="secondary" disabled={bulkMoving} onClick={() => setBulkMoveOpen(false)}>Cancel</BfButton><BfButton disabled={bulkMoving || !bulkMoveFolderId} onClick={moveSelectedDocuments}>{`${bulkMoving ? "Moving" : "Move"} ${selectedDocumentIds.length} document${selectedDocumentIds.length === 1 ? "" : "s"}`}</BfButton></>}>{selectionSourceWarning && <BfAlert tone="warning" title="Source-mapped documents">Moving an IT Glue document changes its Bifrost folder until the next source update overwrites mapped fields.</BfAlert>}<DocumentFolderField organizationId={scopedOrganizationId} value={bulkMoveFolderId} onValueChange={setBulkMoveFolderId} label="Destination folder" />{bulkMoveError && <BfAlert tone="danger" title="Could not move documents">{bulkMoveError}</BfAlert>}</BfDialog>}
-    {canBulkToggle && <BfDialog open={bulkToggleOpen} onOpenChange={(open) => { if (!bulkToggling) setBulkToggleOpen(open); }} title={`${bulkToggleEnabled ? "Enable" : "Disable"} selected ${entry.label.toLowerCase()}?`} description={`This updates the enabled state of the selected ${entry.label.toLowerCase()}.`} footer={<><BfButton variant="secondary" disabled={bulkToggling} onClick={() => setBulkToggleOpen(false)}>Cancel</BfButton><BfButton variant={bulkToggleEnabled ? "primary" : "danger"} disabled={bulkToggling} onClick={toggleSelectedRecords}>{`${bulkToggleEnabled ? "Enable" : "Disable"} ${selectedDocumentIds.length} ${entry.singular.toLowerCase()}${selectedDocumentIds.length === 1 ? "" : "s"}`}</BfButton></>}>{selectionSourceWarning ? <BfAlert tone="warning" title="Source-mapped records">IT Glue may overwrite these changes when the source next syncs.</BfAlert> : <p className="muted">This action changes only the enabled state; password metadata is excluded.</p>}</BfDialog>}
-  </div></DocumentWorkspace>;
+    {canBulkToggle && <BfDialog open={bulkToggleOpen} onOpenChange={(open) => { if (!bulkToggling) setBulkToggleOpen(open); }} title={`${bulkToggleEnabled ? "Enable" : "Disable"} selected ${lowerLabel(entry.label)}?`} description={`This updates the enabled state of the selected ${lowerLabel(entry.label)}.`} footer={<><BfButton variant="secondary" disabled={bulkToggling} onClick={() => setBulkToggleOpen(false)}>Cancel</BfButton><BfButton variant={bulkToggleEnabled ? "primary" : "danger"} disabled={bulkToggling} onClick={toggleSelectedRecords}>{`${bulkToggleEnabled ? "Enable" : "Disable"} ${selectedDocumentIds.length} ${lowerLabel(entry.singular)}${selectedDocumentIds.length === 1 ? "" : "s"}`}</BfButton></>}>{selectionSourceWarning ? <BfAlert tone="warning" title="Source-mapped records">IT Glue may overwrite these changes when the source next syncs.</BfAlert> : <p className="muted">This action changes only the enabled state; password metadata is excluded.</p>}</BfDialog>}
+  </div>;
+  if (withinWorkspace) return page_;
+  return <DocumentWorkspace canWrite={canWrite} enabled={kind === "documents"} selectedFolderId={folder} onSelect={(folderId) => change({ folder: folderId, page: 1 })}>{page_}</DocumentWorkspace>;
 }
 
-function MermaidDiagram({ source }: { source: string }) {
-  const diagramId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
-  const [svg, setSvg] = useState("");
-  const [error, setError] = useState(false);
-  useEffect(() => {
-    let active = true;
-    setSvg(""); setError(false);
-    Promise.all([import("mermaid"), import("dompurify")]).then(([mermaidModule, purifierModule]) => {
-      const renderer = mermaidModule.default;
-      const purifier = purifierModule.default;
-      renderer.initialize({ startOnLoad: false, securityLevel: "strict" });
-      return renderer.render(`bifrost-docs-${diagramId}`, source).then(({ svg: rendered }) => {
-      if (!active) return;
-      const sanitized = purifier.sanitize(rendered, {
-        USE_PROFILES: { svg: true, svgFilters: true },
-        FORBID_TAGS: ["script", "foreignObject"],
-        RETURN_TRUSTED_TYPE: false,
-      });
-      if (!sanitized.includes("<svg")) { setError(true); return; }
-      setSvg(sanitized);
-      });
-    }).catch(() => { if (active) setError(true); });
-    return () => { active = false; };
-  }, [diagramId, source]);
-  if (error) return <pre className="document-code-fallback" aria-label="Mermaid source (diagram could not render)"><code>{`\`\`\`mermaid\n${source}\n\`\`\``}</code></pre>;
-  if (!svg) return <div className="diagram-loading" role="status"><Loader2 className="spin" size={16} />Rendering diagram…</div>;
-  return <div className="mermaid-diagram" role="img" aria-label="Mermaid diagram" dangerouslySetInnerHTML={{ __html: svg }} />;
-}
-function DocumentBody({ content }: { content: string }) {
-  return <div className="document-body">{splitDocumentContent(content).map((block, index) => block.kind === "mermaid" ? <MermaidDiagram key={`${index}-${block.value}`} source={block.value} /> : <span key={`${index}-${block.value}`} className="document-text">{block.value}</span>)}</div>;
-}
 function useImageUploader(organizationId: string, documentId: string | undefined, restricted: boolean) {
   const ensureGrant = useWorkflowMutation(attachmentWorkflowRefs.ensureGrant);
   const registerAttachment = useWorkflowMutation(attachmentWorkflowRefs.register);
@@ -634,87 +712,11 @@ function useImageUploader(organizationId: string, documentId: string | undefined
     }
   };
 }
-function RichContent({ html, headings, organizationId }: { html: string; headings: DocumentHeading[]; organizationId: string }) {
-  const [state, setState] = useState<{ clean: string; ready: boolean }>({ clean: "", ready: false });
-  const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    let active = true;
-    setState({ clean: "", ready: false });
-    import("dompurify").then((purifierModule) => {
-      if (!active) return;
-      const clean = purifierModule.default.sanitize(html, { FORBID_TAGS: ["script", "style", "iframe", "object", "embed", "form", "link", "meta"], ALLOWED_URI_REGEXP: /^(?:(?:(?:f|ht)tps?|mailto|tel|callto|sms|cid|xmpp|bifrost-attachment):|[^a-z]|[a-z+.-]+(?:[^a-z+.\-:]|$))/i });
-      const template = document.createElement("template");
-      template.innerHTML = clean;
-      template.content.querySelectorAll("img").forEach((image) => {
-        const source = [image.getAttribute("src"), image.getAttribute("data-src")].find((value) => value?.startsWith("bifrost-attachment:"));
-        if (!source) return;
-        image.setAttribute("data-bifrost-attachment", source.slice("bifrost-attachment:".length));
-        image.removeAttribute("src");
-        image.removeAttribute("data-src");
-      });
-      // Preserve sanitized table markup and merged cells. Only outer tables
-      // receive a scroll region, so nested tables stay within their parent.
-      const outerTables = Array.from(template.content.querySelectorAll("table"))
-        .filter((table) => !table.parentElement?.closest("table"));
-      outerTables.forEach((table, index) => {
-        const scroller = document.createElement("div");
-        scroller.className = "rich-table-scroll";
-        scroller.setAttribute("role", "region");
-        scroller.setAttribute("aria-label", table.querySelector(":scope > caption")?.textContent?.trim() || `Table ${index + 1}`);
-        scroller.tabIndex = 0;
-        table.replaceWith(scroller);
-        scroller.append(table);
-      });
-      setState({ clean: template.innerHTML, ready: true });
-    }).catch(() => { if (active) setState({ clean: "", ready: true }); });
-    return () => { active = false; };
-  }, [html]);
-  useEffect(() => {
-    const root = ref.current;
-    if (!root) return;
-    const elements = root.querySelectorAll("h1, h2, h3");
-    elements.forEach((element, index) => {
-      const heading = headings[index];
-      if (heading) element.id = heading.id;
-    });
-    let active = true;
-    const images = root.querySelectorAll<HTMLImageElement>("img[data-bifrost-attachment]");
-    const urls: string[] = [];
-    images.forEach((image) => {
-      const attachmentId = image.getAttribute("data-bifrost-attachment") ?? "";
-      if (!attachmentId) return;
-      const unavailable = () => {
-        if (!active) return;
-        image.removeAttribute("src");
-        image.alt = image.alt ? `${image.alt} — image unavailable` : "Image unavailable";
-      };
-      tables.get("docs-attachments", attachmentId).then((row) => {
-        const data = row?.data ?? {};
-        const path = typeof data.storage_path === "string" ? data.storage_path : "";
-        const location = typeof data.storage_location === "string" ? data.storage_location : "";
-        if (data.quarantined === true || !path || !location || data.organization_id !== organizationId) { unavailable(); return; }
-        return files.download(path, { location, scope: organizationId }).then((blob) => {
-          if (!active) return;
-          const url = URL.createObjectURL(blob);
-          urls.push(url);
-          if (root.isConnected) image.src = url;
-        });
-      }).catch(unavailable);
-    });
-    return () => {
-      active = false;
-      urls.forEach((url) => URL.revokeObjectURL(url));
-    };
-  }, [state.clean, headings, organizationId]);
-  if (!state.ready) return <div className="route-state" role="status"><Loader2 className="spin" />Preparing document…</div>;
-  if (!state.clean) return <p className="muted">Document content could not be prepared.</p>;
-  return <div ref={ref} className="document-body rich-content" dangerouslySetInnerHTML={{ __html: state.clean }} />;
-}
 function useNamedRecordReference(entry: CatalogEntry | null, id: string | undefined, organizationId?: string) {
   const record = useRecord(entry?.table ?? "docs-documents", entry ? id : undefined, 0, true, organizationId);
   const matches = Boolean(entry && id && record.row?.id === id && (!organizationId || record.row.organization_id === organizationId));
   return {
-    name: matches && !record.error ? asText(record.row!.name, `Untitled ${entry!.singular.toLowerCase()}`) : null,
+    name: matches && !record.error ? asText(record.row!.name, `Untitled ${lowerLabel(entry!.singular)}`) : null,
     loading: Boolean(entry && id && record.loading && !matches),
     denied: Boolean(record.error && isDenied(record.error)),
   };
@@ -735,7 +737,49 @@ function MetadataCard({ icon: Icon, title, fields }: { icon: React.ComponentType
 }
 function RecordNotes({ row }: { row: Row }) {
   const notes = asText(row.notes, "");
-  return <section className="record-content"><h2><FileText size={18} aria-hidden="true" />Notes</h2>{!notes ? <p className="muted">No notes</p> : looksLikeHtml(notes) ? <RichContent html={notes} headings={[]} organizationId={asText(row.organization_id, "")} /> : <p className="whitespace-pre-wrap break-words">{notes}</p>}</section>;
+  return <PropertySection title="Notes" icon={FileText}>{!notes ? <p className="record-section__empty">No notes yet.</p> : looksLikeHtml(notes) ? <RichContent html={notes} organizationId={asText(row.organization_id, "")} /> : <p className="record-notes">{notes}</p>}</PropertySection>;
+}
+function useEmbeddedPasswords(organizationId: string, sourceId: string, refreshKey: number) {
+  const [state, setState] = useState<{ rows: Row[]; loading: boolean }>({ rows: [], loading: Boolean(sourceId) });
+  useEffect(() => {
+    if (!organizationId || !sourceId) { setState({ rows: [], loading: false }); return; }
+    let active = true;
+    tables.query("docs-passwords", { where: { organization_id: organizationId, resource_type: "flexible-asset-traits", resource_id: sourceId }, limit: 100, offset: 0, order_by: "name", order_dir: "asc" })
+      .then(result => { if (active) setState({ rows: (result.documents ?? []).map(document => flatten(document)).filter((item): item is Row => item !== null), loading: false }); })
+      .catch(() => { if (active) setState({ rows: [], loading: false }); });
+    return () => { active = false; };
+  }, [organizationId, sourceId, refreshKey]);
+  return state;
+}
+function FlexibleAssetSheet({ row, organizationId, canManage }: { row: Row; organizationId: string; canManage: boolean }) {
+  const [passwordRefresh, setPasswordRefresh] = useState(0);
+  const embedded = useEmbeddedPasswords(organizationId, asText(row.source_id, ""), passwordRefresh);
+  const embeddedNames = new Set(embedded.rows.map(item => asText(item.name, "").toLowerCase()));
+  const typeId = asText(row.flexible_asset_type_id, "");
+  const [fields, setFields] = useState<ReturnType<typeof safeAssetFields>>([]);
+  useEffect(() => { let active = true; if (!typeId) { setFields([]); return; } tables.get("docs-flexible-asset-types", typeId, organizationId || undefined).then(document => { if (active) setFields(safeAssetFields(document?.data?.fields)); }).catch(() => { if (active) setFields([]); }); return () => { active = false; }; }, [typeId, organizationId]);
+  const traits = typeof row.traits === "object" && row.traits !== null ? row.traits as Record<string, unknown> : {};
+  const known = new Set(fields.map(field => field.key));
+  const sections: Array<{ title: string; rows: PropertyRow[] }> = [{ title: "Details", rows: [] }];
+  for (const field of fields) {
+    if (field.type === "header") { sections.push({ title: field.name, rows: [] }); continue; }
+    const value = traits[field.key];
+    if (value === "[REDACTED]" && (embeddedNames.has(field.name.toLowerCase()) || embedded.rows.length > 0)) continue;
+    const linked = value && typeof value === "object" && !Array.isArray(value) && Array.isArray((value as Record<string, unknown>).values);
+    sections[sections.length - 1].rows.push({ label: field.name, value: linked ? <LinkedTraitValue value={value as Record<string, unknown>} organizationId={organizationId} /> : field.type === "textbox" && typeof value === "string" && looksLikeHtml(value) ? <RichContent html={value} organizationId={organizationId} /> : displayAssetValue(field, value), wide: field.type === "textbox", href: field.type === "url" ? safeHref(value) : undefined, copy: ["text", "url"].includes(field.type) });
+  }
+  for (const [key, value] of Object.entries(traits)) {
+    if (known.has(key)) continue;
+    const linked = value && typeof value === "object" && !Array.isArray(value) && Array.isArray((value as Record<string, unknown>).values);
+    sections[0].rows.push({ label: key.replace(/[-_]+/g, " ").replace(/^./, c => c.toUpperCase()), value: linked ? <LinkedTraitValue value={value as Record<string, unknown>} organizationId={organizationId} /> : typeof value === "object" ? <TraitValue value={value} /> : value });
+  }
+  const protectedCount = Array.isArray(row.secret_fields) ? row.secret_fields.length : 0;
+  return <>
+    {sections.filter(section => section.rows.length).map((section, index) => <PropertySection key={`${section.title}-${index}`} title={section.title} icon={index === 0 ? Layers : undefined} rows={section.rows} />)}
+    {!Object.keys(traits).length && <PropertySection title="Details" icon={Layers}><p className="record-section__empty">This asset has no recorded fields.</p></PropertySection>}
+    {embedded.rows.length > 0 && <PropertySection title="Passwords" icon={KeyRound} rows={embedded.rows.map(item => ({ label: asText(item.name, "Password"), wide: true, value: <span className="record-embedded-secret">{item.username ? <span className="record-prop__mono">{String(item.username)}</span> : null}<SecretField compact passwordId={item.id} hasPassword={Boolean(item.has_password || item.secret_ciphertext)} hasTotp={Boolean(item.has_totp)} itglueOtp={Boolean(item.itglue_otp_enabled)} canEdit={canManage} onChanged={() => setPasswordRefresh(value => value + 1)} /></span> }))} />}
+    {protectedCount > 0 && !embedded.loading && embedded.rows.length === 0 && <div className="record-callout" role="note"><span><strong>{protectedCount} protected field{protectedCount === 1 ? "" : "s"} not yet available</strong>Their values arrive with the next IT Glue sync.</span></div>}
+  </>;
 }
 function TraitValue({ value }: { value: unknown }) {
   if (value === null || value === undefined || value === "") return <>—</>;
@@ -746,23 +790,82 @@ function TraitValue({ value }: { value: unknown }) {
   }
   return <>{JSON.stringify(value)}</>;
 }
-function Metadata({ entry, row, heading }: { entry: CatalogEntry; row: Row; heading?: React.ReactNode }) {
+function Metadata({ entry, row, heading, canManage = false, onChanged }: { entry: CatalogEntry; row: Row; heading?: React.ReactNode; canManage?: boolean; onChanged?: () => void }) {
+  const { settings: docsSettings } = useDocsSettings();
   const { viewerId } = useDocsOrganizations();
   if (entry.kind === "documents") {
-    const content = asText(row.rendered_content, asText(row.content, ""));
-    return <article className="document-content" aria-label="Document content">{heading}{!content ? <p className="muted">No document content was returned by the source.</p> : looksLikeHtml(content) ? <RichContent html={content} headings={extractHeadings(content)} organizationId={asText(row.organization_id, "")} /> : <DocumentBody content={content} />}</article>;
+    const content = asText(row.content, "");
+    return <article className="document-content" aria-label="Document content">{heading}{!content ? <p className="muted">No document content was returned by the source.</p> : looksLikeHtml(content) ? <RichContent html={content} organizationId={asText(row.organization_id, "")} /> : <DocumentBody content={content} />}</article>;
   }
-  if (entry.kind === "passwords") return <><MetadataCard icon={KeyRound} title="Credentials" fields={[["Username", row.username], ["Category", row.category_name], ["Folder", <FolderReference key={`${viewerId}:${row.folder_id}:${row.organization_id}`} kind="password-folders" folderId={row.folder_id} organizationId={row.organization_id} />]]} /><MetadataCard icon={Link2} title="Website" fields={[["URL", row.url]]} /><MetadataCard icon={ShieldCheck} title="Protected value" fields={[["Value", "Open this record in IT Glue to view protected values. They are not stored or revealed in Bifrost Docs."]]} /><RecordNotes row={row} /></>;
-  if (entry.kind === "configurations") return <><MetadataCard icon={Server} title="Hardware" fields={[["Hostname", row.hostname], ["Serial number", row.serial_number], ["Asset tag", row.asset_tag], ["Manufacturer", row.manufacturer_name ?? row.manufacturer], ["Model", row.model_name ?? row.model], ["Type", row.configuration_type_name], ["Status", row.configuration_status_name]]} /><MetadataCard icon={Network} title="Network" fields={[["IP address", row.ip_address ?? row.primary_ip], ["MAC address", row.mac_address], ["Interfaces", Array.isArray(row.interfaces) ? `${row.interfaces.length} imported interface${row.interfaces.length === 1 ? "" : "s"}` : "No interface data"]]} /><RecordNotes row={row} /></>;
-  if (entry.kind === "locations") return <><MetadataCard icon={MapPin} title="Address" fields={[["Street", [asText(row.address_1, ""), asText(row.address_2, "")].filter(Boolean).join(", ")], ["City", row.city], ["Region", row.region], ["Postal code", row.postal_code], ["Country", row.country]]} /><MetadataCard icon={FileText} title="Contact" fields={[["Phone", row.phone]]} /><RecordNotes row={row} /></>;
-  if (entry.kind === "flexible-assets") {
-    const traits = typeof row.traits === "object" && row.traits !== null ? row.traits as Record<string, unknown> : {};
-    const names = Object.keys(traits);
+  const organizationId = asText(row.organization_id, "");
+  const sourceHref = docsSettings.itglueLinksEnabled ? sourceUrl(row) : null;
+  if (entry.kind === "passwords") return <>
+    <PropertySection title="Credential" icon={KeyRound} rows={[
+      { label: "Username", value: row.username, copy: true, mono: true },
+      { label: "Website", value: row.url, copy: true, href: safeHref(row.url) },
+      { label: "Category", value: row.category_name },
+      { label: "Folder", value: <FolderReference key={`${viewerId}:${row.folder_id}:${row.organization_id}`} kind="password-folders" folderId={row.folder_id} organizationId={row.organization_id} /> },
+    ]}>
+      <div className="record-secret"><span className="record-secret__label">Password</span><SecretField passwordId={row.id} hasPassword={Boolean(row.has_password || row.secret_ciphertext)} hasTotp={Boolean(row.has_totp)} itglueOtp={Boolean(row.itglue_otp_enabled)} canEdit={canManage} onChanged={onChanged} />{sourceHref ? <a className="record-prop__link record-secret__source" href={sourceHref} target="_blank" rel="noreferrer">Open in IT Glue<ExternalLink size={12} aria-hidden="true" /></a> : null}</div>
+    </PropertySection>
+    <RecordNotes row={row} />
+  </>;
+  if (entry.kind === "configurations") {
+    const interfaces = Array.isArray(row.interfaces) ? row.interfaces.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === "object") : [];
     return <>
-      <MetadataCard icon={Layers} title="Asset" fields={[["Type", row.flexible_asset_type_id ? <AssetTypeLink typeId={String(row.flexible_asset_type_id)} fallback={asText(row.flexible_asset_type_id)} /> : "—"], ["Protected fields", Array.isArray(row.secret_fields) && row.secret_fields.length ? "Protected fields remain in IT Glue." : "None recorded"], ["Source updated", timeLabel(row.source_updated_at)]]} />
-      <section className="record-content"><h2><FileText size={18} aria-hidden="true" />Traits</h2>{names.length ? <div className="metadata-grid">{names.map((name) => <dl key={name}><dt>{name}</dt><dd><TraitValue value={traits[name]} /></dd></dl>)}</div> : <p className="muted">No safe traits returned.</p>}</section>
+      <PropertySection title="Device" icon={Server} rows={[
+        { label: "Type", value: row.configuration_type_name },
+        { label: "Status", value: row.configuration_status_name },
+        { label: "Hostname", value: row.hostname, copy: true, mono: true },
+        { label: "Serial number", value: row.serial_number, copy: true, mono: true },
+        { label: "Asset tag", value: row.asset_tag, copy: true },
+        { label: "Manufacturer", value: row.manufacturer_name ?? row.manufacturer },
+        { label: "Model", value: row.model_name ?? row.model },
+        { label: "Warranty expires", value: row.warranty_expires_at ? <ExpiryDate value={row.warranty_expires_at} /> : null },
+        { label: "Purchased", value: dateOnly(row.purchased_at) || null },
+        { label: "Installed", value: dateOnly(row.installed_at) || null },
+      ]} />
+      <PropertySection title="Network" icon={Network} rows={[
+        { label: "Primary IP", value: row.ip_address ?? row.primary_ip, copy: true, mono: true },
+        { label: "MAC address", value: row.mac_address, copy: true, mono: true },
+      ]}>{interfaces.length > 0 && <BfDataTable className="record-interfaces" ariaLabel="Network interfaces" rows={interfaces.map((item, index) => { const attrs = (item.attributes && typeof item.attributes === "object" ? item.attributes : item) as Record<string, unknown>; return { id: String(item.id ?? index), name: asText(attrs.name, `Interface ${index + 1}`), ip: asText(attrs["ip-address"] ?? attrs.ip_address), mac: asText(attrs["mac-address"] ?? attrs.mac_address), primary: attrs.primary ? "Yes" : "" }; })} getRowId={(item) => item.id} columns={[{ id: "name", header: "Interface", accessor: "name" }, { id: "ip", header: "IP address", accessor: "ip", className: "record-prop__mono" }, { id: "mac", header: "MAC address", accessor: "mac", className: "record-prop__mono" }, { id: "primary", header: "Primary", accessor: "primary" }]} />}</PropertySection>
+      <RecordNotes row={row} />
     </>;
   }
+  if (entry.kind === "locations") {
+    const street = [asText(row.address_1, ""), asText(row.address_2, "")].filter(Boolean).join(", ");
+    const address = [street, asText(row.city, ""), [asText(row.region, ""), asText(row.postal_code, "")].filter(Boolean).join(" "), asText(row.country, "")].filter(Boolean).join(", ");
+    return <>
+      <PropertySection title="Location" icon={MapPin} rows={[
+        { label: "Address", value: address ? <span className="record-address">{address}<a className="record-prop__link" href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}`} target="_blank" rel="noopener noreferrer">Map<ExternalLink size={12} aria-hidden="true" /></a></span> : null, wide: true },
+        { label: "Phone", value: row.phone ? <a className="record-prop__link" href={`tel:${String(row.phone).replace(/[^+\d]/g, "")}`}>{String(row.phone)}</a> : null },
+        { label: "Country", value: row.country },
+      ]} />
+      <RecordNotes row={row} />
+    </>;
+  }
+  if (entry.kind === "domains") return <>
+    <PropertySection title="Domain" icon={Globe} rows={[
+      { label: "Domain", value: row.name, copy: true, mono: true },
+      { label: "Registrar", value: row.registrar_name },
+      { label: "Expires", value: row.expires_on ? <ExpiryDate value={row.expires_on} /> : null },
+    ]} />
+    <SiteHealthPanel typeKey="domains" targetId={row.id} organizationId={organizationId} canCheck={canManage} />
+    <RecordNotes row={row} />
+  </>;
+  if (entry.kind === "ssl-certificates") return <>
+    <PropertySection title="Certificate" icon={ShieldCheck} rows={[
+      { label: "Host", value: row.host, copy: true, mono: true },
+      { label: "Issued by", value: row.issued_by },
+      { label: "Issuer organization", value: row.issuer_organization },
+      { label: "Valid until", value: row.valid_until ? <ExpiryDate value={row.valid_until} /> : null },
+      { label: "Signature algorithm", value: row.signature_algorithm },
+    ]} />
+    <SiteHealthPanel typeKey="ssl-certificates" targetId={row.id} organizationId={organizationId} canCheck={canManage} />
+    {typeof row.certificate === "string" && row.certificate.trim() ? <PropertySection title="Public certificate" icon={CalendarClock} rows={[{ label: "PEM", value: <pre className="record-certificate">{row.certificate}</pre>, copy: true, wide: true }]} /> : null}
+    <RecordNotes row={row} />
+  </>;
+  if (entry.kind === "flexible-assets") return <FlexibleAssetSheet row={row} organizationId={organizationId} canManage={canManage} />;
   if (entry.kind === "flexible-asset-types") {
     const fields = Array.isArray(row.fields) ? row.fields as Array<Record<string, unknown>> : [];
     const sections: Array<{ title: string; fields: Array<Record<string, unknown>> }> = [];
@@ -893,7 +996,7 @@ function RelatedItem({ item, canManage, removing, onEdit, onRemove }: { item: Ro
   const path = target.name ? relatedRecordPath(item.target_type, id) : null;
   const kind = entry?.singular ?? "Related record";
   const label = target.name ?? (target.loading ? `Loading ${kind.toLowerCase()}…` : target.denied ? `Restricted ${kind.toLowerCase()}` : `${kind} unavailable`);
-  return <li aria-busy={target.loading}><Network size={16} aria-hidden="true" /><div><strong>{path ? <Link className="related-item__name" to={path} title={label}>{label}</Link> : label}</strong><small>{[kind, asText(item.relationship_type, "related")].join(" · ")}</small></div>{canManage ? <><BfButton variant="ghost" aria-label="Edit" title="Edit relationship" icon={<Pencil size={15} />} onClick={onEdit} /><BfButton variant="ghost" className="is-destructive" aria-label="Remove" title="Remove relationship" disabled={removing} icon={<Trash2 size={15} />} onClick={onRemove} /></> : null}</li>;
+  return <li aria-busy={target.loading}><Network size={16} aria-hidden="true" /><div><strong>{path ? <Link className="related-item__name" to={path} title={label}>{label}</Link> : <span className="related-item__unavailable" title={target.loading ? undefined : "The related record is restricted, archived, or no longer in IT Glue."}>{label}</span>}</strong><small>{[kind, asText(item.relationship_type, "related")].join(" · ")}</small></div>{canManage ? <><BfButton variant="ghost" aria-label={`Edit relationship to ${label}`} title="Edit relationship" icon={<Pencil size={15} />} onClick={onEdit} /><BfButton variant="ghost" className="is-destructive" aria-label={`Remove relationship to ${label}`} title="Remove relationship" disabled={removing} icon={<Trash2 size={15} />} onClick={onRemove} /></> : null}</li>;
 }
 
 function useRelationshipPanelState() {
@@ -910,57 +1013,88 @@ function RelatedItems({ parentId, parentOrganizationId, sourceType, canManage, p
   return <UtilityCard presentation={presentation} className="related-items" title="Related items" icon={<Link2 size={16} aria-hidden="true" />} actions={canManage ? <BfButton variant="ghost" aria-label="Add related item" title="Add related item" icon={<Plus size={15} />} onClick={() => setEditor("new")} /> : undefined}>{related.loading && !related.rows.length ? <p className="muted">Loading related items…</p> : related.error ? <BfAlert tone={isDenied(related.error) ? "warning" : "danger"} title={isDenied(related.error) ? "Related items are restricted" : "Related items could not load"}>{isDenied(related.error) ? "Your Bifrost role cannot view related-item mappings." : errorText(related.error)}</BfAlert> : related.rows.length ? <ul aria-busy={related.loading}>{related.rows.map((item) => <RelatedItem key={`${viewerId}:${item.id}:${item.target_type}:${item.target_destination_id}`} item={item} canManage={canManage} removing={removing === item.id} onEdit={() => setEditor(item)} onRemove={() => setRemovalCandidate(item)} />)}</ul> : <p className="muted">No related items yet.</p>}{error && <BfAlert tone="danger" title="Relationship action failed">{error}</BfAlert>}{editor && canManage && !externalEditor && <RelationshipEditor item={editor === "new" ? undefined : editor} parentId={parentId} parentOrganizationId={parentOrganizationId} sourceType={sourceType} onClose={() => setEditor(null)} onSaved={() => setRefreshKey((value) => value + 1)} />}{removalCandidate && <BfDialog open onOpenChange={(open) => { if (!open && removing !== removalCandidate.id) setRemovalCandidate(null); }} title="Remove related item?" description="This removes the relationship from Bifrost. Neither related record will be deleted." footer={<><BfButton variant="secondary" disabled={removing === removalCandidate.id} onClick={() => setRemovalCandidate(null)}>Cancel</BfButton><BfButton variant="danger" disabled={removing === removalCandidate.id} onClick={async () => { if (await remove(removalCandidate)) setRemovalCandidate(null); }}>{removing === removalCandidate.id ? "Removing" : "Remove relationship"}</BfButton></>}><p className="empty-copy">Remove the link to this {(relatedRecordEntry(removalCandidate.target_type)?.singular ?? "related item").toLowerCase()}?</p></BfDialog>}</UtilityCard>;
 }
 
-/** Own temporary supporting state for the reader, rather than its responsive panels. */
-function DocumentReaderTools({ record, canWrite, isAdmin, canManageRecord, outlineTools, leadingAction, children }: {
-  record: Row; canWrite: boolean; isAdmin: boolean; canManageRecord: boolean;
-  outlineTools: DocumentTool[]; leadingAction: ReactNode; children: ReactNode;
-}) {
-  const attachmentState = useAttachmentPanelState();
-  const relationshipState = useRelationshipPanelState();
-  const organizationId = asText(record.organization_id, "");
-  const tools: DocumentTool[] = [
-    { id: "attachments", title: "Attachments", dock: true, icon: <Paperclip size={16} />,
-      content: <Attachments presentation="panel" record={record} parentType="documents" canAttach canManage={canWrite} isAdmin={isAdmin} state={attachmentState} /> },
-    { id: "related", title: "Related items", dock: true, icon: <Link2 size={16} />,
-      content: <RelatedItems presentation="panel" parentId={record.id} parentOrganizationId={organizationId} sourceType="documents" canManage={canManageRecord} state={relationshipState} externalEditor /> },
-    ...outlineTools,
-  ];
-  return <>
-    <DocumentTools tools={tools} leadingAction={leadingAction}>{children}</DocumentTools>
-    {canManageRecord && relationshipState.editor && <RelationshipEditor item={relationshipState.editor === "new" ? undefined : relationshipState.editor} parentId={record.id} parentOrganizationId={organizationId} sourceType="documents" onClose={() => relationshipState.setEditor(null)} onSaved={() => relationshipState.setRefreshKey(value => value + 1)} />}
-  </>;
-}
-
 function ResourceDetail({ kind, isAdmin, canWrite }: { kind: CatalogKind; isAdmin: boolean; canWrite: boolean }) {
   const { viewerId } = useDocsOrganizations();
-  const { id, orgId, typeId } = useParams<{ id: string; orgId: string; typeId: string }>(); const navigate = useNavigate(); const entry = catalogEntry(kind); const [refreshKey, setRefreshKey] = useState(0); const [editOpen, setEditOpen] = useState(false); const [deleteOpen, setDeleteOpen] = useState(false); const [publishOpen, setPublishOpen] = useState(false); const [actionError, setActionError] = useState(""); const [deleting, setDeleting] = useState(false); const record = useRecord(entry.table, id, refreshKey, !editOpen, orgId); useEffect(() => { if (record.row && id && (!orgId || record.row.organization_id === orgId)) trackRecentRecord(viewerId, { id, kind, name: asText(record.row.name, `Untitled ${kind}`), organizationId: asText(record.row.organization_id, "") }); }, [record.row, id, kind, orgId, viewerId]); const publish = useWorkflowMutation("functions/authoring.py::docs_publish_draft"); const deleteDocument = useWorkflowMutation(documentMutationRefs.delete);
-  if (record.loading && !record.row) return <div className="route-state"><Loader2 className="spin" />Loading {entry.singular.toLowerCase()}…</div>;
+  const itglueLinksEnabled = useDocsSettings().settings.itglueLinksEnabled;
+  const { id, orgId, typeId } = useParams<{ id: string; orgId: string; typeId: string }>(); const navigate = useNavigate(); const entry = catalogEntry(kind); const [refreshKey, setRefreshKey] = useState(0); const [editOpen, setEditOpen] = useState(false); const [deleteOpen, setDeleteOpen] = useState(false); const [publishOpen, setPublishOpen] = useState(false); const [actionError, setActionError] = useState(""); const [deleting, setDeleting] = useState(false); const [outline, setOutline] = useState<ReaderHeading[]>([]); const [copied, setCopied] = useState(false); const record = useRecord(entry.table, id, refreshKey, !editOpen, orgId); useEffect(() => { if (record.row && id && (!orgId || record.row.organization_id === orgId)) trackRecentRecord(viewerId, { id, kind, name: asText(record.row.name, `Untitled ${kind}`), organizationId: asText(record.row.organization_id, "") }); }, [record.row, id, kind, orgId, viewerId]); const publish = useWorkflowMutation("functions/authoring.py::docs_publish_draft"); const deleteDocument = useWorkflowMutation(documentMutationRefs.delete); const archiveDocument = useWorkflowMutation<BulkArchiveResult>(documentMutationRefs.bulkArchive);
+  const assetTypeName = useNamedRecordReference(kind === "flexible-assets" ? catalogEntry("flexible-asset-types") : null, kind === "flexible-assets" ? (typeId || undefined) : undefined, orgId).name;
+  if (record.loading && !record.row) return <div className="route-state"><Loader2 className="spin" />Loading {lowerLabel(entry.singular)}…</div>;
   if (record.error) return <div className="route-state"><BfAlert tone={isDenied(record.error) ? "warning" : "danger"} title={isDenied(record.error) ? "Record access denied" : "Record could not load"}>{isDenied(record.error) ? "Your Bifrost role cannot view this record." : errorText(record.error)}</BfAlert></div>;
   if (!record.row) return <div className="route-state"><BfAlert tone="warning" title="Record not found">It may no longer be in your Bifrost scope or has not been migrated.</BfAlert></div>;
   if (orgId && record.row.organization_id !== orgId) return <div className="route-state"><BfAlert tone="warning" title="Record not found">This record is not in the selected Bifrost organization.</BfAlert></div>;
-  const href = sourceUrl(record.row); const isNativeDraft = kind === "documents" && String(record.row.source_system) === "bifrost" && String(record.row.status) === "draft"; const mayPublish = canPublishNativeDraft(isAdmin, record.row.source_system, record.row.status);
+  const href = itglueLinksEnabled ? sourceUrl(record.row) : null; const isNativeDraft = kind === "documents" && String(record.row.source_system) === "bifrost" && String(record.row.status) === "draft"; const mayPublish = canPublishNativeDraft(isAdmin, record.row.source_system, record.row.status);
   async function remove() { setDeleting(true); setActionError(""); try { if (kind === "documents") await deleteDocument.mutate({ document_id: record.row!.id }); else await tables.delete(entry.table, record.row!.id); navigate(catalogPath(kind, orgId ?? parentOrganizationId), { replace: true }); } catch (deleteError) { setActionError(isDenied(deleteError) ? "Your Bifrost role cannot delete this record." : errorText(deleteError)); setDeleting(false); } }
   async function publishDraft() { setActionError(""); try { await publish.mutate({ document_id: record.row!.id, confirmed: true }); setRefreshKey((value) => value + 1); setPublishOpen(false); } catch (publishError) { setActionError(errorText(publishError)); } }
   const parentOrganizationId = typeof record.row.organization_id === "string" ? record.row.organization_id.trim() : "";
   const canManageRecord = canWrite && (!record.row.restricted || isAdmin);
   const supportsEnabledState = ["configurations", "locations", "flexible-assets"].includes(kind);
-  const documentHeadings = kind === "documents" ? extractHeadings(asText(record.row.rendered_content, asText(record.row.content, ""))) : [];
-  const recordHeading = <section className="record-heading"><div>{kind !== "documents" && <p className="section-kicker">{entry.singular}</p>}<h1>{asText(record.row.name, `Untitled ${entry.singular.toLowerCase()}`)}</h1><div className="record-meta"><BfChip>{String(record.row.source_system) === "bifrost" ? "Bifrost authored" : "Imported"}</BfChip><span>Updated {timeLabel(record.row.source_updated_at ?? record.row.updated_at)}</span>{supportsEnabledState && record.row.is_enabled === false ? <BfChip tone="warning">Disabled</BfChip> : null}{record.row.archived ? <BfChip tone="warning">Archived</BfChip> : null}{isNativeDraft ? <BfChip tone="info">Draft</BfChip> : null}</div></div><div className="detail-actions">{canManageRecord && supportsEnabledState && <RecordEnabledAction key={`${kind}:${record.row.id}`} table={entry.table} recordId={record.row.id} organizationId={parentOrganizationId} name={asText(record.row.name, entry.singular)} singular={entry.singular} enabled={record.row.is_enabled !== false} imported={record.row.source_system === "itglue"} disabled={editOpen || deleting} onUpdated={() => setRefreshKey(value => value + 1)} />}{href ? <a className={`bds-button bds-button--${kind === "documents" ? "ghost" : "secondary"}`} aria-label={entry.kind === "passwords" ? "Open in IT Glue" : "Open source"} title="Open source" href={href} target="_blank" rel="noreferrer"><span className="bds-button__icon" aria-hidden="true"><ExternalLink size={15} /></span><span>{kind === "documents" ? null : entry.kind === "passwords" ? "Open in IT Glue" : "Open source"}</span></a> : entry.kind === "passwords" ? <span className="source-unavailable">IT Glue link unavailable</span> : null}{canManageRecord && kind !== "passwords" && <BfButton variant={kind === "documents" ? "ghost" : "secondary"} aria-label="Edit" title="Edit" icon={<Pencil size={15} />} onClick={() => setEditOpen(true)}>{kind === "documents" ? null : "Edit"}</BfButton>}{mayPublish && <BfButton variant="ghost" aria-label="Publish draft" title="Publish draft" disabled={publish.loading} icon={publish.loading ? <Loader2 className="spin" size={15} /> : <Upload size={15} />} onClick={() => setPublishOpen(true)} />}{canManageRecord && kind !== "passwords" && <BfButton variant={kind === "documents" ? "ghost" : "danger"} className={kind === "documents" ? "is-destructive" : undefined} aria-label="Delete" title="Delete" icon={<Trash2 size={15} />} onClick={() => setDeleteOpen(true)}>{kind === "documents" ? null : "Delete"}</BfButton>}</div></section>;
-  const outlineTools = [
-    ...(documentHeadings.length ? [{
-      id: "contents", title: "On this page", icon: <List size={16} />,
-      content: <UtilityCard presentation="panel" title="On this page" icon={<List size={16} />} className="toc">
-        <nav aria-label="Document sections"><ul>{documentHeadings.map(heading =>
-          <li key={heading.id} data-level={heading.level}><a href={`#${heading.id}`}>{heading.text}</a></li>,
-        )}</ul></nav>
-      </UtilityCard>,
-    }] : []),
-  ];
+  const recordHeading = <section className="record-heading"><div>{kind !== "documents" && <p className="section-kicker">{entry.singular}</p>}<h1>{asText(record.row.name, `Untitled ${lowerLabel(entry.singular)}`)}</h1><div className="record-meta"><BfChip>{String(record.row.source_system) === "bifrost" ? "Bifrost authored" : "Imported"}</BfChip><span>Updated {timeLabel(record.row.source_updated_at ?? record.row.updated_at)}</span>{supportsEnabledState && record.row.is_enabled === false ? <BfChip tone="warning">Disabled</BfChip> : null}{record.row.archived ? <BfChip tone="warning">Archived</BfChip> : null}{isNativeDraft ? <BfChip tone="info">Draft</BfChip> : null}</div></div><div className="detail-actions">{canManageRecord && supportsEnabledState && <RecordEnabledAction key={`${kind}:${record.row.id}`} table={entry.table} recordId={record.row.id} organizationId={parentOrganizationId} name={asText(record.row.name, entry.singular)} singular={entry.singular} enabled={record.row.is_enabled !== false} imported={record.row.source_system === "itglue"} disabled={editOpen || deleting} onUpdated={() => setRefreshKey(value => value + 1)} />}{href ? <a className={`bds-button bds-button--${kind === "documents" ? "ghost" : "secondary"}`} aria-label={entry.kind === "passwords" ? "Open in IT Glue" : "Open source"} title="Open source" href={href} target="_blank" rel="noreferrer"><span className="bds-button__icon" aria-hidden="true"><ExternalLink size={15} /></span><span>{kind === "documents" ? null : entry.kind === "passwords" ? "Open in IT Glue" : "Open source"}</span></a> : entry.kind === "passwords" ? <span className="source-unavailable">IT Glue link unavailable</span> : null}{canManageRecord && kind !== "passwords" && <BfButton variant={kind === "documents" ? "ghost" : "secondary"} aria-label="Edit" title="Edit" icon={<Pencil size={15} />} onClick={() => setEditOpen(true)}>{kind === "documents" ? null : "Edit"}</BfButton>}{mayPublish && <BfButton variant="ghost" aria-label="Publish draft" title="Publish draft" disabled={publish.loading} icon={publish.loading ? <Loader2 className="spin" size={15} /> : <Upload size={15} />} onClick={() => setPublishOpen(true)} />}{canManageRecord && kind !== "passwords" && <BfButton variant={kind === "documents" ? "ghost" : "danger"} className={kind === "documents" ? "is-destructive" : undefined} aria-label="Delete" title="Delete" icon={<Trash2 size={15} />} onClick={() => setDeleteOpen(true)}>{kind === "documents" ? null : "Delete"}</BfButton>}</div></section>;
   const backAction = <BfButton variant="ghost" className="back-button" icon={<ArrowLeft size={16} />} onClick={() => navigate(catalogPath(kind, orgId ?? parentOrganizationId))}>Back to browse</BfButton>;
-  const readerBody = <>{kind !== "documents" ? recordHeading : null}{isNativeDraft && !mayPublish && <BfAlert tone="info" title="Draft publication requires Bifrost Docs Administrator access">You can continue editing this draft, but an authorized provider or platform administrator must publish it.</BfAlert>}{actionError && <BfAlert tone="danger" title="Record action failed">{actionError}</BfAlert>}<div className="detail-layout"><div className="detail-main"><Metadata entry={entry} row={record.row} heading={kind === "documents" ? recordHeading : undefined} /></div>{kind !== "documents" && <div className="detail-rail"><Attachments record={record.row} parentType={attachmentParentTypes[kind] ?? "documents"} canAttach={Boolean(attachmentParentTypes[kind])} canManage={canWrite} isAdmin={isAdmin} /><RelatedItems parentId={record.row.id} parentOrganizationId={parentOrganizationId} sourceType={kind.replace(/-/g, "_")} canManage={canManageRecord} /></div>}</div></>;
+  const updated = relativeTime(record.row.source_updated_at ?? record.row.updated_at);
+  async function copyLink() { try { await navigator.clipboard.writeText(window.location.href.split("#")[0]); setCopied(true); window.setTimeout(() => setCopied(false), 1800); } catch { setActionError("The link could not be copied. Copy it from the address bar instead."); } }
+  const RecordIcon = kindIcon(kind);
+  const scopedOrg = orgId ?? parentOrganizationId;
+  const recordName = asText(record.row.name, `Untitled ${lowerLabel(entry.singular)}`);
+  const recordMenu = [
+    { value: "copy", label: copied ? "Link copied" : "Copy link", icon: <Copy size={14} /> },
+    ...(href && kind !== "passwords" ? [{ value: "source", label: "Open in IT Glue", icon: <ExternalLink size={14} /> }] : []),
+    ...(canManageRecord && kind !== "passwords" ? [{ value: "delete", label: `Delete ${lowerLabel(entry.singular)}`, icon: <Trash2 size={14} />, tone: "danger" as const, separatorBefore: true }] : []),
+  ];
+  const recordCrumbs = kind === "flexible-assets" ? [{ label: "Custom assets", to: `/org/${encodeURIComponent(scopedOrg)}/assets` }, ...(typeId ? [{ label: assetTypeName ?? "Asset type", to: `/org/${encodeURIComponent(scopedOrg)}/assets/${encodeURIComponent(typeId)}` }] : []), { label: recordName }] : [{ label: entry.label, to: catalogPath(kind, scopedOrg) }, { label: recordName }];
+  const readerBody = <RecordLayout
+    topbar={<><RecordCrumbs items={recordCrumbs} /><div className="wiki-doc__actions">
+      {copied && <span className="wiki-doc__copied" role="status">Link copied</span>}
+      {canManageRecord && supportsEnabledState && <RecordEnabledAction key={`${kind}:${record.row.id}`} table={entry.table} recordId={record.row.id} organizationId={parentOrganizationId} name={recordName} singular={entry.singular} enabled={record.row.is_enabled !== false} imported={record.row.source_system === "itglue"} disabled={editOpen || deleting} onUpdated={() => setRefreshKey(value => value + 1)} />}
+      {canManageRecord && kind !== "passwords" && <BfButton variant="secondary" icon={<Pencil size={15} />} onClick={() => setEditOpen(true)}>Edit</BfButton>}
+      <BfActionMenu label={`More ${lowerLabel(entry.singular)} actions`} items={recordMenu} onSelect={(value) => { if (value === "copy") void copyLink(); else if (value === "source" && href) window.open(href, "_blank", "noopener,noreferrer"); else if (value === "delete") setDeleteOpen(true); }} />
+    </div></>}
+    header={<><span className="record-sheet__icon"><RecordIcon aria-hidden="true" /></span><div className="record-sheet__heading"><p className="record-sheet__kind">{kind === "flexible-assets" && assetTypeName ? assetTypeName : entry.singular}</p><h1>{recordName}</h1><div className="wiki-doc__meta">
+      <SourceBadge row={record.row} href={href} />
+      {updated && <span className="wiki-doc__meta-item" title={updated.exact}><Clock3 aria-hidden="true" />Updated {updated.label}</span>}
+      {supportsEnabledState && record.row.is_enabled === false ? <span className="wiki-doc__flag wiki-doc__flag--archived">Disabled</span> : null}
+      {record.row.restricted ? <span className="wiki-doc__flag wiki-doc__flag--restricted"><Lock aria-hidden="true" />Restricted</span> : null}
+      {record.row.archived ? <span className="wiki-doc__flag wiki-doc__flag--archived">Archived</span> : null}
+    </div></div></>}
+    notices={actionError ? <div className="wiki-doc__notice"><BfAlert tone="danger" title="Record action failed">{actionError}</BfAlert></div> : undefined}
+    supporting={<><Attachments presentation="panel" record={record.row} parentType={attachmentParentTypes[kind] ?? "documents"} canAttach={Boolean(attachmentParentTypes[kind])} canManage={canWrite} isAdmin={isAdmin} /><RelatedItems presentation="panel" parentId={record.row.id} parentOrganizationId={parentOrganizationId} sourceType={kind.replace(/-/g, "_")} canManage={canManageRecord} /></>}
+  ><Metadata entry={entry} row={record.row} canManage={canManageRecord} onChanged={() => setRefreshKey(value => value + 1)} /></RecordLayout>;
+  const documentName = asText(record.row.name, "Untitled document");
+  const documentContent = kind === "documents" ? asText(record.row.content, "") : "";
+  const imported = String(record.row.source_system) !== "bifrost";
+  const documentMenu = [
+    { value: "copy", label: copied ? "Link copied" : "Copy link", icon: <Copy size={14} /> },
+    ...(href ? [{ value: "source", label: "Open in IT Glue", icon: <ExternalLink size={14} /> }] : []),
+    { value: "print", label: "Print", icon: <Printer size={14} /> },
+    ...(canManageRecord && !isNativeDraft ? [{ value: "archive", label: record.row.archived ? "Restore document" : "Archive document", icon: record.row.archived ? <ArchiveRestore size={14} /> : <Archive size={14} />, separatorBefore: true }] : []),
+    ...(canManageRecord ? [{ value: "delete", label: "Delete document", icon: <Trash2 size={14} />, tone: "danger" as const, separatorBefore: isNativeDraft }] : []),
+  ];
+  async function toggleArchived() {
+    const target = !record.row!.archived; setActionError("");
+    try { await archiveDocument.mutate({ document_ids: [record.row!.id], archived: target }); setRefreshKey((value) => value + 1); }
+    catch (archiveError) { setActionError(isDenied(archiveError) ? `Your Bifrost role cannot ${target ? "archive" : "restore"} this document.` : errorText(archiveError)); }
+  }
+  const documentReader = kind === "documents" ? <DocumentReaderLayout
+    topbar={<><DocumentBreadcrumbs organizationId={parentOrganizationId} folderId={asText(record.row.folder_id, "")} /><div className="wiki-doc__actions">
+      {copied && <span className="wiki-doc__copied" role="status">Link copied</span>}
+      {mayPublish && <BfButton variant="secondary" disabled={publish.loading} icon={publish.loading ? <Loader2 className="spin" size={15} /> : <Upload size={15} />} onClick={() => setPublishOpen(true)}>Publish</BfButton>}
+      {canManageRecord && <BfButton variant="secondary" icon={<Pencil size={15} />} onClick={() => setEditOpen(true)}>Edit</BfButton>}
+      <BfActionMenu label="More document actions" items={documentMenu} onSelect={(value) => { if (value === "archive") void toggleArchived(); else if (value === "copy") void copyLink(); else if (value === "source" && href) window.open(href, "_blank", "noopener,noreferrer"); else if (value === "print") window.print(); else if (value === "delete") setDeleteOpen(true); }} />
+    </div></>}
+    header={<><h1 className="wiki-doc__title">{documentName}</h1><div className="wiki-doc__meta">
+      <SourceBadge row={record.row} href={href} />
+      {updated && <span className="wiki-doc__meta-item" title={updated.exact}><Clock3 aria-hidden="true" />Updated {updated.label}</span>}
+      {record.row.restricted ? <span className="wiki-doc__flag wiki-doc__flag--restricted"><Lock aria-hidden="true" />Restricted</span> : null}
+      {isNativeDraft ? <span className="wiki-doc__flag wiki-doc__flag--draft">Draft</span> : null}
+      {record.row.archived ? <span className="wiki-doc__flag wiki-doc__flag--archived">Archived</span> : null}
+    </div></>}
+    notices={<>{isNativeDraft && !mayPublish && <div className="wiki-doc__notice"><BfAlert tone="info" title="Draft publication requires Bifrost Docs Administrator access">You can keep editing this draft; an authorized provider or platform administrator publishes it.</BfAlert></div>}{actionError && <div className="wiki-doc__notice"><BfAlert tone="danger" title="Document action failed">{actionError}</BfAlert></div>}</>}
+    body={!documentContent ? <p className="muted">This document has no content yet.</p> : looksLikeHtml(documentContent) ? <RichContent key={`${viewerId}:${record.row.id}`} html={documentContent} title={documentName} organizationId={parentOrganizationId} onHeadings={setOutline} /> : <DocumentBody content={documentContent} />}
+    outline={outline}
+    supporting={<><Attachments presentation="panel" record={record.row} parentType="documents" canAttach canManage={canWrite} isAdmin={isAdmin} /><RelatedItems presentation="panel" parentId={record.row.id} parentOrganizationId={parentOrganizationId} sourceType="documents" canManage={canManageRecord} /></>}
+  /> : null;
   return <div className={`docs-page detail-page${kind === "documents" ? " document-reader" : ""}`}>
-    {kind === "documents" ? <DocumentReaderTools key={`${viewerId}:${record.row.id}`} record={record.row} canWrite={canWrite} isAdmin={isAdmin} canManageRecord={canManageRecord} outlineTools={outlineTools} leadingAction={backAction}>{readerBody}</DocumentReaderTools> : <><div className="document-reader__toolbar">{backAction}</div>{readerBody}</>}
-    {canManageRecord && editOpen && <RecordEditor entry={entry} row={record.row} onClose={() => { setEditOpen(false); setRefreshKey((value) => value + 1); }} onSaved={() => setRefreshKey((value) => value + 1)} />}{deleteOpen && <BfDialog open onOpenChange={(open) => { if (!open && !deleting) setDeleteOpen(false); }} title={`Delete ${entry.singular}?`} description={record.row.source_system === "itglue" ? "This removes the Bifrost record. The next successful source migration may recreate a mapped record if it still exists in IT Glue." : "This removes the record from Bifrost Docs."} footer={<><BfButton variant="secondary" disabled={deleting} onClick={() => setDeleteOpen(false)}>Cancel</BfButton><BfButton variant="danger" disabled={deleting} onClick={remove}>{deleting ? "Deleting" : "Delete record"}</BfButton></>}><p className="empty-copy">Delete {asText(record.row.name, entry.singular)}?</p></BfDialog>}{publishOpen && <BfDialog open onOpenChange={(open) => { if (!open && !publish.loading) setPublishOpen(false); }} title="Publish draft?" description="Publishing makes this Bifrost-authored draft available as a document in Bifrost." footer={<><BfButton variant="secondary" disabled={publish.loading} onClick={() => setPublishOpen(false)}>Cancel</BfButton><BfButton disabled={publish.loading} icon={publish.loading ? <Loader2 className="spin" size={15} /> : <Upload size={15} />} onClick={publishDraft}>{publish.loading ? "Publishing" : "Publish draft"}</BfButton></>}><p className="empty-copy">Publish {asText(record.row.name, "this draft")}?</p></BfDialog>}</div>;
+    {kind === "documents" ? (editOpen && canManageRecord ? <DocumentEditMode key={record.row.id} row={record.row} onClose={() => { setEditOpen(false); setRefreshKey((value) => value + 1); }} onSaved={() => setRefreshKey((value) => value + 1)} /> : documentReader) : readerBody}
+    {canManageRecord && editOpen && kind !== "documents" && <RecordEditor entry={entry} row={record.row} onClose={() => { setEditOpen(false); setRefreshKey((value) => value + 1); }} onSaved={() => setRefreshKey((value) => value + 1)} />}{deleteOpen && <BfDialog open onOpenChange={(open) => { if (!open && !deleting) setDeleteOpen(false); }} title={`Delete ${entry.singular}?`} description={record.row.source_system === "itglue" ? "This removes the Bifrost record. The next successful source migration may recreate a mapped record if it still exists in IT Glue." : "This removes the record from Bifrost Docs."} footer={<><BfButton variant="secondary" disabled={deleting} onClick={() => setDeleteOpen(false)}>Cancel</BfButton><BfButton variant="danger" disabled={deleting} onClick={remove}>{deleting ? "Deleting" : "Delete record"}</BfButton></>}><p className="empty-copy">Delete {asText(record.row.name, entry.singular)}?</p></BfDialog>}{publishOpen && <BfDialog open onOpenChange={(open) => { if (!open && !publish.loading) setPublishOpen(false); }} title="Publish draft?" description="Publishing makes this Bifrost-authored draft available as a document in Bifrost." footer={<><BfButton variant="secondary" disabled={publish.loading} onClick={() => setPublishOpen(false)}>Cancel</BfButton><BfButton disabled={publish.loading} icon={publish.loading ? <Loader2 className="spin" size={15} /> : <Upload size={15} />} onClick={publishDraft}>{publish.loading ? "Publishing" : "Publish draft"}</BfButton></>}><p className="empty-copy">Publish {asText(record.row.name, "this draft")}?</p></BfDialog>}</div>;
 }
 
 function AdminMigration() {
@@ -981,17 +1115,14 @@ function AdminMigration() {
   return <div className="docs-page"><section className="page-heading"><div><p className="section-kicker">Administrator area</p><h1>IT Glue migration</h1><p>Move mapped IT Glue documentation into Bifrost. This is a one-way import; Bifrost never writes back to IT Glue.</p></div></section>{preflight.error ? <BfAlert tone="danger" title="Migration setup is unavailable">{errorText(preflight.error)}</BfAlert> : null}{!preflight.loading && !preflight.error && !organizations.length ? <BfAlert tone="warning" title="No mapped organizations">Create IT Glue Integration mappings before starting a migration.</BfAlert> : null}<div className="migration-layout"><section className="operation-panel"><div className="panel-heading"><div><p className="section-kicker">1. Define scope</p><h2>Start a migration</h2></div><RefreshCw size={19} aria-hidden="true" /></div><form onSubmit={begin}><BfRadioGroup label="Migration mode" value={mode} onChange={(value) => { setMode(value as MigrationMode); if (value === "proof" && organizationIds.length > 1) setOrganizationIds(organizationIds.slice(0, 1)); }} options={[{ value: "proof", label: "Proof — import one mapped organization to validate the path" }, { value: "bulk", label: "Bulk — sync selected source records and confirmed deletions" }, { value: "delta", label: "Delta — upsert records changed or missing since the prior migration" }, { value: "reconcile", label: "Reconcile — run delta and report destination drift" }]} /><BfMultiSelect label="Mapped Bifrost organizations" hint={mode === "proof" && !organizationIds.length ? "Select one mapped organization for a proof run." : "Only organizations with an IT Glue Integration mapping are shown."} error={organizationSelectionTouched ? selectionError || undefined : undefined} options={organizationOptions} value={organizationIds} onValueChange={(values) => { setOrganizationSelectionTouched(true); setOrganizationIds(values); }} loading={preflight.loading} disabled={Boolean(preflight.error) || !organizations.length} maxSelections={mode === "proof" ? 1 : undefined} showBulkActions={mode !== "proof"} emptyText="No mapped Bifrost organizations are available." /><BfMultiSelect label="Resource types" hint="Password values are excluded in every migration mode." options={resourceOptions} value={resourceTypes} onValueChange={setResourceTypes} loading={preflight.loading} disabled={Boolean(preflight.error)} showBulkActions /><BfButton type="submit" disabled={!ready || working} icon={start.loading ? <Loader2 className="spin" size={16} /> : <Play size={16} />}>Review and start</BfButton></form></section><section className="operation-panel run-panel"><div className="panel-heading"><div><p className="section-kicker">2. Observe and recover</p><h2>Current run</h2></div><BfButton variant="ghost" icon={<RefreshCw className={status.loading ? "spin" : ""} size={16} />} onClick={() => status.refresh({ run_id: currentRunId || null })}>Refresh</BfButton></div><BfCombobox label="Migration run" hint="Active migration or file recovery is shown first by default. Select a recent run to view its progress." options={runOptions} value={currentRunId} loading={status.loading && !run} disabled={!runOptions.length} emptyText="No recent migration runs." onValueChange={(value) => { setRunId(value); setNotice(""); setFailure(""); void status.refresh({ run_id: value }); }} />{status.error ? <BfAlert tone="danger" title="Run status could not load">{errorText(status.error)}</BfAlert> : null}{!status.loading && !run ? <p className="empty-copy">No migration run exists yet.</p> : null}{run ? <div className="run-summary"><div className="run-status"><BfChip tone={statusTone(run.status)}>{run.status}</BfChip><code>{run.id}</code></div><dl className="run-facts"><div><dt>Mode</dt><dd>{run.mode}</dd></div><div><dt>Phase</dt><dd>{run.status === "running" && run.phase === "complete" ? "Checking saved progress" : resourceLabels[run.phase] ?? run.phase}</dd></div><div><dt>Started</dt><dd>{timeLabel(run.started_at)}</dd></div><div><dt>Checkpoint</dt><dd>{timeLabel(run.last_checkpoint_at)}</dd></div></dl><div className="count-grid">{Object.entries(status.data?.counts ?? {}).map(([key, value]) => <div key={key}><strong>{value}</strong><span>{key}</span></div>)}</div>{run.last_error ? <BfAlert tone="danger" title="Run interrupted">{run.last_error}</BfAlert> : null}<div className="run-actions"><BfButton variant="secondary" disabled={working || !["interrupted", "cancelled"].includes(run.status)} icon={<Play size={15} />} onClick={() => runAction("resume")}>Resume</BfButton><BfButton variant="secondary" disabled={working || run.status !== "completed_with_errors"} icon={<RotateCcw size={15} />} onClick={() => runAction("retry")}>Retry failures</BfButton><BfButton variant="danger" disabled={working || !["queued", "running"].includes(run.status)} icon={<XCircle size={15} />} onClick={() => runAction("cancel")}>Cancel</BfButton></div></div> : null}{run ? <ExportRecoveryPanel runId={run.id} migrationStatus={run.status} /> : null}</section></div>{notice ? <BfAlert tone="success" title="Migration update">{notice}</BfAlert> : null}{failure ? <BfAlert tone="danger" title="Migration action failed">{failure}</BfAlert> : null}{status.data?.failures.length ? <section className="operation-panel findings"><h2>Recent failures</h2><BfDataTable rows={status.data.failures} columns={failureColumns} getRowId={(row) => row.id} ariaLabel="Recent migration failures" /></section> : null}{status.data?.findings.length ? <section className="operation-panel findings"><h2>Reconciliation findings</h2><BfDataTable rows={status.data.findings} columns={findingColumns} getRowId={(row) => row.id} ariaLabel="Reconciliation findings" /></section> : null}<BfDialog open={confirmOpen} onOpenChange={setConfirmOpen} title="Start this migration?" description="Review the scope before Bifrost queues the one-way IT Glue import." footer={<><BfButton variant="secondary" onClick={() => setConfirmOpen(false)}>Back</BfButton><BfButton onClick={startRun} icon={<CheckCircle2 size={16} />}>Start {mode} run</BfButton></>}><dl className="confirmation-list"><div><dt>Organizations</dt><dd>{organizationIds.length}</dd></div><div><dt>Resources</dt><dd>{resourceTypes.map((item) => resourceLabels[item] ?? item).join(", ")}</dd></div><div><dt>Write behavior</dt><dd>Creates and updates Bifrost copies, then removes source-owned records confirmed deleted from IT Glue. IT Glue remains unchanged.</dd></div><div><dt>Password values</dt><dd>Never included</dd></div></dl></BfDialog></div>;
 }
 
+function AdministrationAccessDenied() { return <div className="route-state"><BfAlert tone="warning" title="Administrator access required">Administration is available to Bifrost Docs Administrators. You can still browse documentation.</BfAlert></div>; }
 function AccessDenied() { return <div className="route-state"><BfAlert tone="warning" title="Administrator access required">Migration controls are unavailable for your role. You can still browse documentation.</BfAlert></div>; }
 function WriteAccessDenied() { return <div className="route-state"><BfAlert tone="warning" title="Editor access required">Creating and editing records requires Bifrost Docs Editor or Administrator access. You can still browse documentation.</BfAlert></div>; }
-
-function TaxonomyAdministration() {
-  const target = useCreationOrganization();
-  return <div className="taxonomy-administration"><div className="docs-page detail-page"><CreationOrganizationField target={target} /></div>{target.organizationId ? <ConfigurationTaxonomyAdmin organizationId={target.organizationId} /> : !target.loading && !target.error ? <div className="docs-page"><BfAlert tone="info" title="Choose a Bifrost organization">Select the Bifrost organization whose configuration taxonomy you want to manage.</BfAlert></div> : null}</div>;
-}
 
 export default function App() {
   const { authedFetch } = useBifrostContext(); const [viewer, setViewer] = useState<Viewer | null>(null); const [viewerError, setViewerError] = useState("");
   useEffect(() => { let active = true; authedFetch("/api/auth/me").then(async (response) => { if (!response.ok) throw new Error(`Unable to verify administrator access (${response.status}).`); return response.json() as Promise<Viewer>; }).then((value) => { if (active) setViewer(value); }).catch((error) => { if (active) setViewerError(errorText(error)); }); return () => { active = false; }; }, [authedFetch]);
   const isAdmin = Boolean(viewer?.is_superuser || viewer?.roles?.includes(ADMIN_ROLE)); const canWrite = Boolean(isAdmin || viewer?.roles?.includes(EDITOR_ROLE));
-  return <AppShell isAdmin={isAdmin} viewer={viewer}><Routes><Route path="/" element={<DashboardPage />} /><Route path="/browse" element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} />} /><Route path="/documents/new" element={canWrite ? <DocumentWorkspace canWrite={canWrite}><NewDocument /></DocumentWorkspace> : <WriteAccessDenied />} />{catalogEntries.map((entry) => <Route key={entry.kind} path={`/${entry.kind}/:id`} element={entry.kind === "documents" ? <DocumentWorkspace canWrite={canWrite}><ResourceDetail kind={entry.kind} isAdmin={isAdmin} canWrite={canWrite} /></DocumentWorkspace> : <ResourceDetail kind={entry.kind} isAdmin={isAdmin} canWrite={canWrite} />} />)}<Route path="/org/:orgId" element={<OrgHomePage />} /><Route path="/org/:orgId/browse" element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} />} /><Route path="/org/:orgId/documents/new" element={canWrite ? <DocumentWorkspace canWrite={canWrite}><NewDocument /></DocumentWorkspace> : <WriteAccessDenied />} />{catalogEntries.filter((entry) => entry.kind !== "flexible-assets").map((entry) => <Route key={`scoped-list-${entry.kind}`} path={`/org/:orgId/${entry.kind}`} element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} forcedKind={entry.kind} />} />)}{catalogEntries.map((entry) => <Route key={`scoped-${entry.kind}`} path={`/org/:orgId/${entry.kind}/:id`} element={entry.kind === "documents" ? <DocumentWorkspace canWrite={canWrite}><ResourceDetail kind={entry.kind} isAdmin={isAdmin} canWrite={canWrite} /></DocumentWorkspace> : <ResourceDetail kind={entry.kind} isAdmin={isAdmin} canWrite={canWrite} />} />)}<Route path="/org/:orgId/assets" element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} forcedKind="flexible-assets" />} /><Route path="/org/:orgId/assets/:typeId" element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} forcedKind="flexible-assets" />} /><Route path="/org/:orgId/assets/:typeId/:id" element={<ResourceDetail kind="flexible-assets" isAdmin={isAdmin} canWrite={canWrite} />} /><Route path="/migration" element={viewerError ? <div className="route-state"><BfAlert tone="danger" title="Administrator access could not be verified">{viewerError}</BfAlert></div> : viewer === null ? <div className="route-state"><Loader2 className="spin" />Verifying administrator access…</div> : isAdmin ? <AdminMigration /> : <AccessDenied />} /><Route path="/audit-trail" element={<AuditTrailPage />} /><Route path="/org/:orgId/audit-trail" element={<AuditTrailPage />} /><Route path="/global/audit-trail" element={<AuditTrailPage global />} /><Route path="/global" element={<GlobalPage />} /><Route path="/global/:kind" element={<GlobalKindPage />} /><Route path="/global/assets/:typeId" element={<GlobalKindPage />} /><Route path="/organizations" element={<OrganizationsPage />} /><Route path="/settings/*" element={<SettingsRoutes isAdmin={isAdmin} isPlatformAdmin={Boolean(viewer?.is_superuser)} />} /><Route path="/configuration-taxonomy" element={viewerError ? <div className="route-state"><BfAlert tone="danger" title="Administrator access could not be verified">{viewerError}</BfAlert></div> : viewer === null ? <div className="route-state"><Loader2 className="spin" />Verifying administrator access…</div> : isAdmin ? <TaxonomyAdministration /> : <AccessDenied />} /><Route path="/personal" element={<Navigate replace to="/settings" />} /><Route path="/personal/*" element={<Navigate replace to="/settings" />} /><Route path="/admin" element={<Navigate replace to="/settings" />} /><Route path="/admin/*" element={<Navigate replace to="/settings" />} /><Route path="*" element={<Navigate replace to="/" />} /></Routes></AppShell>;
+  const adminOnly = (element: React.ReactNode) => viewerError ? <div className="route-state"><BfAlert tone="danger" title="Administrator access could not be verified">{viewerError}</BfAlert></div> : viewer === null ? <div className="route-state"><Loader2 className="spin" />Verifying administrator access…</div> : isAdmin ? element : <AdministrationAccessDenied />;
+  return <AppShell isAdmin={isAdmin} viewer={viewer}><Routes><Route path="/" element={<DashboardPage />} /><Route path="/browse" element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} />} /><Route element={<DocumentsLayout canWrite={canWrite} />}><Route path="/documents/new" element={canWrite ? <NewDocument /> : <WriteAccessDenied />} /><Route path="/documents/:id" element={<ResourceDetail kind="documents" isAdmin={isAdmin} canWrite={canWrite} />} /><Route path="/org/:orgId/documents" element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} forcedKind="documents" withinWorkspace />} /><Route path="/org/:orgId/documents/new" element={canWrite ? <NewDocument /> : <WriteAccessDenied />} /><Route path="/org/:orgId/documents/:id" element={<ResourceDetail kind="documents" isAdmin={isAdmin} canWrite={canWrite} />} /></Route>{catalogEntries.filter((entry) => entry.kind !== "documents").map((entry) => <Route key={entry.kind} path={`/${entry.kind}/:id`} element={<ResourceDetail kind={entry.kind} isAdmin={isAdmin} canWrite={canWrite} />} />)}<Route path="/org/:orgId" element={<OrgHomePage />} /><Route path="/org/:orgId/browse" element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} />} />{catalogEntries.filter((entry) => entry.kind !== "flexible-assets" && entry.kind !== "documents").map((entry) => <Route key={`scoped-list-${entry.kind}`} path={`/org/:orgId/${entry.kind}`} element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} forcedKind={entry.kind} />} />)}{catalogEntries.filter((entry) => entry.kind !== "documents").map((entry) => <Route key={`scoped-${entry.kind}`} path={`/org/:orgId/${entry.kind}/:id`} element={<ResourceDetail kind={entry.kind} isAdmin={isAdmin} canWrite={canWrite} />} />)}<Route path="/org/:orgId/assets" element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} forcedKind="flexible-assets" />} /><Route path="/org/:orgId/assets/:typeId" element={<BrowseCatalog canWrite={canWrite} isAdmin={isAdmin} forcedKind="flexible-assets" />} /><Route path="/org/:orgId/assets/:typeId/:id" element={<ResourceDetail kind="flexible-assets" isAdmin={isAdmin} canWrite={canWrite} />} /><Route path={ADMINISTRATION_PATH} element={viewerError ? <div className="route-state"><BfAlert tone="danger" title="Administrator access could not be verified">{viewerError}</BfAlert></div> : viewer === null ? <div className="route-state"><Loader2 className="spin" />Verifying administrator access…</div> : isAdmin ? <AdministrationPage /> : <AdministrationAccessDenied />} /><Route path="/migration" element={viewerError ? <div className="route-state"><BfAlert tone="danger" title="Administrator access could not be verified">{viewerError}</BfAlert></div> : viewer === null ? <div className="route-state"><Loader2 className="spin" />Verifying administrator access…</div> : isAdmin ? <AdminMigration /> : <AccessDenied />} /><Route path={RUNBOOK_PATH} element={<RunbookPage />} /><Route path="/org/:orgId/runbook" element={<RunbookPage />} /><Route path={EXPORTS_PATH} element={viewerError ? <div className="route-state"><BfAlert tone="danger" title="Administrator access could not be verified">{viewerError}</BfAlert></div> : viewer === null ? <div className="route-state"><Loader2 className="spin" />Verifying administrator access…</div> : isAdmin ? <ExportsPage /> : <AdministrationAccessDenied />} /><Route path="/audit-trail" element={adminOnly(<AuditTrailPage />)} /><Route path="/org/:orgId/audit-trail" element={adminOnly(<AuditTrailPage />)} /><Route path="/global/audit-trail" element={adminOnly(<AuditTrailPage global />)} /><Route path="/global" element={<GlobalPage />} /><Route path="/global/:kind" element={<GlobalKindPage />} /><Route path="/global/assets/:typeId" element={<GlobalKindPage />} /><Route path="/organizations" element={<OrganizationsPage />} /><Route path="/settings/*" element={<SettingsRoutes isAdmin={isAdmin} isPlatformAdmin={Boolean(viewer?.is_superuser)} />} /><Route path="/configuration-taxonomy" element={<Navigate replace to="/settings/configuration-types" />} /><Route path="/personal" element={<Navigate replace to="/settings" />} /><Route path="/personal/*" element={<Navigate replace to="/settings" />} /><Route path="/admin" element={<Navigate replace to="/settings" />} /><Route path="/admin/*" element={<Navigate replace to="/settings" />} /><Route path="*" element={<Navigate replace to="/" />} /></Routes></AppShell>;
 }

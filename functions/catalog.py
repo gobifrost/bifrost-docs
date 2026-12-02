@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from typing import Any
 from urllib.parse import quote
 
 from bifrost import UserError, context, organizations, tables, tool, workflow
+
+from modules.docs_access import allowed_types, caller_is_docs_admin, is_unrestricted, type_allowed
 
 
 def _caller_org_id() -> str | None:
@@ -70,7 +74,7 @@ async def docs_list_organizations() -> dict[str, Any]:
 
 @tool(
     name="docs_search_catalog",
-    description="Search authorized Bifrost Docs documents, configurations, locations, flexible assets, and password metadata without revealing secrets.",
+    description="Search authorized Bifrost Docs documents, configurations, locations, domains, SSL certificates, flexible assets, and password metadata without revealing secrets.",
 )
 async def docs_search_catalog(
     query: str,
@@ -95,11 +99,13 @@ async def docs_search_catalog(
         raise UserError("organization_id is required for provider-wide searches")
 
     specs = (
-        ("document", "docs-documents", "name", "rendered_content"),
+        ("document", "docs-documents", "name", "content"),
         ("configuration", "docs-configurations", "name", "hostname"),
         ("location", "docs-locations", "name", "city"),
         ("flexible_asset", "docs-flexible-assets", "name", None),
         ("password_metadata", "docs-passwords", "name", "username"),
+        ("domain", "docs-domains", "name", "registrar_name"),
+        ("ssl_certificate", "docs-ssl-certificates", "name", "host"),
     )
     destination_routes = {
         "document": "documents",
@@ -107,9 +113,19 @@ async def docs_search_catalog(
         "location": "locations",
         "flexible_asset": "flexible-assets",
         "password_metadata": "passwords",
+        "domain": "domains",
+        "ssl_certificate": "ssl-certificates",
     }
+    # Workflows bypass row policies, so restricted rows are excluded here
+    # unless the caller is a Docs Administrator.
+    include_restricted = await caller_is_docs_admin()
+    granted = await allowed_types(target_org_id)
+    type_keys = {"document": "documents", "configuration": "configurations", "location": "locations", "flexible_asset": "flexible-assets", "password_metadata": "passwords", "domain": "domains", "ssl_certificate": "ssl-certificates"}
+    restricted_tables = {"docs-documents", "docs-passwords", "docs-flexible-assets", "docs-domains", "docs-ssl-certificates"}
     results: list[dict[str, Any]] = []
     for resource_type, table_name, name_field, secondary_field in specs:
+        if resource_type != "flexible_asset" and not type_allowed(granted, type_keys[resource_type]):
+            continue
         seen: set[str] = set()
         filters = [name_field] + ([secondary_field] if secondary_field else [])
         for field in filters:
@@ -117,7 +133,11 @@ async def docs_search_catalog(
                 break
             page = await tables.query(
                 table_name,
-                where={"organization_id": target_org_id, field: {"contains": text}},
+                where={
+                    "organization_id": target_org_id,
+                    field: {"contains": text},
+                    **({} if include_restricted or table_name not in restricted_tables else {"restricted": False}),
+                },
                 order_by="updated_at",
                 order_dir="desc",
                 limit=limit_per_type,
@@ -128,7 +148,9 @@ async def docs_search_catalog(
                     continue
                 seen.add(row_id)
                 data = _row_data(row)
-                content = str(data.get("rendered_content") or data.get("content") or "")
+                if resource_type == "flexible_asset" and not type_allowed(granted, "flexible-assets", str(data.get("flexible_asset_type_id") or "")):
+                    continue
+                content = str(data.get("content") or "")
                 results.append(
                     {
                         "resource_type": resource_type,
@@ -152,3 +174,94 @@ async def docs_search_catalog(
         "result_count": len(results),
         "secrets_included": False,
     }
+
+
+_INDEX_PAGE_SIZE = 1000
+_INDEX_MAX_ROWS = 20_000
+
+
+def _text(value: Any) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+async def _index_rows(table_name: str, organization_id: str, extra_where: dict[str, Any] | None = None) -> list[Any]:
+    rows: list[Any] = []
+    offset = 0
+    while True:
+        page = await tables.query(
+            table_name,
+            where={"organization_id": organization_id, **(extra_where or {})},
+            order_by="name",
+            order_dir="asc",
+            limit=_INDEX_PAGE_SIZE,
+            offset=offset,
+            skip_count=True,
+        )
+        batch = list(page.documents or [])
+        rows.extend(batch)
+        if len(batch) < _INDEX_PAGE_SIZE:
+            return rows
+        offset += len(batch)
+        if offset >= _INDEX_MAX_ROWS:
+            raise UserError(f"{table_name} exceeds the {_INDEX_MAX_ROWS}-row navigation bound")
+
+
+@workflow(
+    name="docs_document_index",
+    description="Return the lightweight document tree (folder and document titles) that the caller may read.",
+    category="Bifrost Docs",
+)
+async def docs_document_index(organization_id: str | None = None) -> dict[str, Any]:
+    """Navigation index without bodies or imported payloads.
+
+    Workflows run with Full Access, so organization scope and restricted rows
+    are enforced here: restricted folders and documents appear only for Docs
+    Administrators. Only title-level fields are returned.
+    """
+    caller_org_id = _caller_org_id()
+    target_org_id = _text(organization_id) or caller_org_id
+    if not _is_provider():
+        if not caller_org_id:
+            raise UserError("No organization is available for this document index")
+        if target_org_id != caller_org_id:
+            raise UserError("You can browse only your own organization")
+    if not target_org_id:
+        raise UserError("organization_id is required")
+
+    include_restricted = await caller_is_docs_admin()
+    if not type_allowed(await allowed_types(target_org_id), "documents"):
+        return {"organization_id": target_org_id, "folders": [], "documents": []}
+    # Both reads are independent; archived documents never leave the database.
+    folder_rows, document_rows = await asyncio.gather(
+        _index_rows("docs-document-folders", target_org_id),
+        _index_rows("docs-documents", target_org_id, {"archived": {"ne": True}}),
+    )
+    folders = []
+    for row in folder_rows:
+        data = _row_data(row)
+        if data.get("organization_id") != target_org_id or (not include_restricted and not is_unrestricted(data)):
+            continue
+        folders.append({
+            "id": str(row.id),
+            "name": _text(data.get("name")) or str(row.id),
+            "parent_id": _text(data.get("parent_id")),
+            "source_system": _text(data.get("source_system")).lower() or None,
+            "restricted": data.get("restricted") is True,
+        })
+    documents = []
+    for row in document_rows:
+        data = _row_data(row)
+        if data.get("organization_id") != target_org_id or data.get("archived") is True:
+            continue
+        if not include_restricted and not is_unrestricted(data):
+            continue
+        documents.append({
+            "id": str(row.id),
+            "name": _text(data.get("name")) or "Untitled document",
+            "folder_id": _text(data.get("folder_id")),
+            "source_system": _text(data.get("source_system")).lower() or None,
+            "status": _text(data.get("status")).lower() or None,
+            "restricted": data.get("restricted") is True,
+            "updated_at": data.get("source_updated_at") or getattr(row, "updated_at", None),
+        })
+    return {"organization_id": target_org_id, "folders": folders, "documents": documents}

@@ -115,7 +115,7 @@ workflows:
     path: functions/catalog.py
     function_name: docs_search_catalog
     type: tool
-    description: "Search authorized Bifrost Docs documents, configurations, locations, flexible assets, and password metadata without revealing secrets."
+    description: "Search authorized Bifrost Docs documents, configurations, locations, domains, SSL certificates, flexible assets, and password metadata without revealing secrets."
     category: Bifrost Docs
     access_level: role_based
     role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
@@ -131,6 +131,138 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
     timeout_seconds: 60
+  4d0f7c2a-6a8e-4c39-9b54-0e6f1d2b7a91:
+    id: 4d0f7c2a-6a8e-4c39-9b54-0e6f1d2b7a91
+    name: docs_document_index
+    path: functions/catalog.py
+    function_name: docs_document_index
+    type: workflow
+    description: "Return the lightweight document tree (folder and document titles) that the caller may read."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 60
+  6b2e9d41-3c7a-4f0e-8a15-2d9c4e7f1b63:
+    id: 6b2e9d41-3c7a-4f0e-8a15-2d9c4e7f1b63
+    name: docs_compact_stored_sources
+    path: functions/maintenance.py
+    function_name: docs_compact_stored_sources
+    type: workflow
+    description: "Slim stored IT Glue source payloads to metadata and drop duplicate document bodies, resumably."
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+  8e3a1c5d-2f4b-4c6a-9d7e-5b1f0a2c3d48:
+    id: 8e3a1c5d-2f4b-4c6a-9d7e-5b1f0a2c3d48
+    name: docs_backfill_audit_actor_names
+    path: functions/maintenance.py
+    function_name: docs_backfill_audit_actor_names
+    type: workflow
+    description: "Record display names on Docs audit events that only carry a user ID."
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+  29f5c85f-13ba-5d01-a96a-9f42400a1a85:
+    id: 29f5c85f-13ba-5d01-a96a-9f42400a1a85
+    name: docs_secrets_initialize
+    path: functions/secrets.py
+    function_name: docs_secrets_initialize
+    type: workflow
+    description: "Create the Docs secret encryption key once."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 60
+  95820fb7-c7ec-5cc4-bf33-c5cd35aa780a:
+    id: 95820fb7-c7ec-5cc4-bf33-c5cd35aa780a
+    name: docs_reveal_secret
+    path: functions/secrets.py
+    function_name: docs_reveal_secret
+    type: workflow
+    description: "Reveal one password, its notes, or its current one-time code, with an audit event."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 60
+  b4533459-d345-56be-af10-0068efd66f02:
+    id: b4533459-d345-56be-af10-0068efd66f02
+    name: docs_set_password_secret
+    path: functions/secrets.py
+    function_name: docs_set_password_secret
+    type: workflow
+    description: "Set or clear a password's encrypted value, notes, or one-time password seed."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 60
+  91fead18-eea8-556a-8b2b-da536328f6ab:
+    id: 91fead18-eea8-556a-8b2b-da536328f6ab
+    name: docs_import_otp_seeds
+    path: functions/secrets.py
+    function_name: docs_import_otp_seeds
+    type: workflow
+    description: "Import one-time password seeds for one organization from an encrypted IT Glue export."
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+  e8f353f7-e9e6-51a1-b7b4-6a934b172e9c:
+    id: e8f353f7-e9e6-51a1-b7b4-6a934b172e9c
+    name: docs_secrets_backfill
+    path: functions/secrets.py
+    function_name: docs_secrets_backfill
+    type: workflow
+    description: "Encrypt IT Glue password values for rows imported before secrets were stored."
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+  da211cf6-203b-53a3-9ad2-643f4fa53547:
+    id: da211cf6-203b-53a3-9ad2-643f4fa53547
+    name: docs_my_access
+    path: functions/access.py
+    function_name: docs_my_access
+    type: workflow
+    description: "Record types the caller may see in an organization."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 60
+  04075577-d709-5f7c-9cc2-f272b52e403b:
+    id: 04075577-d709-5f7c-9cc2-f272b52e403b
+    name: docs_access_overview
+    path: functions/access.py
+    function_name: docs_access_overview
+    type: workflow
+    description: "Organization-wide, role and user record-type grants plus the organization's users."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 60
+  c34978b6-358e-5cb6-b908-98b5101bafb3:
+    id: c34978b6-358e-5cb6-b908-98b5101bafb3
+    name: docs_set_access
+    path: functions/access.py
+    function_name: docs_set_access
+    type: workflow
+    description: "Replace the record types granted to an organization, role, or user."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 120
+  3f47517e-89a2-505e-819e-ba17a07e8d43:
+    id: 3f47517e-89a2-505e-819e-ba17a07e8d43
+    name: docs_seed_access_defaults
+    path: functions/access.py
+    function_name: docs_seed_access_defaults
+    type: workflow
+    description: "Give customer organizations without an organization-wide grant the default record types."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 600
   cf73f8a1-07a4-4b34-9615-bb9134b78227:
     id: cf73f8a1-07a4-4b34-9615-bb9134b78227
     name: docs_create_draft
@@ -214,7 +346,7 @@ workflows:
     path: functions/document_mutations.py
     function_name: docs_bulk_archive_documents
     type: workflow
-    description: "Archive a bounded selection of native Bifrost Docs documents without changing source-owned records."
+    description: "Archive or restore a bounded selection of Bifrost Docs documents."
     category: Bifrost Docs
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
@@ -336,3 +468,207 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
     timeout_seconds: 1800
+
+  b4752132-e309-5631-a27a-dc8b5561ec05:
+    id: b4752132-e309-5631-a27a-dc8b5561ec05
+    name: docs_export_start
+    path: functions/exports.py
+    function_name: docs_export_start
+    type: workflow
+    description: "Start an asynchronous CSV and file export for one or more organizations."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 120
+
+  a6480331-e546-5731-899e-835b99f61664:
+    id: a6480331-e546-5731-899e-835b99f61664
+    name: docs_export_step
+    path: functions/exports.py
+    function_name: docs_export_step
+    type: workflow
+    description: "Advance one checkpointed organization export by a bounded step."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+
+  92ff186f-c4be-54a9-9343-86d4c461fed9:
+    id: 92ff186f-c4be-54a9-9343-86d4c461fed9
+    name: docs_export_list
+    path: functions/exports.py
+    function_name: docs_export_list
+    type: workflow
+    description: "List organization exports the caller may see, with progress."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 60
+
+  5fb3662a-b262-5f67-a9b7-37fb0f4c0b21:
+    id: 5fb3662a-b262-5f67-a9b7-37fb0f4c0b21
+    name: docs_export_download
+    path: functions/exports.py
+    function_name: docs_export_download
+    type: workflow
+    description: "Return a short-lived download link for a completed organization export."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 60
+
+  63a28103-c8c9-5b5e-832f-f4b8a777eaa6:
+    id: 63a28103-c8c9-5b5e-832f-f4b8a777eaa6
+    name: docs_export_resume
+    path: functions/exports.py
+    function_name: docs_export_resume
+    type: workflow
+    description: "Resume a failed organization export from its last checkpoint."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 60
+
+  947a610a-32ff-5246-b63c-43975eb368dc:
+    id: 947a610a-32ff-5246-b63c-43975eb368dc
+    name: docs_export_delete
+    path: functions/exports.py
+    function_name: docs_export_delete
+    type: workflow
+    description: "Cancel or delete an organization export and its stored files."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 120
+
+  30d162f5-2810-5225-be97-267dec9eb9c1:
+    id: 30d162f5-2810-5225-be97-267dec9eb9c1
+    name: docs_runbook_start
+    path: functions/exports.py
+    function_name: docs_runbook_start
+    type: workflow
+    description: "Start generating a printable HTML runbook for one or more organizations."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 120
+
+  afce4bab-7cdd-59b2-b01e-71e97b9d905a:
+    id: afce4bab-7cdd-59b2-b01e-71e97b9d905a
+    name: docs_runbook_step
+    path: functions/exports.py
+    function_name: docs_runbook_step
+    type: workflow
+    description: "Advance one checkpointed runbook by a bounded step."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+
+  4b755360-d09a-56ca-90d4-036d09138330:
+    id: 4b755360-d09a-56ca-90d4-036d09138330
+    name: docs_runbook_list
+    path: functions/exports.py
+    function_name: docs_runbook_list
+    type: workflow
+    description: "List runbooks the caller may see, with progress."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 60
+
+  356f7fee-26cf-519d-98c6-5bbd42494950:
+    id: 356f7fee-26cf-519d-98c6-5bbd42494950
+    name: docs_runbook_download
+    path: functions/exports.py
+    function_name: docs_runbook_download
+    type: workflow
+    description: "Return a short-lived link to a completed runbook HTML file."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 60
+
+  8cde7bd0-2398-5bc0-aac3-df754a9df478:
+    id: 8cde7bd0-2398-5bc0-aac3-df754a9df478
+    name: docs_runbook_resume
+    path: functions/exports.py
+    function_name: docs_runbook_resume
+    type: workflow
+    description: "Resume a failed runbook from its last checkpoint."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 60
+
+  b581698c-95a1-54df-aad1-9b7d209793f6:
+    id: b581698c-95a1-54df-aad1-9b7d209793f6
+    name: docs_exports_purge_expired
+    path: functions/exports.py
+    function_name: docs_exports_purge_expired
+    type: workflow
+    description: "Delete expired exports and runbooks and their stored files. Runs on a schedule."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 600
+
+  e55bbcd3-458a-58e7-9768-b20e13618799:
+    id: e55bbcd3-458a-58e7-9768-b20e13618799
+    name: docs_site_checks_run
+    path: functions/site_monitor.py
+    function_name: docs_site_checks_run
+    type: workflow
+    description: "Check every domain and SSL certificate live (TLS, registration, DNS, website) and refresh the dashboard tiles. Runs daily."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
+
+  4c551717-5a8f-58f5-ab10-d58477f66d70:
+    id: 4c551717-5a8f-58f5-ab10-d58477f66d70
+    name: docs_site_check_now
+    path: functions/site_monitor.py
+    function_name: docs_site_check_now
+    type: workflow
+    description: "Re-check one domain or SSL certificate live and return the result."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 120
+
+  4a7cf573-5fb1-57da-aaf5-83b780754b5e:
+    id: 4a7cf573-5fb1-57da-aaf5-83b780754b5e
+    name: docs_dash_tile_put
+    path: functions/dash.py
+    function_name: docs_dash_tile_put
+    type: workflow
+    description: "Create or replace one source's dashboard tile on an organization's home page."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 60
+
+  eca76d34-d9dd-515b-9c87-0530bb6d4861:
+    id: eca76d34-d9dd-515b-9c87-0530bb6d4861
+    name: docs_dash_tile_remove
+    path: functions/dash.py
+    function_name: docs_dash_tile_remove
+    type: workflow
+    description: "Remove one source's dashboard tile from an organization's home page."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 60
+
+  3c7a22ed-9659-52d5-895e-0bdf97ef0b7d:
+    id: 3c7a22ed-9659-52d5-895e-0bdf97ef0b7d
+    name: docs_runbook_delete
+    path: functions/exports.py
+    function_name: docs_runbook_delete
+    type: workflow
+    description: "Cancel or delete a runbook and its stored file."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 120

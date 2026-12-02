@@ -1,27 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { ExternalLink, Layers, Plus, RefreshCw, Trash2 } from "lucide-react";
-import { tables, useBifrostContext, useWorkflowMutation } from "bifrost";
+import { useBifrostContext } from "bifrost";
+import { tables, useWorkflowMutation } from "@/lib/data";
 import { AssetTypeEditor, assetTypeDefaults, normalizeAssetTypeFields, safeAssetTypeFields, type AssetTypeValues } from "@/components/AssetTypeEditor";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
-import { BfSelect } from "@/components/bifrost/BfField";
+import { BfSelect } from "@/components/bifrost/BfSelect";
 import { BfSwitch } from "@/components/bifrost/BfSelection";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ConfigurationTaxonomyAdmin } from "@/components/ConfigurationTaxonomy";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
 import { cn } from "@/lib/ds-utils";
 import { useTableInvalidation } from "@/lib/table-realtime";
+import { AccessSettings, ItGlueSettings } from "@/components/AccessSettings";
 
 type Row = Record<string, unknown> & { id: string };
-const SECTIONS = [{ path: "/settings/configuration-types", label: "Configuration types" }, { path: "/settings/configuration-statuses", label: "Configuration statuses" }, { path: "/settings/custom-asset-types", label: "Custom asset types" }, { path: "/settings/knowledge", label: "Knowledge & agent" }, { path: "/settings/backup", label: "Backup & recovery" }];
+const SECTIONS = [{ path: "/settings/access", label: "Access" }, { path: "/settings/itglue", label: "IT Glue" }, { path: "/settings/configuration-types", label: "Configuration types" }, { path: "/settings/configuration-statuses", label: "Configuration statuses" }, { path: "/settings/custom-asset-types", label: "Custom asset types" }, { path: "/settings/knowledge", label: "Knowledge & agent" }, { path: "/settings/backup", label: "Backup & recovery" }];
 const aliases: Record<string, string> = { "/settings/ai": "/settings/knowledge", "/settings/exports": "/settings/backup" };
 export const normalizeSettingsPath = (path: string) => aliases[path] ?? path;
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 function OrganizationPicker({ label = "Bifrost organization" }: { label?: string }) {
   const { organizations, organizationId, setOrganizationId, loading } = useDocsOrganizations();
-  return <BfSelect label={label} value={organizationId} onChange={(event) => setOrganizationId(event.target.value)} options={[{ value: "", label: loading ? "Loading organizations…" : "Choose an organization" }, ...organizations.map((organization) => ({ value: organization.id, label: organization.name }))]} disabled={loading} />;
+  return <BfSelect label={label} value={organizationId} onValueChange={setOrganizationId} options={[{ value: "", label: loading ? "Loading organizations…" : "Choose an organization" }, ...organizations.map((organization) => ({ value: organization.id, label: organization.name }))]} disabled={loading} />;
 }
 
 function TaxonomySection({ kind }: { kind: "type" | "status" }) {
@@ -71,6 +73,7 @@ function BackupSection({ isPlatformAdmin }: { isPlatformAdmin: boolean }) {
         <li>The restore artifact is retained for seven days.</li>
         <li>Accounts, organizations, roles, and integration connections aren't included. Set them up in the destination and reconnect integrations before recovery.</li>
       </ul>
+      <p className="text-muted-foreground">Need a portable copy of specific organizations instead? <Link className="underline" to="/exports">Export organizations</Link> as CSV files with document HTML and attachments.</p>
     </CardContent>
   </Card>;
 }
@@ -81,16 +84,18 @@ function SettingsLayout({ isPlatformAdmin }: { isPlatformAdmin: boolean }) {
   const navigate = useNavigate();
   const selectedSection = SECTIONS.find((section) => section.path === normalizeSettingsPath(pathname))?.path ?? "";
   return <div className="docs-page">
-    <section className="page-heading"><div><p className="section-kicker">Administration</p><h1>Settings</h1><p>Taxonomy, knowledge, and recovery for Bifrost Docs.</p></div></section>
+    <section className="page-heading"><div><p className="section-kicker">Administration</p><h1>Settings</h1><p>Access, IT Glue, taxonomy, knowledge, and recovery for Bifrost Docs.</p></div></section>
     <div className="settings-layout">
       <nav aria-label="Settings sections" className="settings-nav">
         <div className="settings-nav__compact">
-          <BfSelect label="Settings section" value={selectedSection} onChange={(event) => { if (event.target.value) navigate(event.target.value); }} options={[...(!selectedSection ? [{ value: "", label: "Choose a section" }] : []), ...SECTIONS.map((section) => ({ value: section.path, label: section.label }))]} />
+          <BfSelect label="Settings section" value={selectedSection} onValueChange={(path) => { if (path) navigate(path); }} options={[...(!selectedSection ? [{ value: "", label: "Choose a section" }] : []), ...SECTIONS.map((section) => ({ value: section.path, label: section.label }))]} />
         </div>
         <div className="settings-nav__links">{SECTIONS.map((section) => <NavLink key={section.path} to={section.path} className={({ isActive }) => cn("block rounded-md px-3 py-2 text-sm font-medium transition-colors", isActive ? "bg-sidebar-accent text-sidebar-accent-foreground" : "text-muted-foreground hover:text-foreground hover:bg-muted")}>{section.label}</NavLink>)}</div>
       </nav>
       <div className="min-w-0"><Routes>
-        <Route index element={<Navigate to="configuration-types" replace />} />
+        <Route index element={<Navigate to="access" replace />} />
+        <Route path="access" element={<AccessSettings />} />
+        <Route path="itglue" element={<ItGlueSettings />} />
         <Route path="configuration-types" element={<TaxonomySection kind="type" />} />
         <Route path="configuration-statuses" element={<TaxonomySection kind="status" />} />
         <Route path="custom-asset-types" element={<CustomAssetTypesSection />} />

@@ -3,7 +3,8 @@ import { ChevronDown, ChevronUp, Plus, Trash2 } from "lucide-react";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
 import { BfCheckbox } from "@/components/bifrost/BfSelection";
-import { BfSelect, BfTextField, BfTextarea } from "@/components/bifrost/BfField";
+import { BfTextField, BfTextarea } from "@/components/bifrost/BfField";
+import { BfSelect } from "@/components/bifrost/BfSelect";
 
 export type AssetFieldType = "text" | "textbox" | "number" | "date" | "checkbox" | "select" | "header" | "url" | "tag" | "upload" | "password" | "totp" | "unknown";
 type SourceState = Pick<AssetTypeField, "key" | "name" | "type" | "required" | "show_in_list" | "default_value" | "options">;
@@ -211,7 +212,7 @@ export function AssetTypeEditor({ initial, onSave, onCancel, saving = false, sou
         const readOnly = isReadOnly(field);
         const readOnlyReason = PROTECTED_TYPES.has(field.type) ? "Protected source field. Its definition is retained but cannot be edited here." : "Unsupported source field. Its definition is retained unchanged.";
         return <div key={`${field.key}-${index}`} className="grid gap-3 rounded border border-[var(--bf-line)] p-3">
-          {readOnly ? <div className="rounded bg-muted p-3 text-sm"><strong>{field.name}</strong><p className="mt-1 text-muted-foreground">{readOnlyReason} Type: {field.sourceType ?? field.type}.</p></div> : <><div className="grid gap-3 sm:grid-cols-3"><BfTextField label="Field name" value={field.name} onChange={(event) => { const name = event.target.value; updateField(index, { name, key: field.key.startsWith("field_") ? keyFor(name) : field.key }); }} /><BfTextField label="Key" value={field.key} onChange={(event) => updateField(index, { key: event.target.value })} /><BfSelect label="Type" value={field.type} options={FIELD_TYPES} onChange={(event) => updateField(index, { type: event.target.value as AssetFieldType, options: event.target.value === "select" ? field.options ?? [] : null })} /></div>
+          {readOnly ? <div className="rounded bg-muted p-3 text-sm"><strong>{field.name}</strong><p className="mt-1 text-muted-foreground">{readOnlyReason} Type: {field.sourceType ?? field.type}.</p></div> : <><div className="grid gap-3 sm:grid-cols-3"><BfTextField label="Field name" value={field.name} onChange={(event) => { const name = event.target.value; updateField(index, { name, key: field.key.startsWith("field_") ? keyFor(name) : field.key }); }} /><BfTextField label="Key" value={field.key} onChange={(event) => updateField(index, { key: event.target.value })} /><BfSelect label="Type" value={field.type} options={FIELD_TYPES} onValueChange={(next) => updateField(index, { type: next as AssetFieldType, options: next === "select" ? field.options ?? [] : null })} /></div>
           {field.type === "select" && <BfTextarea label="Options" hint="One option per line." value={(field.options ?? []).join("\n")} onChange={(event) => updateField(index, { options: event.target.value.split("\n").map((option) => option.trim()).filter(Boolean) })} />}
           {field.type !== "header" && field.type !== "upload" && <BfTextField label="Default value" value={field.default_value ?? ""} onChange={(event) => updateField(index, { default_value: event.target.value || null })} />}
           {field.type === "upload" && <p className="text-sm text-muted-foreground">Upload references are managed with attachments.</p>}

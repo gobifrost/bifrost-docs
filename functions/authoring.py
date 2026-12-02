@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlparse
 from bifrost import UserError, context, tables, tool
 
 from functions.indexing import sync_document_index
+from modules.docs_access import caller_is_docs_admin, require_docs_admin, require_editor, require_unrestricted_or_admin
 from modules.indexing_core import contains_secret_like_text
 
 
@@ -135,6 +136,8 @@ async def _get_native_draft(document_id: str) -> tuple[str, dict[str, Any]]:
     if not org_id:
         raise UserError("Document is missing its organization")
     _require_author_target(org_id)
+    await require_editor("Changing a draft")
+    await require_unrestricted_or_admin(data, "This draft")
     return doc_id, data
 
 
@@ -163,6 +166,7 @@ async def _write_audit(
             "entity_id": document_id,
             "summary": event_type.replace(".", " "),
             "actor": str(getattr(context, "user_id", None) or "workflow"),
+            "actor_name": str(getattr(context, "name", None) or getattr(context, "email", None) or "") or None,
             "occurred_at": _now(),
             "metadata": metadata or {},
         },
@@ -182,8 +186,11 @@ async def docs_create_draft(
 ) -> dict[str, str]:
     """Create a native organization-scoped draft; it is never globally visible."""
     target_org = _require_author_target(organization_id)
+    await require_editor("Creating a draft")
     safe_title, safe_content, safe_refs = _validate_document_input(title, content, source_refs)
     safe_folder_id, folder_restricted = await _validate_document_folder(target_org, folder_id)
+    if folder_restricted and not await caller_is_docs_admin():
+        raise UserError("Creating a document in a restricted folder requires Bifrost Docs Administrator access")
     document_id = str(uuid.uuid4())
     now = _now()
     await tables.insert(
@@ -196,7 +203,6 @@ async def docs_create_draft(
             "source_updated_at": now,
             "name": safe_title,
             "content": safe_content,
-            "rendered_content": safe_content,
             "status": "draft",
             "visibility": "organization",
             "source_refs": safe_refs,
@@ -208,7 +214,7 @@ async def docs_create_draft(
         scope=target_org,
     )
     await _write_audit(target_org, "document.draft_created", document_id)
-    return {"document_id": document_id, "organization_id": target_org, "status": "draft"}
+    return {"document_id": document_id, "organization_id": target_org, "status": "draft", "restricted": bool(folder_restricted)}
 
 
 @tool(
@@ -239,7 +245,7 @@ async def docs_update_draft(
         if title is not None:
             changes["name"] = safe_title
         if content is not None:
-            changes.update(content=safe_content, rendered_content=safe_content)
+            changes["content"] = safe_content
         if source_refs is not None:
             changes.update(source_url=safe_refs[0]["ticket_url"] if safe_refs else None, source_refs=safe_refs)
     if folder_id != _FOLDER_UNSET:
@@ -267,13 +273,14 @@ async def docs_update_draft(
 async def docs_publish_draft(document_id: str, confirmed: bool = False) -> dict[str, str]:
     """Publish one native draft only after provider/platform Docs Admin confirmation."""
     _require_publisher()
+    await require_docs_admin("Publishing a draft")
     if confirmed is not True:
         raise UserError("Publishing requires confirmed=true user confirmation")
     doc_id, existing = await _get_native_draft(document_id)
     org_id = str(existing["organization_id"])
     _validate_document_input(
         str(existing.get("name") or ""),
-        str(existing.get("rendered_content") or existing.get("content") or ""),
+        str(existing.get("content") or ""),
         existing.get("source_refs"),
     )
     published_at = _now()
@@ -326,6 +333,8 @@ async def docs_archive_native(document_id: str) -> dict[str, str]:
     if str(existing.get("source_system") or "").casefold() != SOURCE_SYSTEM:
         raise UserError("Only Bifrost-authored documents can be archived by native authoring tools")
     org_id = _require_author_target(str(existing.get("organization_id") or ""))
+    await require_editor("Archiving a document")
+    await require_unrestricted_or_admin(existing, "This document")
     await tables.update(
         DOCUMENTS_TABLE,
         doc_id,

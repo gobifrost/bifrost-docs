@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
-import { TableAccessDeniedError, tables } from "bifrost";
+import { TableAccessDeniedError } from "bifrost";
+import { tables } from "@/lib/data";
 import { Loader2, Power } from "lucide-react";
 import { BfAlert } from "./bifrost/BfAlert";
 import { BfButton } from "./bifrost/BfButton";

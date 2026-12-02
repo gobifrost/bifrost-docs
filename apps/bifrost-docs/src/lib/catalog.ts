@@ -3,6 +3,8 @@ export type CatalogKind =
   | "passwords"
   | "configurations"
   | "locations"
+  | "domains"
+  | "ssl-certificates"
   | "flexible-asset-types"
   | "flexible-assets"
   | "document-folders"
@@ -22,11 +24,13 @@ export type CatalogEntry = {
 
 export const catalogEntries: CatalogEntry[] = [
   { kind: "documents", label: "Documents", singular: "Document", table: "docs-documents", description: "Runbooks, guides, and organization documentation.", searchField: "name", searchLabel: "document name", sourceUrl: true },
-  { kind: "passwords", label: "Password metadata", singular: "Password metadata", table: "docs-passwords", description: "Usernames, categories, and source links. Secret values stay in the source vault.", searchField: "name", searchLabel: "record name", sourceUrl: true },
-  { kind: "configurations", label: "Configurations", singular: "Configuration", table: "docs-configurations", description: "Systems and asset configuration records.", searchField: "name", searchLabel: "configuration name" },
-  { kind: "locations", label: "Locations", singular: "Location", table: "docs-locations", description: "Physical and virtual location records.", searchField: "name", searchLabel: "location name" },
+  { kind: "passwords", label: "Passwords", singular: "Password", table: "docs-passwords", description: "Usernames, sites, and categories. The secret values themselves stay in IT Glue.", searchField: "name", searchLabel: "record name", sourceUrl: true },
+  { kind: "configurations", label: "Configurations", singular: "Configuration", table: "docs-configurations", description: "Devices, servers, and network equipment.", searchField: "name", searchLabel: "configuration name" },
+  { kind: "locations", label: "Locations", singular: "Location", table: "docs-locations", description: "Offices, sites, and other places you support.", searchField: "name", searchLabel: "location name" },
+  { kind: "domains", label: "Domains", singular: "Domain", table: "docs-domains", description: "Registered domains, registrars, and renewal dates.", searchField: "name", searchLabel: "domain name", sourceUrl: true },
+  { kind: "ssl-certificates", label: "SSL certificates", singular: "SSL certificate", table: "docs-ssl-certificates", description: "Certificates, the hosts they protect, and when they expire.", searchField: "name", searchLabel: "certificate name", sourceUrl: true },
   { kind: "flexible-asset-types", label: "Flexible asset types", singular: "Flexible asset type", table: "docs-flexible-asset-types", description: "Custom asset types and field definitions.", searchField: "name", searchLabel: "asset type name" },
-  { kind: "flexible-assets", label: "Flexible assets", singular: "Flexible asset", table: "docs-flexible-assets", description: "Structured documentation organized by asset type.", searchField: "name", searchLabel: "asset name" },
+  { kind: "flexible-assets", label: "Custom assets", singular: "Custom asset", table: "docs-flexible-assets", description: "Structured documentation organized by asset type.", searchField: "name", searchLabel: "asset name" },
   { kind: "document-folders", label: "Document folders", singular: "Document folder", table: "docs-document-folders", description: "Folders for organizing documents.", searchField: "name", searchLabel: "folder name", folder: true },
   { kind: "password-folders", label: "Password folders", singular: "Password folder", table: "docs-password-folders", description: "Folders for organizing password metadata.", searchField: "name", searchLabel: "folder name", folder: true },
 ];
@@ -52,9 +56,9 @@ export function enabledRecordWhere(): Record<string, unknown> {
 }
 
 export function catalogEnabledWhere(kind: CatalogKind, showDisabled = false): Record<string, unknown> {
-  return !showDisabled && ["configurations", "locations", "flexible-assets"].includes(kind)
-    ? enabledRecordWhere()
-    : {};
+  if (showDisabled) return {};
+  if (kind === "documents") return { archived: { ne: true } };
+  return ["configurations", "locations", "flexible-assets"].includes(kind) ? enabledRecordWhere() : {};
 }
 
 const relationshipRoutes: Record<string, CatalogKind> = {
@@ -66,6 +70,12 @@ const relationshipRoutes: Record<string, CatalogKind> = {
   configuration: "configurations",
   locations: "locations",
   location: "locations",
+  domains: "domains",
+  domain: "domains",
+  ssl_certificates: "ssl-certificates",
+  ssl_certificate: "ssl-certificates",
+  sslcertificate: "ssl-certificates",
+  "ssl-certificates": "ssl-certificates",
   flexible_assets: "flexible-assets",
   flexible_asset: "flexible-assets",
   "flexible-assets": "flexible-assets",
@@ -85,4 +95,9 @@ export function relatedRecordPath(type: unknown, id: unknown): string | null {
   const entry = relatedRecordEntry(type);
   const normalizedId = typeof id === "string" ? id.trim() : "";
   return entry && normalizedId ? `/${entry.kind}/${encodeURIComponent(normalizedId)}` : null;
+}
+
+/** Lowercase a record label for use mid-sentence, keeping acronyms such as "SSL". */
+export function lowerLabel(label: string): string {
+  return label.split(" ").map((word) => (/^[A-Z]{2,}$/.test(word) ? word : word.toLowerCase())).join(" ");
 }

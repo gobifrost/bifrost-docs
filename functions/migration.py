@@ -14,6 +14,7 @@ from urllib.parse import urljoin, urlparse
 
 from bifrost import UserError, context, files, integrations, organizations, tables, tool, workflow, workflows
 
+from modules.docs_secrets import encrypt_with, initialize_keyring, load_keyring
 from modules.itglue_api import ITGlueClient, ITGlueError, attributes, resource_id, scrub_secrets
 from modules.managed_files import complete_signed_upload
 from modules.migration_core import (
@@ -26,9 +27,12 @@ from modules.migration_core import (
     flexible_asset_cursor_key,
     hydrated_document_content_fingerprint,
     migration_item_id,
+    presentation_fingerprint,
     migration_cursor_key,
     project_flexible_asset_traits,
     redact_named_fields,
+    relationship_source_projection,
+    stored_source_projection,
     reconciliation_finding_id,
     safe_file_name,
     source_is_unchanged,
@@ -314,6 +318,7 @@ async def _write_audit(
             "entity_id": entity_id,
             "summary": summary,
             "actor": str(getattr(context, "user_id", None) or "workflow"),
+            "actor_name": str(getattr(context, "name", None) or getattr(context, "email", None) or "") or None,
             "occurred_at": _now(),
             "metadata": metadata or {},
         },
@@ -1018,7 +1023,7 @@ async def _resolve_organization_mappings(
         await tables.upsert(
             FILE_ORG_GRANTS_TABLE,
             stable_id(target_id, "file-org-grant", target_id),
-            {"organization_id": target_id, "path_prefix": target_id},
+            {"organization_id": target_id, "path_prefix": target_id, "write_prefix": f"{target_id}/bifrost"},
         )
         resolved.append((source_id, target_id))
     if target_filter - seen_targets:
@@ -1130,6 +1135,10 @@ async def _hydrate_resource(
     params: dict[str, Any] = {}
     if spec.include:
         params["include"] = spec.include
+    if spec.name == "passwords":
+        # Values are encrypted before storage (modules/docs_secrets.py); they never
+        # reach raw, fingerprints, logs, the index or the agent.
+        params["show_password"] = "true"
     detail_org_id = str(attr(attributes(source), "organization_id", default="") or source_org_id or "")
     try:
         detail_path = source_detail_path(spec, source_id, detail_org_id)
@@ -1540,51 +1549,87 @@ def normalize_document_image_references(
     return _IMAGE_ATTRIBUTE.sub(replace, content)
 
 
+def _section_image_tags(
+    section_attrs: Mapping[str, Any], by_id: Mapping[str, str], body: str
+) -> list[str]:
+    """Managed <img> tags for a section's gallery images not already inline in its body."""
+    tags: list[str] = []
+    seen_ids: set[str] = set()
+    section_images = attr(section_attrs, "document_images", default=[])
+    for image in section_images if isinstance(section_images, list) else []:
+        if not isinstance(image, Mapping):
+            continue
+        try:
+            image_id = resource_id(image)
+        except ITGlueError:
+            continue
+        reference = by_id.get(image_id)
+        if reference is None or image_id in seen_ids or reference in body:
+            continue
+        seen_ids.add(image_id)
+        alt = str(attr(attributes(image), "alt_text", "attachment_file_name", "name", default="Document image") or "Document image")
+        tags.append(f'<img src="{reference}" alt="{html_escape(alt, quote=True)}">')
+    return tags
+
+
+def _section_sort_key(indexed: tuple[int, Mapping[str, Any]]) -> tuple[int, int]:
+    index, section = indexed
+    sort = attr(attributes(section), "sort", default=None)
+    return (sort if isinstance(sort, int) else index, index)
+
+
 def _document_presentation(
     source: Mapping[str, Any], target_org_id: str, images: list[dict[str, Any]] | None
 ) -> tuple[str | None, str | None]:
-    content, rendered = _document_source_presentation(source)
+    """Render IT Glue's typed sections (text, heading, numbered step, gallery) as one HTML body.
+
+    IT Glue keeps headings as plain text with a level, steps as a numbered
+    procedure with their own screenshots, and galleries as image-only sections.
+    Steps are numbered continuously through the document, as IT Glue shows them.
+    """
+    sections = [item for item in source.get("_sections") or [] if isinstance(item, Mapping)]
+    if not sections:
+        content, rendered = _document_source_presentation(source)
+        return (
+            normalize_document_image_references(content, images, target_org_id),
+            normalize_document_image_references(rendered, images, target_org_id),
+        )
     by_id, _by_url = _managed_document_image_refs(images, target_org_id)
-    content_sections: list[str] = []
-    rendered_sections: list[str] = []
-    added_image_section = False
-    for section in source.get("_sections") or []:
-        if not isinstance(section, Mapping):
-            continue
+    parts: list[str] = []
+    steps: list[str] = []
+    step_number = 0
+
+    def flush_steps() -> None:
+        if steps:
+            first = step_number - len(steps) + 1
+            start = f' start="{first}"' if first > 1 else ""
+            parts.append(f'<ol class="docs-steps"{start}>' + "".join(steps) + "</ol>")
+            steps.clear()
+
+    for _index, section in sorted(enumerate(sections), key=_section_sort_key):
         section_attrs = attributes(section)
-        section_content = str(attr(section_attrs, "content", default="") or "")
-        section_rendered = str(attr(section_attrs, "rendered_content", default="") or "")
-        # Image-only sections expose structured children instead of HTML. Keep
-        # their original position, using only images from current hydration.
-        if not section_content.strip() and not section_rendered.strip():
-            image_tags: list[str] = []
-            seen_ids: set[str] = set()
-            section_images = attr(section_attrs, "document_images", default=[])
-            for image in section_images if isinstance(section_images, list) else []:
-                if not isinstance(image, Mapping):
-                    continue
-                try:
-                    image_id = resource_id(image)
-                except ITGlueError:
-                    continue
-                reference = by_id.get(image_id)
-                if reference is None or image_id in seen_ids:
-                    continue
-                seen_ids.add(image_id)
-                alt = str(attr(attributes(image), "alt_text", "attachment_file_name", "name", default="Document image") or "Document image")
-                image_tags.append(f'<img src="{reference}" alt="{html_escape(alt, quote=True)}">')
-            if image_tags:
-                section_content = section_rendered = "\n".join(image_tags)
-                added_image_section = True
-        content_sections.append(section_content)
-        rendered_sections.append(section_rendered)
-    if added_image_section:
-        content = "\n".join(content_sections)
-        rendered = "\n".join(rendered_sections)
-    return (
-        normalize_document_image_references(content, images, target_org_id),
-        normalize_document_image_references(rendered, images, target_org_id),
-    )
+        kind = str(attr(section_attrs, "resource_type", default="") or "")
+        body = str(attr(section_attrs, "content", default="") or "")
+        if not body.strip():
+            body = str(attr(section_attrs, "rendered_content", default="") or "")
+        body = normalize_document_image_references(body, images, target_org_id) or ""
+        image_tags = _section_image_tags(section_attrs, by_id, body)
+        if kind == "Document::Step":
+            step_number += 1
+            steps.append("<li>" + "\n".join([body, *image_tags]).strip() + "</li>")
+            continue
+        flush_steps()
+        if kind == "Document::Heading":
+            level = attr(section_attrs, "level", default=2)
+            level = min(max(level if isinstance(level, int) else 2, 1), 6)
+            # Heading text is plain text, sometimes already entity-encoded.
+            text = html_escape(html_unescape(body).strip(), quote=False)
+            parts.append(f"<h{level}>{text}</h{level}>")
+            continue
+        parts.append("\n".join(part for part in [body, *image_tags] if part.strip()))
+    flush_steps()
+    content = "\n".join(part for part in parts if part.strip())
+    return content, content
 
 
 async def _backfill_document_image_references(
@@ -1595,26 +1640,42 @@ async def _backfill_document_image_references(
     images: list[dict[str, Any]],
 ) -> None:
     """Repair legacy source image links only if a local user has not edited the presentation."""
-    raw_source = destination_data.get("raw")
-    if not isinstance(raw_source, Mapping):
+    written = destination_data.get("presentation_fingerprint")
+    if not written or presentation_fingerprint(destination_data.get("content")) != written:
         return
-    raw_content, raw_rendered = _document_source_presentation(raw_source)
-    stored_presentation = (destination_data.get("content"), destination_data.get("rendered_content"))
-    managed_baseline = (
-        normalize_document_image_references(raw_content, images, target_org_id),
-        normalize_document_image_references(raw_rendered, images, target_org_id),
-    )
-    if stored_presentation not in ((raw_content, raw_rendered), managed_baseline):
-        return
-    content, rendered = _document_presentation(hydrated, target_org_id, images)
-    updates = {
-        key: value for key, value in {
-            "content": content,
-            "rendered_content": rendered,
-        }.items() if destination_data.get(key) != value
+    content, _ = _document_presentation(hydrated, target_org_id, images)
+    if content != destination_data.get("content"):
+        await tables.update(
+            "docs-documents",
+            destination_id,
+            {"content": content, "presentation_fingerprint": presentation_fingerprint(content)},
+        )
+
+
+_KEYRING: Any = None
+
+
+async def password_secret_columns(target_org_id: str, destination_id: str, hydrated: Mapping[str, Any]) -> dict[str, Any]:
+    """Encrypt an IT Glue password's value, notes and one-time-password seed for storage."""
+    global _KEYRING
+    if _KEYRING is None:
+        await initialize_keyring()
+        _KEYRING = await load_keyring()
+    attrs = attributes(hydrated)
+    payload = {
+        "password": attr(attrs, "password"),
+        "notes": attr(attrs, "notes"),
+        "otp_secret": attr(attrs, "otp_secret", "otp_seed", "totp_secret"),
     }
-    if updates:
-        await tables.update("docs-documents", destination_id, updates)
+    sealed = encrypt_with(_KEYRING, target_org_id, "docs-passwords", destination_id, payload)
+    return {
+        **sealed,
+        "has_password": bool(payload["password"]),
+        "has_totp": bool(payload["otp_secret"]),
+        # IT Glue's API never returns OTP seeds; flag logins that need re-enrollment.
+        "itglue_otp_enabled": bool(attr(attrs, "otp_enabled", default=False)),
+        "has_notes": bool(payload["notes"]),
+    }
 
 
 def _domain_row(
@@ -1632,7 +1693,7 @@ def _domain_row(
         "source_system": "itglue",
         "source_id": resource_id(source),
         "source_updated_at": attr(attrs, "updated_at"),
-        "raw": scrub_secrets(source),
+        "raw": stored_source_projection(source, scrub_secrets),
     }
     if spec.name in {"document_folders", "password_folders"}:
         base.update(
@@ -1673,16 +1734,21 @@ def _domain_row(
             serial_number=attr(attrs, "serial_number"), manufacturer_name=attr(attrs, "manufacturer_name"),
             model_name=attr(attrs, "model_name"), configuration_type_name=attr(attrs, "configuration_type_name"),
             configuration_status_name=attr(attrs, "configuration_status_name"), interfaces=scrub_secrets(interfaces),
+            warranty_expires_at=attr(attrs, "warranty_expires_at") or None,
+            purchased_at=attr(attrs, "purchased_at") or None,
+            installed_at=attr(attrs, "installed_at") or None,
             archived=bool(attr(attrs, "archived", default=False)),
         )
     elif spec.name == "documents":
-        content, rendered_content = _document_presentation(source, target_org_id, images)
+        content, _ = _document_presentation(source, target_org_id, images)
         base.update(
             name=attr(attrs, "name"), source_url=attr(attrs, "resource_url"),
             folder_id=_destination_folder_id(
                 target_org_id, "document_folders", attr(attrs, "document_folder_id", "folder_id")
             ),
-            content=content, rendered_content=rendered_content,
+            content=content,
+            source_content_fingerprint=hydrated_document_content_fingerprint(source),
+            presentation_fingerprint=presentation_fingerprint(content),
             archived=bool(attr(attrs, "archived", default=False)),
             restricted=_source_restricted(attrs),
             restriction_inferred=False,
@@ -1703,7 +1769,7 @@ def _domain_row(
             resource_id(source),
         )
         protected_source = redact_named_fields(source, secret_fields)
-        base["raw"] = scrub_secrets(protected_source)
+        base["raw"] = stored_source_projection(protected_source, scrub_secrets)
         base.update(
             is_enabled=not bool(attr(attrs, "archived", default=False)),
             flexible_asset_type_id=(
@@ -1716,6 +1782,25 @@ def _domain_row(
             archived=bool(attr(attrs, "archived", default=False)),
             restricted=bool(attr(attrs, "restricted", default=False)),
             **{name: None for name in SECRET_COLUMNS},
+        )
+    elif spec.name == "domains":
+        base.update(
+            name=attr(attrs, "name"), source_url=attr(attrs, "resource_url"),
+            registrar_name=attr(attrs, "registrar_name"), expires_on=attr(attrs, "expires_on") or None,
+            notes=attr(attrs, "notes"), restricted=_source_restricted(attrs),
+            archived=bool(attr(attrs, "archived", default=False)),
+        )
+    elif spec.name == "ssl_certificates":
+        base.update(
+            name=attr(attrs, "name"), source_url=attr(attrs, "resource_url"),
+            host=attr(attrs, "host"), issued_by=attr(attrs, "issued_by"),
+            issuer_organization=attr(attrs, "issuer_organization"),
+            signature_algorithm=attr(attrs, "signature_algorithm"),
+            valid_until=attr(attrs, "valid_until") or None,
+            # Public certificate only; IT Glue never holds the private key.
+            certificate=attr(attrs, "certificate"),
+            notes=attr(attrs, "notes"), restricted=_source_restricted(attrs),
+            archived=bool(attr(attrs, "archived", default=False)),
         )
     elif spec.name == "passwords":
         base["raw"] = None
@@ -1951,7 +2036,7 @@ async def _transfer_file(
             "sha256": sha256,
             "quarantined": False,
             "integrity_error": None,
-            "raw": scrub_secrets(item),
+            "raw": stored_source_projection(item, scrub_secrets),
         },
     )
 
@@ -2121,7 +2206,7 @@ async def _store_related_items(
                     integration_mapping_cache,
                 ),
                 "relationship_type": attr(attrs, "relationship_type", default="related"),
-                "raw": scrub_secrets(item),
+                "raw": relationship_source_projection(item, scrub_secrets),
             },
         )
 
@@ -2398,19 +2483,15 @@ async def _process_resource(
         # The document list watermark does not cover IT Glue attachments,
         # images, or sections. Hydrate documents even when the parent is
         # unchanged, then compare only document-owned source presentation with
-        # the last redacted source projection stored in ``raw``. File-only
+        # the source fingerprint stored with the row. File-only
         # changes reconcile their children without clobbering local edits.
         hydrated, included, images = await _hydrate_resource(
             client, spec, source, source_org_id=source_org_id
         )
         hydrated = dict(hydrated)
         hydrated["_included"] = included
-        prior_source = destination_data.get("raw")
-        if (
-            isinstance(prior_source, Mapping)
-            and hydrated_document_content_fingerprint(hydrated)
-            == hydrated_document_content_fingerprint(prior_source)
-        ):
+        prior_fingerprint = destination_data.get("source_content_fingerprint")
+        if prior_fingerprint and hydrated_document_content_fingerprint(hydrated) == prior_fingerprint:
             child_only_sync = True
             prehydrated = (hydrated, included, images)
         else:
@@ -2499,6 +2580,8 @@ async def _process_resource(
             domain_row["restriction_inferred"] = True
             domain_row["restriction_reason"] = "restricted_folder_ancestor"
         restricted = bool(domain_row.get("restricted"))
+        if spec.name == "passwords":
+            domain_row.update(await password_secret_columns(target_org_id, destination_id, hydrated))
         await tables.upsert(spec.table, destination_id, domain_row)
 
         await _sync_resource_children(

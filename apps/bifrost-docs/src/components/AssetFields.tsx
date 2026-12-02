@@ -1,4 +1,5 @@
-import { BfSelect, BfTextField, BfTextarea } from "./bifrost/BfField";
+import { BfTextField, BfTextarea } from "./bifrost/BfField";
+import { BfSelect } from "./bifrost/BfSelect";
 
 export type AssetFieldType = "text" | "textbox" | "number" | "date" | "checkbox" | "select" | "header" | "url" | "tag" | "upload";
 
@@ -174,7 +175,7 @@ export function AssetFields({ fields, values, errors = {}, onChange }: { fields:
       if (field.type === "header") return <div key={field.key} className="col-span-full border-b border-[var(--bf-line)] pb-2 pt-3"><h3 className="text-sm font-semibold text-muted-foreground">{field.name}</h3></div>;
       if (field.type === "upload") return <div key={field.key} className="bds-field"><span className="bds-field__label">{label}</span><output className="text-sm">{displayAssetValue(field, value)}</output><small>Upload references are managed with attachments.</small></div>;
       if (field.type === "textbox") return <BfTextarea key={field.key} label={label} value={typeof value === "string" ? value : ""} error={errors[field.key]} onChange={(event) => onChange(field.key, event.target.value)} />;
-      if (field.type === "select") return <BfSelect key={field.key} label={label} value={typeof value === "string" ? value : ""} error={errors[field.key]} options={[{ label: "Select an option", value: "" }, ...field.options]} onChange={(event) => onChange(field.key, event.target.value)} />;
+      if (field.type === "select") return <BfSelect key={field.key} label={label} value={typeof value === "string" ? value : ""} error={errors[field.key]} options={[{ label: "Select an option", value: "" }, ...field.options]} onValueChange={(next) => onChange(field.key, next)} />;
       if (field.type === "checkbox") return <label key={field.key} className="bds-field"><input type="checkbox" checked={Boolean(value)} onChange={(event) => onChange(field.key, event.target.checked)} /> {label}</label>;
       if (field.type === "tag") return <BfTextField key={field.key} label={label} hint="Separate tags with commas." value={assetTagLabels(value)} error={errors[field.key]} onChange={(event) => onChange(field.key, event.target.value)} />;
       return <BfTextField key={field.key} label={label} type={field.type === "number" || field.type === "date" || field.type === "url" ? field.type : "text"} value={typeof value === "string" || typeof value === "number" ? String(value) : ""} error={errors[field.key]} onChange={(event) => onChange(field.key, event.target.value)} />;

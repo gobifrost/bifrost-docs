@@ -8,6 +8,7 @@ from typing import Any
 
 from bifrost import UserError, context, files, tables, workflow
 
+from modules.docs_access import require_docs_admin, require_editor, require_unrestricted_or_admin
 from modules.migration_core import safe_file_name
 
 
@@ -174,6 +175,7 @@ async def _write_audit(
             "entity_id": attachment_id,
             "summary": event_type.replace(".", " "),
             "actor": str(getattr(context, "user_id", None) or "workflow"),
+            "actor_name": str(getattr(context, "name", None) or getattr(context, "email", None) or "") or None,
             "occurred_at": _now(),
             "metadata": metadata or {},
         },
@@ -206,6 +208,9 @@ async def docs_register_attachment(
     safe_content_type = _validate_content_type(content_type)
     safe_size = _validate_size(size_bytes)
     restricted = bool(parent_data.get("restricted"))
+    await require_editor("Adding an attachment")
+    if restricted:
+        await require_docs_admin("Attaching files to a restricted record")
     location = _attachment_location(restricted)
     stat = await files.stat(path, location=location, scope=organization_id)
     if not isinstance(stat, dict) or not stat.get("exists"):
@@ -265,6 +270,8 @@ async def docs_delete_attachment(attachment_id: str) -> dict[str, Any]:
         raise UserError("Attachment not found")
     data = _data(attachment)
     organization_id = _require_target_org(data.get("organization_id"))
+    await require_editor("Deleting an attachment")
+    await require_unrestricted_or_admin(data, "This attachment")
     location = str(data.get("storage_location") or "").strip()
     file_kind = str(data.get("file_kind") or "").strip()
     restricted = bool(data.get("restricted"))

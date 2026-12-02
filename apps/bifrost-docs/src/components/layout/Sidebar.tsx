@@ -1,21 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link, NavLink, useLocation } from "react-router-dom";
-import {
-  FileText,
-  History,
-  Home,
-  KeyRound,
-  Layers,
-  MapPin,
-  PanelLeft,
-  PanelLeftClose,
-  Search,
-  Server,
-  X,
-} from "lucide-react";
-import { tables } from "bifrost";
+import { FileText, History, Home, KeyRound, Layers, MapPin, PanelLeft, PanelLeftClose, Search, Server, X, Globe, ShieldCheck } from "lucide-react";
+import { tables } from "@/lib/data";
 import { cn } from "@/lib/ds-utils";
 import { enabledRecordWhere, isCatalogKind } from "@/lib/catalog";
+import { canSeeType, useMyAccess } from "@/lib/docs-settings";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -25,10 +14,11 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
 import { loadTableCountsSnapshot, type TableQuery } from "@/lib/table-query";
-import { loadGlobalAssetTypeGroups } from "@/lib/global-asset-types";
+import { loadAssetTypeCounts, loadGlobalAssetTypeGroups } from "@/lib/global-asset-types";
 import { useTableInvalidations } from "@/lib/table-realtime";
 import { useDocsOrganizations } from "./useDocsOrganizations";
 import { useSidebarCollapse } from "./useSidebarCollapse";
+import { useMediaQuery } from "@/lib/use-media-query";
 import { BifrostSignature } from "./BifrostSignature";
 import { RecentDropdown } from "./RecentDropdown";
 import { ChevronDown } from "lucide-react";
@@ -40,9 +30,11 @@ const CORE_TABLES: Array<{ kind: string; table: string }> = [
   { kind: "locations", table: "docs-locations" },
   { kind: "documents", table: "docs-documents" },
   { kind: "configurations", table: "docs-configurations" },
+  { kind: "domains", table: "docs-domains" },
+  { kind: "ssl-certificates", table: "docs-ssl-certificates" },
 ];
 
-function useCoreCounts(organizationId: string) {
+function useCoreCounts(organizationId: string, ready = true) {
   const [counts, setCounts] = useState<SidebarCounts>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -54,10 +46,11 @@ function useCoreCounts(organizationId: string) {
   useEffect(() => { setCounts({}); setTableIds([]); setTableScope(""); setSnapshotScope(""); setLoading(true); setError(""); }, [scope]);
   useEffect(() => {
     let active = true;
+    if (!ready) return; // an empty organization means "global" only once the caller's scope is known
     setLoading(true); setError("");
     loadTableCountsSnapshot(
       tables.query as TableQuery,
-      CORE_TABLES.map(({ kind, table }) => ({ key: kind, table })),
+      CORE_TABLES.map(({ kind, table }) => ({ key: kind, table, ...(kind === "documents" ? { where: { archived: { ne: true } } } : {}) })),
       { ...enabledRecordWhere(), ...(organizationId ? { organization_id: organizationId } : {}) },
       { isCurrent: () => active },
     )
@@ -66,13 +59,16 @@ function useCoreCounts(organizationId: string) {
     return () => {
       active = false;
     };
-  }, [organizationId, refresh, scope]);
+  }, [organizationId, refresh, scope, ready]);
   useTableInvalidations(tableScope === scope ? tableIds : [], organizationId || null, () => setRefresh((value) => value + 1), () => { setCounts({}); setTableIds([]); setTableScope(""); setSnapshotScope(""); setLoading(false); setError(""); });
   return { counts, loading, error, hasSnapshot: snapshotScope === scope, retry: () => setRefresh((value) => value + 1) };
 }
 
-function useAssetTypes(organizationId: string) {
-  const [types, setTypes] = useState<Array<{ id: string; name: string }>>([]);
+type SidebarAssetType = { id: string; name: string; count: number };
+
+/** Asset types plus their enabled record counts, counted the same way as the core entries. */
+function useAssetTypes(organizationId: string, ready = true) {
+  const [types, setTypes] = useState<SidebarAssetType[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
@@ -84,22 +80,25 @@ function useAssetTypes(organizationId: string) {
   useEffect(() => {
     let active = true;
     let tableId: string | null = null;
+    if (!ready) return;
     setLoading(true); setError("");
     loadGlobalAssetTypeGroups(tables.query as TableQuery, organizationId, {
       isCurrent: () => active,
       onTableResolved: (id) => { tableId = id; },
-    }).then((groups) => {
+    }).then(async (groups) => {
       if (!active || groups === null) return;
-      setTableIds(tableId ? [tableId] : []);
+      const counts = await loadAssetTypeCounts(tables.query as TableQuery, groups, organizationId, { isCurrent: () => active });
+      if (!active) return;
+      setTableIds([...new Set([...(tableId ? [tableId] : []), ...counts.tableIds])]);
       setTableScope(scope);
       setSnapshotScope(scope);
-      setTypes(groups.map((group) => ({ id: group.id, name: group.name })));
+      setTypes(groups.map((group) => ({ id: group.id, name: group.name, count: counts.counts[group.id] ?? 0 })));
       setLoading(false);
     }).catch((failure: unknown) => {
       if (active) { setTypes([]); setTableIds([]); setTableScope(""); setSnapshotScope(""); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
     });
     return () => { active = false; };
-  }, [organizationId, refresh, scope]);
+  }, [organizationId, refresh, scope, ready]);
   useTableInvalidations(tableScope === scope ? tableIds : [], organizationId || null, () => setRefresh((value) => value + 1), () => { setTypes([]); setTableIds([]); setTableScope(""); setSnapshotScope(""); setLoading(false); setError(""); });
   return { types, loading, error, hasSnapshot: snapshotScope === scope, retry: () => setRefresh((value) => value + 1) };
 }
@@ -139,12 +138,12 @@ function NavItem({
           : "text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground",
       )}
     >
-      <span className={cn("flex items-center", isCollapsed ? "" : "gap-3")}>
-        <Icon className="h-4 w-4" />
-        {!isCollapsed && <span>{name}</span>}
+      <span className={cn("flex min-w-0 items-center", isCollapsed ? "" : "gap-3")}>
+        <Icon className="h-4 w-4 shrink-0" />
+        {!isCollapsed && <span className="truncate" title={name}>{name}</span>}
       </span>
       {!isCollapsed && count !== undefined && (
-        <Badge variant="secondary" className="tabular-nums" title={`${count.toLocaleString()} enabled records`}>
+        <Badge variant="secondary" className="shrink-0 tabular-nums" title={`${count.toLocaleString()} enabled records`}>
           {count.toLocaleString()}
         </Badge>
       )}
@@ -173,17 +172,22 @@ function NavSection({
   title,
   children,
   isCollapsed,
+  count,
 }: {
   title: string;
   children: React.ReactNode;
   isCollapsed?: boolean;
+  count?: number;
 }) {
   const [isOpen, setIsOpen] = useState(true);
   if (isCollapsed) return <div className="space-y-0.5">{children}</div>;
   return (
     <Collapsible open={isOpen} onOpenChange={setIsOpen}>
       <CollapsibleTrigger data-sidebar-section className="flex items-center justify-between w-full text-xs font-semibold uppercase hover:text-sidebar-foreground transition-colors">
-        <span>{title}</span>
+        <span className="flex items-center gap-2">
+          <span>{title}</span>
+          {count !== undefined && <Badge variant="secondary" className="tabular-nums" title={`${count.toLocaleString()} enabled records`}>{count.toLocaleString()}</Badge>}
+        </span>
         <ChevronDown className={cn("h-3.5 w-3.5 transition-transform duration-200", isOpen ? "rotate-0" : "-rotate-90")} />
       </CollapsibleTrigger>
       <CollapsibleContent className="space-y-0.5 mt-1">{children}</CollapsibleContent>
@@ -191,51 +195,40 @@ function NavSection({
   );
 }
 
-function SidebarSkeleton() {
-  return (
-    <div className="space-y-6">
-      <Skeleton className="h-9 w-full rounded-md" />
-      <div className="space-y-2">
-        <Skeleton className="h-5 w-16" />
-        <Skeleton className="h-9 w-full rounded-md" />
-        <Skeleton className="h-9 w-full rounded-md" />
-        <Skeleton className="h-9 w-full rounded-md" />
-        <Skeleton className="h-9 w-full rounded-md" />
-      </div>
-    </div>
-  );
-}
 
 export function Sidebar({
   isMobileMenuOpen,
   setIsMobileMenuOpen,
-  isAdmin,
   onSearchClick,
 }: {
   isMobileMenuOpen: boolean;
   setIsMobileMenuOpen: (open: boolean) => void;
-  isAdmin: boolean;
   onSearchClick: () => void;
 }) {
-  const { organizationId } = useDocsOrganizations();
+  const { organizationId, settled } = useDocsOrganizations();
   const { pathname, search } = useLocation();
   const catalogKind = new URLSearchParams(search).get("type");
   const documentCatalog = /^(?:\/org\/[^/]+)?\/browse$/.test(pathname) && (!isCatalogKind(catalogKind) || catalogKind === "documents");
   const documentWorkspace = Boolean(organizationId) && (documentCatalog || /^(?:\/org\/[^/]+)?\/documents(?:\/|$)/.test(pathname));
-  const { isCollapsed: desktopCollapsed, toggle } = useSidebarCollapse(documentWorkspace);
-  const [isMobile, setIsMobile] = useState(() => typeof window.matchMedia === "function" ? !window.matchMedia("(min-width: 1024px)").matches : false);
+  // The folder tree only sits beside the sidebar on wide screens; elsewhere keep names by default.
+  const wide = useMediaQuery("(min-width: 1024px)");
+  const { isCollapsed: desktopCollapsed, toggle } = useSidebarCollapse(documentWorkspace && wide);
+  const [isMobile, setIsMobile] = useState(() => typeof window.matchMedia === "function" ? !window.matchMedia("(min-width: 640px)").matches : false);
   const isCollapsed = desktopCollapsed && !isMobile;
   useEffect(() => {
     if (typeof window.matchMedia !== "function") return;
-    const media = window.matchMedia("(min-width: 1024px)");
+    const media = window.matchMedia("(min-width: 640px)");
     const update = () => { setIsMobile(!media.matches); if (media.matches) setIsMobileMenuOpen(false); };
     media.addEventListener("change", update);
     return () => media.removeEventListener("change", update);
   }, [setIsMobileMenuOpen]);
   const href = (kind: string) => organizationId ? `/org/${organizationId}/${kind === "flexible-assets" ? "assets" : kind}` : `/global/${kind}`;
-  const { counts, hasSnapshot: hasCountsSnapshot, error: countsError, retry: retryCounts } = useCoreCounts(organizationId);
-  const { types, hasSnapshot: hasTypesSnapshot, error: typesError, retry: retryTypes } = useAssetTypes(organizationId);
+  const { counts, hasSnapshot: hasCountsSnapshot, error: countsError, retry: retryCounts } = useCoreCounts(organizationId, settled);
+  const { types, hasSnapshot: hasTypesSnapshot, error: typesError, retry: retryTypes } = useAssetTypes(organizationId, settled);
   const closeMobileMenu = () => setIsMobileMenuOpen(false);
+  const access = useMyAccess(organizationId);
+  const visibleTypes = types.filter((item) => canSeeType(access, "flexible-assets", item.id));
+  const customAssetCount = hasTypesSnapshot && !typesError ? visibleTypes.reduce((sum, item) => sum + item.count, 0) : undefined;
   const loading = (!hasCountsSnapshot && !countsError) || (!hasTypesSnapshot && !typesError);
 
   const navigation = (
@@ -261,47 +254,42 @@ export function Sidebar({
           </div>
         </div>
         <div className="docs-shell__rail-actions">
-          <Button variant="ghost" size="icon" className="docs-shell__rail-close lg:hidden" onClick={closeMobileMenu} aria-label="Close navigation">
+          {isMobile ? <Button variant="ghost" size="icon" className="docs-shell__rail-close" onClick={closeMobileMenu} aria-label="Close navigation">
             <X className="h-5 w-5" />
-          </Button>
-          <Tooltip delayDuration={0}>
+          </Button> : <Tooltip delayDuration={0}>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon-sm" className="docs-shell__rail-toggle hidden lg:flex" onClick={toggle} aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!isCollapsed}>
+              <Button variant="ghost" size="icon-sm" className="docs-shell__rail-toggle" onClick={toggle} aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!isCollapsed}>
                 {isCollapsed ? <PanelLeft className="h-4 w-4" /> : <PanelLeftClose className="h-4 w-4" />}
               </Button>
             </TooltipTrigger>
             <TooltipContent side="right" sideOffset={8}>{isCollapsed ? "Expand sidebar" : "Collapse sidebar"}</TooltipContent>
-          </Tooltip>
+          </Tooltip>}
         </div>
-        <nav className="docs-shell__sidebar-nav" aria-label="Documentation navigation">
-          {loading ? (
-            <SidebarSkeleton />
-          ) : (
+        <nav className="docs-shell__sidebar-nav" aria-label="Documentation navigation" aria-busy={loading}>
+          {(
             <div className="space-y-6">
               {countsError && <BfAlert tone="danger" title="Navigation counts could not load">{countsError}<div className="mt-2"><BfButton variant="secondary" onClick={retryCounts}>Retry</BfButton></div></BfAlert>}
               <NavItem name="Home" href={organizationId ? `/org/${organizationId}` : "/"} icon={Home} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
               <NavSection title="Core" isCollapsed={isCollapsed}>
-                <NavItem name="Passwords" href={href("passwords")} icon={KeyRound} count={counts.passwords} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-                <NavItem name="Locations" href={href("locations")} icon={MapPin} count={counts.locations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-                <NavItem name="Documents" href={href("documents")} icon={FileText} count={counts.documents} onClick={closeMobileMenu} isCollapsed={isCollapsed} isCurrent={documentCatalog || undefined} />
-                <NavItem name="Configurations" href={href("configurations")} icon={Server} count={counts.configurations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-                <NavItem name="Audit Trail" href={organizationId ? `/org/${organizationId}/audit-trail` : "/global/audit-trail"} icon={History} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                {canSeeType(access, "passwords") && <NavItem name="Passwords" href={href("passwords")} icon={KeyRound} count={counts.passwords} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
+                {canSeeType(access, "locations") && <NavItem name="Locations" href={href("locations")} icon={MapPin} count={counts.locations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
+                {canSeeType(access, "documents") && <NavItem name="Documents" href={href("documents")} icon={FileText} count={counts.documents} onClick={closeMobileMenu} isCollapsed={isCollapsed} isCurrent={documentCatalog || undefined} />}
+                {canSeeType(access, "configurations") && <NavItem name="Configurations" href={href("configurations")} icon={Server} count={counts.configurations} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
+                {canSeeType(access, "domains") && <NavItem name="Domains" href={href("domains")} icon={Globe} count={counts.domains} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
+                {canSeeType(access, "ssl-certificates") && <NavItem name="SSL certificates" href={href("ssl-certificates")} icon={ShieldCheck} count={counts["ssl-certificates"]} onClick={closeMobileMenu} isCollapsed={isCollapsed} />}
               </NavSection>
-              {isAdmin && (
-                <NavSection title="Administration" isCollapsed={isCollapsed}>
-                  <NavItem name="Data operations" href="/migration" icon={History} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-                  <NavItem name="Configuration taxonomy" href="/configuration-taxonomy" icon={Server} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-                  <NavItem name="Settings" href="/settings" icon={Layers} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
-                </NavSection>
-              )}
-              <NavSection title="Custom Assets" isCollapsed={isCollapsed}>
+              <NavSection title="Custom Assets" isCollapsed={isCollapsed} count={customAssetCount}>
                 {typesError ? (
                   !isCollapsed && <BfAlert tone="danger" title="Custom asset types could not load">{typesError}<div className="mt-2"><BfButton variant="secondary" onClick={retryTypes}>Retry</BfButton></div></BfAlert>
-                ) : types.length === 0 ? (
+                ) : !hasTypesSnapshot ? (
+                  !isCollapsed && <div className="space-y-2 px-3 py-1" aria-label="Loading custom asset types">{[0, 1, 2, 3].map(key => <div key={key} className="h-4 rounded bg-[var(--bf-cool)]" style={{ width: `${60 + key * 8}%` }} />)}</div>
+                ) : isCollapsed ? (
+                  <NavItem name="Custom assets" href={organizationId ? `/org/${organizationId}/assets` : "/global/flexible-assets"} icon={Layers} count={customAssetCount} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                ) : visibleTypes.length === 0 ? (
                   !isCollapsed && <div className="px-3 py-2 text-sm text-muted-foreground">No custom asset types</div>
                 ) : (
-                  types.map((item) => (
-                    <NavItem key={item.id} name={item.name} href={organizationId ? `/org/${organizationId}/assets/${item.id}` : `/global/assets/${item.id}`} icon={Layers} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
+                  visibleTypes.map((item) => (
+                    <NavItem key={item.id} name={item.name} href={organizationId ? `/org/${organizationId}/assets/${item.id}` : `/global/assets/${item.id}`} icon={Layers} count={item.count} onClick={closeMobileMenu} isCollapsed={isCollapsed} />
                   ))
                 )}
               </NavSection>

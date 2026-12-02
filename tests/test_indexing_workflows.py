@@ -75,7 +75,7 @@ def test_sync_document_index_upserts_only_the_safe_projection(monkeypatch) -> No
                 "source_system": "itglue",
                 "source_id": "source-1",
                 "name": "VPN",
-                "rendered_content": "Connect through the managed VPN client.",
+                "content": "Connect through the managed VPN client.",
             }
         )
     )
@@ -155,7 +155,7 @@ def test_agent_search_disables_global_fallback_and_filters_stale_cross_tenant_ro
         "source_system": "itglue",
         "source_id": "source-1",
         "name": "VPN",
-        "rendered_content": "Safe VPN guidance",
+        "content": "Safe VPN guidance",
     })))
     monkeypatch.setattr(
         indexing,

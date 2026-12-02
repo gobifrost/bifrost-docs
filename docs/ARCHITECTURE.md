@@ -47,13 +47,49 @@ only those mappings; it neither matches names nor accepts manual ID pairs. The
 Integration may also set `base_url`; otherwise the importer uses the IT Glue API
 default documented in the README.
 
-### Password boundary
+### Secrets
 
-`docs-passwords` stores password metadata and an IT Glue source-page link only.
-Password values, TOTP values, and embedded flexible-asset secret values are not
-migrated, stored, indexed, returned by workflows, passed to the agent, or logged.
-The Bifrost Docs app directs a user to the source page when the source URL is
-available.
+Bifrost Docs replaces IT Glue, so password values, password notes and one-time
+password seeds are stored here, encrypted:
+
+- `docs_secrets_initialize` generates a 256-bit data key once and stores it in the
+  `bifrost_docs_secret_keyring` secret config (global scope). The keyring is
+  versioned for rotation. Browsers never receive it.
+- The migration requests `show_password` and encrypts value and notes with
+  AES-256-GCM before the row is written; the ciphertext is bound to organization,
+  table and row ID. Plaintext never enters `raw`, fingerprints, logs, the
+  knowledge index or the agent. `docs_secrets_backfill` encrypts rows imported
+  before secrets were stored.
+- IT Glue's API never returns OTP seeds (`/passwords/{id}/otp` gives only the current
+  code), so rows only carry `itglue_otp_enabled`. `docs_import_otp_seeds` (provider
+  Docs Administrator, one organization per call) creates a zip-password-protected,
+  passwords-scoped IT Glue export, reads only `passwords.csv` (`otp_secret` column)
+  over HTTP ranges, seals each seed into the row's ciphertext, audits
+  `secret.otp_imported`, and deletes the export. Rerun it after a sync adds OTP logins.
+- `docs_reveal_secret` (any Docs role) checks organization, restriction and the
+  Passwords type grant, records an audit event, and returns the value or the
+  current TOTP code (never the seed). Editors change secrets with
+  `docs_set_password_secret`.
+- Custom-asset password fields are IT Glue password records
+  (`resource_type: flexible-asset-traits`) and use the same reveal path.
+
+### Record-type access
+
+Mirrors IT Glue's group asset-type permissions. `docs-type-grants` rows grant record
+types (`documents`, `passwords`, `configurations`, `locations`,
+`flexible-assets:*`, or a custom asset type ID) to everyone in an organization or to
+one user; grants are unioned. (Policy claims cannot compare a row to the caller's
+role list, so role-based grants would need materialized per-user rows.) Provider staff see every type.
+Table policies enforce grants through the `docs_allowed_types` claim; workflows use
+`modules/docs_access.allowed_types`. Manage them in Settings → Access;
+`docs_seed_access_defaults` gives organizations without a default
+documents, configurations and locations.
+
+### IT Glue links
+
+`docs-settings.itglue_links_enabled` (Settings → IT Glue) controls every IT Glue link
+and "Open in IT Glue" action. Turn it off at cutover; source URLs remain stored as
+provenance.
 
 ### Files
 
@@ -116,8 +152,8 @@ The system remains correct if a worker stops between any two resources.
 2. Migrate folder/reference structures.
 3. Migrate locations and configurations, including interfaces.
 4. Migrate documents, sections, and flexible assets.
-5. Migrate password metadata and the IT Glue source-page link; never migrate values
-   or TOTP secrets.
+5. Migrate passwords with encrypted values and notes; import OTP seeds from an
+   IT Glue export (`docs_import_otp_seeds`).
 6. Stream document images and attachments.
 7. Rebuild related-item relationships.
 8. Reconcile source enumeration against destination rows and file metadata.

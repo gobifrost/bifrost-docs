@@ -7,6 +7,15 @@ from bifrost import UserError
 from functions import catalog
 
 
+@pytest.fixture(autouse=True)
+def _docs_admin(monkeypatch, request):
+    admin = request.node.get_closest_marker('docs_admin') is not None
+
+    async def check():
+        return admin
+    monkeypatch.setattr(catalog, 'caller_is_docs_admin', check)
+
+
 @pytest.mark.parametrize(('table_name', 'resource_type', 'route'), [
     ('docs-documents', 'document', 'documents'),
     ('docs-configurations', 'configuration', 'configurations'),
@@ -74,3 +83,27 @@ def test_per_type_limit_applies_across_all_search_fields(monkeypatch):
     result = asyncio.run(catalog.docs_search_catalog('Example', limit_per_type=1))
     assert len(result['results']) == 1
     assert len(document_queries) == 1
+
+
+@pytest.mark.parametrize('admin', [False, True])
+def test_restricted_rows_are_searched_only_for_docs_administrators(monkeypatch, admin):
+    calls = []
+
+    async def query(table, **options):
+        calls.append((table, options['where']))
+        return SimpleNamespace(documents=[])
+
+    async def check():
+        return admin
+    monkeypatch.setattr(catalog, 'caller_is_docs_admin', check)
+    monkeypatch.setattr(catalog, 'context', SimpleNamespace(
+        org_id='customer-a', is_platform_admin=False,
+        organization=SimpleNamespace(is_provider=False),
+    ))
+    monkeypatch.setattr(catalog, 'tables', SimpleNamespace(query=query))
+    asyncio.run(catalog.docs_search_catalog('Example'))
+    for table, where in calls:
+        guarded = table in {'docs-documents', 'docs-passwords', 'docs-flexible-assets'}
+        assert ('restricted' in where) == (guarded and not admin)
+        if 'restricted' in where:
+            assert where['restricted'] is False

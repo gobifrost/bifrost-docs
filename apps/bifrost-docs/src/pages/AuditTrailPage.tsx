@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { tables } from "bifrost";
+import { tables } from "@/lib/data";
 import { Bot, ChevronDown, User, Workflow } from "lucide-react";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
@@ -40,6 +40,11 @@ const eventLabels: Record<string, string> = {
   "document_folder.moved": "Folder moved",
   "attachment.registered": "Attachment added",
   "attachment.deleted": "Attachment deleted",
+  "export.requested": "Export requested",
+  "export.completed": "Export completed",
+  "export.downloaded": "Export downloaded",
+  "export.deleted": "Export deleted",
+  "export.secrets_included": "Export with password values",
   "migration.organization.started": "Organization migration started",
   "migration.spec.incomplete": "Resource migration incomplete",
   "migration.source_removed": "Source record removed",
@@ -118,8 +123,8 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
   const scope = global && mode.kind !== "fixed" ? "" : organizationId;
   const [sort, setSort] = useState<BfDataTableSort>({ columnId: "when", direction: "descending" });
   const columns: Array<BfDataColumn<Row>> = [
-    { id: "event", header: "Activity", accessor: (row) => <AuditActivity row={row} organizationName={global ? organizationLabel(row, organizationNames) : undefined} />, sortable: true, sortValue: (row) => asText(row.event_type, ""), width: global ? "40%" : "55%" },
     ...(global ? [{ id: "organization", header: "Organization", accessor: (row: Row) => organizationLabel(row, organizationNames), width: "20%", className: "audit-secondary-column" }] : []),
+    { id: "event", header: "Activity", accessor: (row) => <AuditActivity row={row} organizationName={global ? organizationLabel(row, organizationNames) : undefined} />, sortable: true, sortValue: (row) => asText(row.event_type, ""), width: global ? "40%" : "55%" },
     { id: "actor", header: "Actor", accessor: (row) => { const { label, Icon } = actorPresentation(row); return <span className="audit-actor"><Icon size={14} aria-hidden="true" />{label}</span>; }, width: "20%", className: "audit-secondary-column" },
     { id: "when", header: "Occurred", accessor: (row) => <time dateTime={asText(row.occurred_at, "")}>{timeLabel(row.occurred_at)}</time>, sortable: true, sortValue: (row) => asText(row.occurred_at, ""), width: global ? "20%" : "25%", className: "audit-secondary-column" },
   ];
@@ -171,7 +176,7 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
   useTableInvalidation(auditReady && tableScope === scopeKey ? tableId : null, scope || null, () => setRefresh((value) => value + 1), () => { setTableId(null); setTableScope(""); setState({ rows: [], total: 0, loading: false, error: null }); });
 
   return (
-    <div className="docs-page">
+    <div className="docs-page docs-page--table">
       <section className="page-heading">
         <div>
           <h1>{global ? "Global audit trail" : "Audit trail"}</h1>
@@ -182,7 +187,7 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
       {scopeError || state.error ? (
         <BfAlert tone="danger" title="Audit trail could not load">{scopeError || state.error?.message}<BfButton variant="secondary" onClick={() => scopeError ? retryScope() : setRefresh((value) => value + 1)}>Retry</BfButton></BfAlert>
       ) : (
-        <BfDataTable
+        <div className="docs-table-region"><BfDataTable
           rows={auditReady ? state.rows : []}
           columns={columns}
           getRowId={(row) => row.id}
@@ -194,7 +199,7 @@ export function AuditTrailPage({ global = false }: { global?: boolean }) {
           pagination={{ page, pageSize: PAGE_SIZE, total: state.total, onPageChange: setPage }}
           sort={sort}
           onSortChange={(next) => { setSort(next); setPage(1); }}
-        />
+        /></div>
       )}
     </div>
   );

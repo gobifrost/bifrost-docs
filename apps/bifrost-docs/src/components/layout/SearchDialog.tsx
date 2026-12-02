@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { tables } from "bifrost";
+import { tables } from "@/lib/data";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -8,7 +8,7 @@ import { BfButton } from "@/components/bifrost/BfButton";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { useDocsOrganizations } from "./useDocsOrganizations";
 
-const KINDS = [{ kind: "documents", label: "Documents" }, { kind: "passwords", label: "Passwords" }, { kind: "configurations", label: "Configurations" }, { kind: "locations", label: "Locations" }, { kind: "flexible-assets", label: "Assets" }] as const;
+const KINDS = [{ kind: "documents", label: "Documents" }, { kind: "passwords", label: "Passwords" }, { kind: "configurations", label: "Configurations" }, { kind: "locations", label: "Locations" }, { kind: "domains", label: "Domains" }, { kind: "ssl-certificates", label: "SSL certificates" }, { kind: "flexible-assets", label: "Assets" }] as const;
 type SearchKind = typeof KINDS[number]["kind"];
 export type CatalogSearchResult = { id: string; kind: SearchKind; name: string; organizationId: string; preview: string; sourceId: string };
 type Result = CatalogSearchResult;
@@ -50,7 +50,7 @@ export function SearchDialog({ open, onOpenChange, title = "Search the catalog",
       const failures: string[] = [];
       const groups = await Promise.all(targets.map(async (target) => {
         const found = new Map<string, Result>();
-        const fields = target.kind === "documents" ? ["name", "content", "rendered_content"] : target.kind === "configurations" ? ["name", "hostname", "ip_address"] : target.kind === "locations" ? ["name", "address_1", "notes"] : target.kind === "passwords" ? ["name", "username"] : ["name"];
+        const fields = target.kind === "documents" ? ["name", "content"] : target.kind === "configurations" ? ["name", "hostname", "ip_address"] : target.kind === "locations" ? ["name", "address_1", "notes"] : target.kind === "passwords" ? ["name", "username"] : target.kind === "ssl-certificates" ? ["name", "host"] : ["name"];
         try {
           for (const field of fields) {
             let offset = 0;
@@ -62,7 +62,7 @@ export function SearchDialog({ open, onOpenChange, title = "Search the catalog",
                 if (organizationScope !== undefined && data.organization_id !== organizationScope) continue;
                 if (row.id === excludedRecord?.id && target.kind === excludedRecord.kind) continue;
                 if (!includeDisabled && (data.is_enabled === false || data.archived === true)) continue;
-                found.set(row.id, { id: row.id, kind: target.kind, name: String(data.name ?? row.id), organizationId: String(data.organization_id ?? scope), sourceId: typeof data.source_id === "string" && data.source_id ? data.source_id : row.id, preview: searchSnippet(target.kind === "documents" ? data.rendered_content || data.content : target.kind === "passwords" ? data.username : data.notes || data.address_1 || data.hostname) });
+                found.set(row.id, { id: row.id, kind: target.kind, name: String(data.name ?? row.id), organizationId: String(data.organization_id ?? scope), sourceId: typeof data.source_id === "string" && data.source_id ? data.source_id : row.id, preview: searchSnippet(target.kind === "documents" ? data.content : target.kind === "passwords" ? data.username : data.notes || data.address_1 || data.hostname) });
                 if (found.size === 8) break;
               }
               offset += rows.length;

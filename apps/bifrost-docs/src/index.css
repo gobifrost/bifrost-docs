@@ -263,7 +263,8 @@ main { min-width: 0; min-height: 0; }
 .document-content .record-heading h1 { font-size: 22px; overflow-wrap: anywhere; }
 .document-content .record-meta { margin-top: 8px; gap: 8px; font-size: 12px; }
 .document-content .document-body { font-size: 15px; line-height: 1.7; }
-.document-content .document-body.rich-content { white-space: normal; }
+/* Rich (HTML) bodies collapse source whitespace like any web page; only plain-text bodies keep line breaks. */
+.document-body.rich-content { white-space: normal; }
 .document-reader__toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .document-tools-layout { display: grid; min-width: 0; gap: 12px; }
 .document-tools-layout__body { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; align-items: start; }
@@ -492,3 +493,42 @@ dd { margin: 7px 0 0; overflow-wrap: anywhere; }
   .rich-toolbar-button { width: 44px; min-width: 44px; height: 44px; min-height: 44px; }
   .rich-toolbar .bds-action-menu__trigger { min-height: 44px; }
 }
+.editor-grid > :has(textarea) { grid-column: 1 / -1; }
+.editor-grid textarea { min-height: 120px; }
+@media (max-width: 480px) { [data-slot="dialog-title"], .bds-dialog header h3 { font-size: 20px; line-height: 1.25; } }
+
+/* Table pages follow the platform DataTable pattern: the page fills the main region,
+   headings and filters keep their height, and .docs-table-region takes what remains.
+   The table inside scrolls itself (see BfDataTable.css). Every wrapper between main and
+   the page passes the height down. On viewports too short for a usable table, the region
+   keeps a minimum height and main scrolls instead. */
+.docs-shell__main:has(.docs-page--table) { display: flex; flex-direction: column; padding-bottom: 24px; }
+.docs-shell__main :has(.docs-page--table):not(.document-workspace) { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+.document-workspace:has(.docs-page--table) { flex: 1 1 auto; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+.document-workspace:has(.docs-page--table) > .document-workspace__content { display: flex; flex-direction: column; min-height: 0; padding-bottom: 24px; }
+.docs-page.docs-page--table { display: flex; flex: 1 1 auto; flex-direction: column; min-height: 0; }
+.docs-page--table > * { flex: none; }
+.docs-page--table > .docs-table-region { display: flex; flex: 1 1 auto; flex-direction: column; gap: 12px; min-width: 0; min-height: min(22rem, 60dvh); }
+.docs-table-region > * { flex: none; }
+.docs-table-region > .bds-data-table { flex: 0 1 auto; }
+/* The region already sizes the table to the remaining viewport; let flex, not the default cap, bound it. */
+.docs-page--table > .docs-table-region .bds-data-table__scroller { --bds-data-table-max-height: none; }
+
+/* Tailwind's preflight removes list markers; restore them for authored and migrated document content. */
+:is(.rich-content, .ProseMirror) ul { list-style-type: disc; }
+:is(.rich-content, .ProseMirror) ul ul { list-style-type: circle; }
+:is(.rich-content, .ProseMirror) ul ul ul { list-style-type: square; }
+:is(.rich-content, .ProseMirror) ol { list-style-type: decimal; }
+:is(.rich-content, .ProseMirror) ol[type="a" s] { list-style-type: lower-alpha; }
+:is(.rich-content, .ProseMirror) ol[type="A" s] { list-style-type: upper-alpha; }
+:is(.rich-content, .ProseMirror) ol[type="i" s] { list-style-type: lower-roman; }
+:is(.rich-content, .ProseMirror) ol[type="I" s] { list-style-type: upper-roman; }
+:is(.rich-content, .ProseMirror) li > p { margin-top: 0; margin-bottom: 4px; }
+
+.expiry-date { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.expiry-date__note { font-size: 12px; font-weight: 600; }
+.expiry-date--expired .expiry-date__note { color: var(--bf-danger, #b42318); }
+.expiry-date--soon .expiry-date__note { color: var(--bf-warning, #b54708); }
+.record-certificate { margin: 0; max-height: 220px; overflow: auto; padding: 10px 12px; border: 1px solid var(--bf-line); border-radius: 8px; background: var(--bf-cool); font-family: var(--bf-font-mono); font-size: 11.5px; line-height: 1.45; white-space: pre; }
+/* Compact document workspace: the "Browse folders" trigger gets its own row above the page. */
+.document-workspace:has(> .document-workspace__browse) { grid-template-rows: auto minmax(0, 1fr); row-gap: 16px; }

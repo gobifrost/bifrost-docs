@@ -6,19 +6,30 @@ from types import SimpleNamespace
 import pytest
 
 from functions import document_mutations
+from modules import docs_access
 
 
-def _set_context(monkeypatch, *, org_id: str, provider: bool = False, platform: bool = False) -> None:
-    monkeypatch.setattr(
-        document_mutations,
-        "context",
-        SimpleNamespace(
-            org_id=org_id,
-            user_id="user-1",
-            is_platform_admin=platform,
-            organization=SimpleNamespace(is_provider=provider),
-        ),
+class _Roles:
+    def __init__(self, admins: set[str]) -> None:
+        self.admins = admins
+
+    async def list(self):
+        return [SimpleNamespace(id="role-admin", name=docs_access.ADMIN_ROLE), SimpleNamespace(id="role-editor", name="Bifrost Docs Editor")]
+
+    async def list_users(self, role_id):
+        return sorted(self.admins) if role_id == "role-admin" else ["user-1"]
+
+
+def _set_context(monkeypatch, *, org_id: str, provider: bool = False, platform: bool = False, docs_admin: bool = True) -> None:
+    ctx = SimpleNamespace(
+        org_id=org_id,
+        user_id="user-1",
+        is_platform_admin=platform,
+        organization=SimpleNamespace(is_provider=provider),
     )
+    monkeypatch.setattr(document_mutations, "context", ctx)
+    monkeypatch.setattr(docs_access, "context", ctx)
+    monkeypatch.setattr(docs_access, "roles", _Roles({"user-1"} if docs_admin else set()))
 
 
 def test_update_preserves_itglue_provenance_and_refreshes_the_tenant_index(monkeypatch) -> None:
@@ -75,7 +86,6 @@ def test_update_preserves_itglue_provenance_and_refreshes_the_tenant_index(monke
             {
                 "name": "New title",
                 "content": "New safe content",
-                "rendered_content": "New safe content",
                 "folder_id": "new-folder",
             },
             {"scope": "customer-a"},
@@ -174,8 +184,8 @@ def test_update_rolls_back_presentation_fields_when_index_refresh_fails(monkeypa
     assert document["rendered_content"] == "Old content"
     assert document["folder_id"] == "old-folder"
     assert updates == [
-        {"name": "New title", "content": "New content", "rendered_content": "New content", "folder_id": None},
-        {"name": "Old title", "content": "Old content", "rendered_content": "Old content", "folder_id": "old-folder"},
+        {"name": "New title", "content": "New content", "folder_id": None},
+        {"name": "Old title", "content": "Old content", "folder_id": "old-folder"},
     ]
     assert index_attempts == 2
     assert audits == []
@@ -435,7 +445,7 @@ def test_delete_index_failure_reports_a_retry_safe_error_without_deleting_rows(m
     assert deleted_rows == []
 
 
-def test_bulk_archive_archives_only_native_rows_and_reports_source_owned_rows(monkeypatch) -> None:
+def test_bulk_archive_archives_native_and_imported_rows_and_restores_them(monkeypatch) -> None:
     rows = {
         "native-document": {
             "organization_id": "customer-a",
@@ -496,22 +506,30 @@ def test_bulk_archive_archives_only_native_rows_and_reports_source_owned_rows(mo
 
     assert result == {
         "requested_count": 3,
-        "archived_document_ids": ["native-document"],
+        "archived": True,
+        "archived_document_ids": ["native-document", "source-document"],
+        "restored_document_ids": [],
         "already_archived_document_ids": ["already-archived"],
-        "skipped_source_owned_document_ids": ["source-document"],
+        "already_active_document_ids": [],
         "pending_index_cleanup_document_ids": [],
     }
-    assert len(updates) == 1
-    assert updates[0][0:2] == (document_mutations.DOCUMENTS_TABLE, "native-document")
-    assert updates[0][2]["status"] == "archived"
-    assert updates[0][2]["archived"] is True
-    assert updates[0][2]["source_updated_at"]
-    assert updates[0][3] == {"scope": "customer-a"}
-    assert indexed == [("customer-a", "native-document")]
-    assert len(audits) == 1
-    assert audits[0]["event_type"] == "document.bulk_archived"
-    assert audits[0]["metadata"] == {"source_system": "bifrost", "restricted": False}
-    assert rows["source-document"]["archived"] is False
+    native, imported = updates[0], updates[1]
+    assert native[1] == "native-document" and native[2]["status"] == "archived" and native[2]["archived"] is True and native[2]["source_updated_at"]
+    assert native[3] == {"scope": "customer-a"}
+    # Imported rows keep IT Glue's timestamp so the incremental sync does not undo the archive.
+    assert imported[1] == "source-document" and imported[2] == {"archived": True}
+    assert indexed == [("customer-a", "native-document"), ("customer-a", "source-document")]
+    assert [audit["event_type"] for audit in audits] == ["document.bulk_archived", "document.bulk_archived"]
+    assert audits[1]["metadata"] == {"source_system": "itglue", "restricted": False}
+
+    updates.clear()
+    audits.clear()
+    indexed.clear()
+    restored = asyncio.run(document_mutations.docs_bulk_archive_documents(["native-document", "source-document"], archived=False))
+    assert restored["restored_document_ids"] == ["native-document", "source-document"]
+    assert rows["native-document"]["status"] == "published" and rows["native-document"]["archived"] is False
+    assert rows["source-document"]["archived"] is False and "status" not in updates[1][2]
+    assert [audit["event_type"] for audit in audits] == ["document.restored", "document.restored"]
 
 
 def test_bulk_archive_rejects_another_tenant_before_archiving_any_selection(monkeypatch) -> None:
@@ -576,3 +594,38 @@ def test_folder_only_update_preserves_large_imported_content_and_provenance(monk
     monkeypatch.setattr(document_mutations, "sync_document_index", sync)
     asyncio.run(document_mutations.docs_update_document("doc-1", folder_id="folder-1"))
     assert updates == [{"folder_id": "folder-1"}]
+
+
+@pytest.mark.parametrize("operation", ["update", "delete"])
+def test_editor_cannot_change_a_restricted_document(monkeypatch, operation) -> None:
+    _set_context(monkeypatch, org_id="customer-a", docs_admin=False)
+    writes: list[str] = []
+
+    class Tables:
+        async def get(self, table, row_id, **kwargs):
+            return SimpleNamespace(id=row_id, data={"organization_id": "customer-a", "restricted": True, "name": "Secret runbook"})
+
+        async def update(self, *args, **kwargs):
+            writes.append("update")
+
+        async def delete_document(self, *args, **kwargs):
+            writes.append("delete")
+
+    monkeypatch.setattr(document_mutations, "tables", Tables())
+    with pytest.raises(document_mutations.UserError, match="restricted"):
+        if operation == "update":
+            asyncio.run(document_mutations.docs_update_document("doc-1", title="New"))
+        else:
+            asyncio.run(document_mutations.docs_delete_document("doc-1"))
+    assert writes == []
+
+
+def test_editor_may_still_change_an_unrestricted_document(monkeypatch) -> None:
+    _set_context(monkeypatch, org_id="customer-a", docs_admin=False)
+
+    async def allowed():
+        await docs_access.require_unrestricted_or_admin({"restricted": False})
+
+    asyncio.run(allowed())
+    with pytest.raises(docs_access.UserError):
+        asyncio.run(docs_access.require_unrestricted_or_admin({}))

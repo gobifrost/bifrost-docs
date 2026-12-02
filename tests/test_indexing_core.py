@@ -19,7 +19,7 @@ def test_project_document_builds_a_citable_safe_knowledge_entry() -> None:
             "source_id": "source-123",
             "source_updated_at": "2026-09-22T10:00:00Z",
             "name": "VPN setup",
-            "rendered_content": "Use the managed VPN client to connect.",
+            "content": "Use the managed VPN client to connect.",
             "archived": False,
             "restricted": False,
         },

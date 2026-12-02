@@ -7,5 +7,43 @@ claims:
     query:
       table: docs-file-org-grants
       where:
-        eq: [{row: organization_id}, {user: organization_id}]
+        eq:
+        - row: organization_id
+        - user: organization_id
       select: path_prefix
+  7c1f4e2a-9b3d-4a6e-8f50-1e2d3c4b5a69:
+    id: 7c1f4e2a-9b3d-4a6e-8f50-1e2d3c4b5a69
+    name: docs_writable_file_paths
+    description: Native-authoring file prefixes the current Bifrost Docs editor may write.
+    type: list
+    query:
+      table: docs-file-org-grants
+      where:
+        eq:
+        - row: organization_id
+        - user: organization_id
+      select: write_prefix
+  9d2e4f6a-7b8c-4d1e-a3f5-6c7b8a9d0e12:
+    id: 9d2e4f6a-7b8c-4d1e-a3f5-6c7b8a9d0e12
+    name: docs_allowed_types
+    description: Record types the caller may see in their organization (organization-wide and personal grants).
+    type: list
+    query:
+      table: docs-type-grants
+      where:
+        and:
+        - eq:
+          - row: organization_id
+          - user: organization_id
+        - or:
+          - eq:
+            - row: principal_kind
+            - organization
+          - and:
+            - eq:
+              - row: principal_kind
+              - user
+            - eq:
+              - row: principal_id
+              - user: user_id
+      select: type_key

@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Layers } from "lucide-react";
-import { tables } from "bifrost";
+import { tables } from "@/lib/data";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
 import { Skeleton } from "@/components/ui/skeleton";
-import { loadTableCountsSnapshot, type TableQuery } from "@/lib/table-query";
-import { loadGlobalAssetTypeGroups } from "@/lib/global-asset-types";
+import { type TableQuery } from "@/lib/table-query";
+import { loadAssetTypeCounts, loadGlobalAssetTypeGroups } from "@/lib/global-asset-types";
 import { useTableInvalidations, useTableInvalidation } from "@/lib/table-realtime";
 
 export type AssetTypeSummary = { id: string; name: string; fields: number; assets: number };
@@ -54,16 +54,7 @@ export function AssetTypeGrid({ onSelect }: { onSelect: (typeId: string) => void
           fields: fieldCount(group.fields),
           typeIds: group.typeIds,
         }));
-        const counts = await loadTableCountsSnapshot(
-          tables.query as TableQuery,
-          rows.map((row) => ({
-            key: row.id,
-            table: "docs-flexible-assets",
-            where: { flexible_asset_type_id: organizationId ? row.id : { in: row.typeIds }, ...(organizationId ? { organization_id: organizationId } : {}) },
-          })),
-          undefined,
-          { isCurrent: () => active },
-        );
+        const counts = await loadAssetTypeCounts(tables.query as TableQuery, rows, organizationId, { isCurrent: () => active });
         if (!active) return;
         setTableIds([typeTableId, ...counts.tableIds].filter((id): id is string => Boolean(id)));
         setTableScope(scope);
@@ -103,7 +94,7 @@ export function AssetTypeGrid({ onSelect }: { onSelect: (typeId: string) => void
           onClick={() => onSelect(type.id)}
           className="rounded-[var(--bf-radius-surface)] text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--bf-primary)]"
         >
-          <Card className="transition-colors hover:border-[var(--bf-primary)]">
+          <Card className={`transition-colors hover:border-[var(--bf-primary)]${type.assets ? "" : " opacity-70"}`}>
             <CardHeader className="flex flex-row items-center gap-3 space-y-0 pb-2">
               <Layers className="h-5 w-5 text-[var(--bf-primary)]" aria-hidden="true" />
               <CardTitle className="text-base">{type.name}</CardTitle>

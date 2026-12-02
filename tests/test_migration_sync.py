@@ -9,6 +9,7 @@ from modules.itglue_api import ITGlueError, ITGluePage
 from modules.migration_core import (
     RESOURCE_SPECS,
     canonical_source_fingerprint,
+    hydrated_document_content_fingerprint,
     migration_cursor_key,
     source_map_id,
     stable_id,
@@ -83,7 +84,7 @@ async def test_integration_mapping_is_only_organization_authority(monkeypatch) -
     assert source_map["source_organization_id"] == "itglue-42"
     assert source_map["organization_id"] == "bifrost-1"
     assert grant_id == stable_id("bifrost-1", "file-org-grant", "bifrost-1")
-    assert grant == {"organization_id": "bifrost-1", "path_prefix": "bifrost-1"}
+    assert grant == {"organization_id": "bifrost-1", "path_prefix": "bifrost-1", "write_prefix": "bifrost-1/bifrost"}
 
 
 @pytest.mark.asyncio
@@ -632,9 +633,9 @@ async def test_unchanged_document_hydrates_and_syncs_changed_attachments_without
         "source_id": "doc-1",
         "name": "Locally edited title",
         "content": "Locally edited body",
-        "rendered_content": "Locally edited body",
         "restricted": False,
         "raw": prior_source,
+        "source_content_fingerprint": hydrated_document_content_fingerprint(prior_source),
     }
     upserts: list[tuple[str, str, dict]] = []
     transferred: list[str] = []
@@ -903,9 +904,9 @@ async def test_unchanged_document_parent_watermark_still_overwrites_when_section
         "source_id": "doc-1",
         "name": "Locally edited title",
         "content": "Locally edited body",
-        "rendered_content": "Locally edited body",
         "restricted": False,
         "raw": prior_source,
+        "source_content_fingerprint": hydrated_document_content_fingerprint(prior_source),
     }
     upserts: list[tuple[str, str, dict]] = []
     hydrated_calls = 0
@@ -1372,7 +1373,7 @@ async def test_flexible_assets_enumerate_each_source_type_with_independent_resum
 
 
 @pytest.mark.asyncio
-async def test_password_hydration_never_requests_password_values() -> None:
+async def test_password_hydration_requests_values_for_encryption() -> None:
     requested_params: dict | None = None
 
     class Client:
@@ -1385,7 +1386,29 @@ async def test_password_hydration_never_requests_password_values() -> None:
     await migration._hydrate_resource(Client(), _spec("passwords"), {"id": "7"})
 
     assert requested_params is not None
-    assert "show_password" not in requested_params
+    assert requested_params["show_password"] == "true"
+
+
+@pytest.mark.asyncio
+async def test_password_secret_columns_encrypt_value_notes_and_seed(monkeypatch) -> None:
+    from modules import docs_secrets
+
+    keyring = (1, {1: b"k" * 32})
+
+    async def noop():
+        return None
+
+    async def load():
+        return keyring
+
+    monkeypatch.setattr(migration, "_KEYRING", None)
+    monkeypatch.setattr(migration, "initialize_keyring", noop)
+    monkeypatch.setattr(migration, "load_keyring", load)
+    hydrated = {"id": "7", "attributes": {"password": "s3cret", "notes": "door 4", "otp-enabled": True, "otp-secret": "GEZDGNBV"}}
+    columns = await migration.password_secret_columns("org-a", "dest-1", hydrated)
+    assert columns["has_password"] and columns["has_totp"] and columns["has_notes"] and columns["itglue_otp_enabled"]
+    assert "s3cret" not in str(columns) and "door 4" not in str(columns)
+    assert docs_secrets.decrypt_with(keyring, "org-a", "docs-passwords", "dest-1", columns) == {"password": "s3cret", "notes": "door 4", "otp_secret": "GEZDGNBV"}
 
 
 @pytest.mark.asyncio

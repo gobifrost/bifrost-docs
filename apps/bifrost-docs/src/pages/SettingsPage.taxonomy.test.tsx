@@ -27,12 +27,14 @@ describe("settings taxonomy navigation", () => {
   it("switches the queried table and creation action when the settings route changes", async () => {
     renderTaxonomy();
     await screen.findByText("Server");
-    fireEvent.change(screen.getByRole("combobox", { name: "Settings section" }), { target: { value: "/settings/configuration-statuses" } });
+    fireEvent.click(screen.getByRole("combobox", { name: "Settings section" }));
+    fireEvent.click(screen.getByRole("option", { name: "Configuration statuses" }));
     expect(await screen.findByText("In service")).toBeInTheDocument();
     expect(screen.queryByText("Server")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New Configuration status" })).toBeInTheDocument();
     expect(mocks.query).toHaveBeenCalledWith("docs-configuration-statuses", expect.objectContaining({ where: { organization_id: "org-a" } }));
-    fireEvent.change(screen.getByRole("combobox", { name: "Settings section" }), { target: { value: "/settings/configuration-types" } });
+    fireEvent.click(screen.getByRole("combobox", { name: "Settings section" }));
+    fireEvent.click(screen.getByRole("option", { name: "Configuration types" }));
     expect(await screen.findByText("Server")).toBeInTheDocument();
     expect(screen.queryByText("In service")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "New Configuration type" })).toBeInTheDocument();

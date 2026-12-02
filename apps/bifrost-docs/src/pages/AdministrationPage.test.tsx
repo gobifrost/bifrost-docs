@@ -1,0 +1,20 @@
+import "@testing-library/jest-dom/vitest";
+import { cleanup, render, screen, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, describe, expect, it } from "vitest";
+import { AdministrationPage } from "./AdministrationPage";
+
+afterEach(cleanup);
+
+describe("Administration page", () => {
+  it("lists every admin section that used to live in the sidebar", () => {
+    render(<MemoryRouter><AdministrationPage /></MemoryRouter>);
+    expect(screen.getByRole("heading", { name: "Administration" })).toBeInTheDocument();
+    const nav = screen.getByRole("navigation", { name: "Administration sections" });
+    expect(within(nav).getByRole("link", { name: /Data operations/ })).toHaveAttribute("href", "/migration");
+    expect(within(nav).getByRole("link", { name: /Configuration types/ })).toHaveAttribute("href", "/settings/configuration-types");
+    expect(within(nav).getByRole("link", { name: /Runbooks/ })).toHaveAttribute("href", "/runbook");
+    expect(within(nav).getByRole("link", { name: /Audit trail/ })).toHaveAttribute("href", "/global/audit-trail");
+    expect(within(nav).getByRole("link", { name: /Settings/ })).toHaveAttribute("href", "/settings");
+  });
+});

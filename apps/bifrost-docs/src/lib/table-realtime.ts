@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { tables } from "bifrost";
+import { invalidateTable, tables } from "./data";
 
 type TableEvent = { type: string };
 
@@ -45,15 +45,17 @@ export function useTableInvalidation(
         return;
       }
       if (event.type === "error" || event.type === "subscription_revoked") {
+        invalidateTable(canonicalTableId);
         if (timer) clearTimeout(timer);
         timer = null;
         accessLost.current?.();
         callback.current();
         return;
       }
-      if (event.type === "document_change" || event.type === "table_invalidated") schedule();
+      // Only real changes drop cached rows; the post-subscribe refresh above reuses them.
+      if (event.type === "document_change" || event.type === "table_invalidated") { invalidateTable(canonicalTableId); schedule(); }
     };
-    const unsubscribe = tables.subscribe(canonicalTableId, organizationFilter(organizationId), onEvent, schedule);
+    const unsubscribe = tables.subscribe(canonicalTableId, organizationFilter(organizationId), onEvent, () => { invalidateTable(canonicalTableId); schedule(); });
     return () => {
       disposed = true;
       if (timer) clearTimeout(timer);
@@ -95,16 +97,17 @@ export function useTableInvalidations(
         return;
       }
       if (event.type === "error" || event.type === "subscription_revoked") {
+        invalidateTable(tableId);
         if (timer) clearTimeout(timer);
         timer = null;
         accessLost.current?.();
         callback.current();
         return;
       }
-      if (event.type === "document_change" || event.type === "table_invalidated") schedule();
+      if (event.type === "document_change" || event.type === "table_invalidated") { invalidateTable(tableId); schedule(); }
     };
     const filter = organizationFilter(organizationId);
-    const unsubscribers = ids.map((id) => tables.subscribe(id, filter, (event: TableEvent) => onEvent(event, id), schedule));
+    const unsubscribers = ids.map((id) => tables.subscribe(id, filter, (event: TableEvent) => onEvent(event, id), () => { invalidateTable(id); schedule(); }));
     return () => {
       disposed = true;
       if (timer) clearTimeout(timer);
