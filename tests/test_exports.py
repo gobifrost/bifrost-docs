@@ -206,20 +206,31 @@ def test_passwords_are_metadata_only_by_default(env):
     assert set(archive.namelist()) == {"manifest.json", "Alpha-Co/passwords.csv"}
 
 
-def test_password_values_need_a_platform_administrator(env, monkeypatch):
-    with pytest.raises(exports.UserError, match="platform administrators"):
-        asyncio.run(exports.docs_export_start(["org-a"], ["passwords"], include_passwords=True))
-    _caller(monkeypatch, org="provider", provider=True, platform_admin=True)
+def test_password_values_follow_the_passwords_grant(env, monkeypatch, docs_grants):
+    # A customer Docs Administrator with the Passwords grant may export their own values.
+    _caller(monkeypatch, org="org-a")
     started = asyncio.run(exports.docs_export_start(["org-a"], ["passwords"], include_passwords=True))
     _run_to_completion(env, started["id"])
-    rows = _csv(_zip(env, started["id"]), "Alpha-Co/passwords.csv")
+    rows = _csv(_zip(env, started["id"]), "org-a-name/passwords.csv")
     assert rows[0]["password"] == "hunter2" and rows[0]["password_notes"] == "secret note"
     assert [event["organization_id"] for event in env.tables.audit("export.secrets_included")] == ["org-a"]
     assert "hunter2" not in json.dumps(env.tables.inserts)
-    # A provider Docs Administrator who is not a platform admin cannot download it.
-    _caller(monkeypatch, org="provider", provider=True)
-    with pytest.raises(exports.UserError, match="platform administrators"):
+    assert asyncio.run(exports.docs_export_download(started["id"]))["url"].startswith("https://")
+
+    # Without the grant they can neither start one nor download the earlier one.
+    docs_grants.type_keys = ["documents"]
+    with pytest.raises(exports.UserError, match="does not include passwords"):
+        asyncio.run(exports.docs_export_start(["org-a"], ["passwords"], include_passwords=True))
+    with pytest.raises(exports.UserError, match="does not include passwords"):
         asyncio.run(exports.docs_export_download(started["id"]))
+
+
+def test_provider_admin_exports_password_values_for_any_organization(env, monkeypatch):
+    _caller(monkeypatch, org="provider", provider=True)
+    started = asyncio.run(exports.docs_export_start(["org-a"], ["passwords"], include_passwords=True))
+    _run_to_completion(env, started["id"])
+    assert _csv(_zip(env, started["id"]), "Alpha-Co/passwords.csv")[0]["password"] == "hunter2"
+    assert asyncio.run(exports.docs_export_download(started["id"]))["url"].startswith("https://")
 
 
 def test_customer_admin_exports_only_their_own_organization(env, monkeypatch):
@@ -252,7 +263,7 @@ def test_customers_see_and_download_only_their_organization_exports(env, monkeyp
     own = asyncio.run(exports.docs_export_start(["org-a"], ["documents"]))
     listed = asyncio.run(exports.docs_export_list())
     assert [item["id"] for item in listed["exports"]] == [own["id"]]
-    assert listed["can_include_passwords"] is False
+    assert listed["can_include_passwords"] is True
     with pytest.raises(exports.UserError, match="not found"):
         asyncio.run(exports.docs_export_download(provider_export["id"]))
     with pytest.raises(exports.UserError, match="not found"):

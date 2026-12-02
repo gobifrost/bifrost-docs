@@ -25,7 +25,7 @@ vi.mock("@/components/layout/useDocsOrganizations", () => ({
   useDocsOrganizations: () => ({ organizationId: "", mode: mocks.mode, organizations: mocks.organizations, loading: false, error: "", retry: vi.fn() }),
 }));
 
-import { ExportsPage } from "./ExportsPage";
+import { EXPORT_WARNING, ExportsPage } from "./ExportsPage";
 
 const completed = { id: "exp-1", organization_ids: ["org-a", "org-b"], organization_names: ["Alpha", "Beta"], kinds: ["documents"], include_passwords: false, status: "completed", counts: { "org-a": { documents: 3 }, "org-b": { documents: 2 } }, files_included: 1, size_bytes: 2048, created_at: "2026-11-30T10:00:00Z", file_name: "bifrost-docs-export.zip", downloadable: true };
 
@@ -51,6 +51,11 @@ describe("Exports page", () => {
     fireEvent.click(screen.getByText("Attachments and images"));
     expect(screen.queryByRole("switch", { name: "Include password values" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Start export" }));
+    const dialog = screen.getByRole("dialog", { name: "Start this export?" });
+    expect(mocks.mutate.get(refs.start)).not.toHaveBeenCalled();
+    expect(within(dialog).getByTestId("export-warning")).toHaveTextContent(EXPORT_WARNING);
+    expect(within(dialog).queryByText(/includes password values/)).not.toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start export" }));
     await waitFor(() => expect(mocks.mutate.get(refs.start)).toHaveBeenCalledTimes(1));
     const [payload] = mocks.mutate.get(refs.start)!.mock.calls[0];
     expect(payload.organization_ids).toEqual(["org-a", "org-c"]);
@@ -71,15 +76,18 @@ describe("Exports page", () => {
     expect(click).toHaveBeenCalled();
   });
 
-  it("offers password values only when the server says the caller is a platform administrator", async () => {
+  it("includes password values after the same warning plus a password notice", async () => {
     setup({ exports: [], can_include_passwords: true });
     render(<ExportsPage />);
     const toggle = await screen.findByRole("switch", { name: "Include password values" });
     fireEvent.click(screen.getByRole("combobox", { name: "Organizations" }));
     fireEvent.click(screen.getByRole("option", { name: "Beta" }));
     fireEvent.click(toggle);
-    expect(screen.getByText("This export will contain secrets")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Start export" }));
+    const dialog = screen.getByRole("dialog", { name: "Start this export?" });
+    expect(within(dialog).getByTestId("export-warning")).toHaveTextContent(EXPORT_WARNING);
+    expect(within(dialog).getByText(/includes password values, notes and one-time password seeds unencrypted/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Start export" }));
     await waitFor(() => expect(mocks.mutate.get(refs.start)).toHaveBeenCalledWith(expect.objectContaining({ organization_ids: ["org-b"], include_passwords: true })));
   });
 
@@ -93,6 +101,7 @@ describe("Exports page", () => {
     await waitFor(() => expect(picker).toHaveTextContent("Alpha"));
     expect(picker).toHaveAttribute("aria-disabled", "true");
     fireEvent.click(screen.getByRole("button", { name: "Start export" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "Start this export?" })).getByRole("button", { name: "Start export" }));
     expect(await screen.findByText("You can export only your own organization")).toBeInTheDocument();
   });
 

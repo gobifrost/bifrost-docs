@@ -16,9 +16,10 @@ lease, so a late or duplicate step can never overwrite newer progress.
 Workflows run with Full Access, so every access rule the table policies apply
 is applied here: provider vs. customer organization scope, the
 ``docs_allowed_types`` grants, and restricted rows only for Docs
-Administrators. Password values are never exported unless a platform
-administrator asks for them explicitly; that export is audited per
-organization and its zip can be downloaded only by platform administrators.
+Administrators. Password values are exported only when explicitly requested
+by a caller with the Passwords grant in every selected organization (the same
+access as revealing them); that export is audited per organization, and
+starting, resuming or downloading it re-checks the grant.
 """
 
 from __future__ import annotations
@@ -123,8 +124,11 @@ def _caller_org_id() -> str:
     return str(getattr(context, "org_id", "") or "").strip()
 
 
-def _is_platform_admin() -> bool:
-    return bool(docs_access._identity()[1])
+async def _require_password_access(organization_ids: list[str]) -> None:
+    """Password values follow the same access as revealing them: the Passwords grant in every organization."""
+    for org_id in organization_ids:
+        if not docs_access.type_allowed(await docs_access.allowed_types(org_id), "passwords"):
+            raise UserError("Your access does not include passwords for every selected organization")
 
 
 def _organization_field(organization: Any, field: str, default: Any = None) -> Any:
@@ -840,12 +844,12 @@ async def docs_export_start(organization_ids: list[str], kinds: list[str] | None
     retention = normalize_retention_days(retention_days)
     org_ids = normalize_organization_ids(organization_ids)
     selected = normalize_kinds(kinds)
-    if include_passwords and not _is_platform_admin():
-        raise UserError("Only platform administrators can include password values in an export")
     if include_passwords and "passwords" not in selected:
         raise UserError("Include the passwords kind to export password values")
     names = await _authorized_organizations(org_ids)
     plan = await build_plan(org_ids, selected, names)
+    if include_passwords:
+        await _require_password_access([org["id"] for org in plan])
     include_restricted = await docs_access.caller_is_docs_admin()
     requester_org = _caller_org_id()
     if not requester_org:
@@ -975,7 +979,7 @@ async def docs_export_list(limit: int = 50) -> dict[str, Any]:
             await _purge(str(row.id), data)
             continue
         exports.append(public_export(str(row.id), await _reconcile(str(row.id), data)))
-    return {"exports": exports, "kinds": list(KIND_ORDER), "can_include_passwords": _is_platform_admin(), **_retention_options()}
+    return {"exports": exports, "kinds": list(KIND_ORDER), "can_include_passwords": True, **_retention_options()}
 
 
 async def _viewable_export(export_id: str) -> dict[str, Any]:
@@ -994,8 +998,8 @@ async def _signed_download(export_id: str, data: dict[str, Any]) -> str:
 @workflow(name="docs_export_download", description="Return a short-lived download link for a completed organization export.", category="Bifrost Docs")
 async def docs_export_download(export_id: str) -> dict[str, Any]:
     data = await _viewable_export(export_id)
-    if data.get("include_passwords") and not _is_platform_admin():
-        raise UserError("Only platform administrators can download exports that contain password values")
+    if data.get("include_passwords"):
+        await _require_password_access(list(data.get("organization_ids") or []))
     if is_expired(data):
         raise UserError("This export has expired. Start a new one.")
     if data.get("status") != "completed" or not data.get("file_path"):
@@ -1023,8 +1027,8 @@ async def _resume(export_id: str, data: dict[str, Any]) -> dict[str, Any]:
 @workflow(name="docs_export_resume", description="Resume a failed organization export from its last checkpoint.", category="Bifrost Docs")
 async def docs_export_resume(export_id: str) -> dict[str, Any]:
     data = await _viewable_export(export_id)
-    if data.get("include_passwords") and not _is_platform_admin():
-        raise UserError("Only platform administrators can resume exports that contain password values")
+    if data.get("include_passwords"):
+        await _require_password_access(list(data.get("organization_ids") or []))
     return await _resume(export_id, data)
 
 

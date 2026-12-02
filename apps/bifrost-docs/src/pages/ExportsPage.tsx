@@ -83,6 +83,9 @@ function statusTone(status: string): "neutral" | "success" | "warning" | "danger
 }
 const statusLabel = (status: string) => ({ queued: "Queued", running: "Exporting records", assembling: "Building zip", completed: "Ready", failed: "Failed", cancelled: "Cancelled" } as Record<string, string>)[status] ?? status;
 
+/** One warning for every export, whoever starts it. */
+export const EXPORT_WARNING = "The zip contains your documentation in readable form. Anyone who gets the file can read it, so store it securely and delete your copy when you no longer need it. Bifrost deletes its copy when the download expires.";
+
 export function ExportsPage() {
   const { organizations, organizationId, loading: organizationsLoading, mode } = useDocsOrganizations();
   const start = useWorkflowMutation<ExportJob>(exportWorkflowRefs.start);
@@ -102,6 +105,7 @@ export function ExportsPage() {
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<ExportJob | null>(null);
+  const [confirmStart, setConfirmStart] = useState(false);
   const fixed = mode.kind === "fixed" || organizations.length === 1;
   const names = new Map(organizations.map((organization) => [organization.id, organization.name]));
 
@@ -136,6 +140,7 @@ export function ExportsPage() {
   }
 
   async function startExport() {
+    setConfirmStart(false);
     setError(""); setNotice(""); setBusy("start");
     try {
       await start.mutate({ organization_ids: organizationIds, kinds, include_passwords: includePasswords && canIncludePasswords, retention_days: Number(retentionDays) });
@@ -197,14 +202,13 @@ export function ExportsPage() {
           <legend className="mb-2 text-sm font-semibold">Include</legend>
           {ALL_KINDS.map((kind) => <BfCheckbox key={kind} checked={kinds.includes(kind)} onChange={(checked) => toggleKind(kind, checked)}>{EXPORT_KIND_LABELS[kind]}</BfCheckbox>)}
         </fieldset>
-        <p className="text-sm text-muted-foreground">Password values are excluded. Records you cannot see in Docs are not exported. Attachments over 10 MB, or beyond 50 MB per export, are listed in attachments.csv without their files.</p>
+        <p className="text-sm text-muted-foreground">{includePasswords && canIncludePasswords ? "Password values are included." : "Password values are excluded."} Records you cannot see in Docs are not exported. Attachments over 10 MB, or beyond 50 MB per export, are listed in attachments.csv without their files.</p>
         {canIncludePasswords && kinds.includes("passwords") && <div className="grid gap-2">
-          <BfSwitch checked={includePasswords} onChange={setIncludePasswords} label="Include password values" description="Platform administrators only. Decrypted values, notes, and one-time password seeds are written to passwords.csv and the export is audited." />
-          {includePasswords && <BfAlert tone="warning" title="This export will contain secrets">Store the downloaded zip securely. It is deleted here automatically when it expires, or delete it yourself once you have it.</BfAlert>}
+          <BfSwitch checked={includePasswords} onChange={setIncludePasswords} label="Include password values" description="Decrypted values, notes, and one-time password seeds are written to passwords.csv. Requires access to passwords in every selected organization." />
         </div>}
         <BfSelect label="Keep download for" value={retentionDays} onValueChange={setRetentionDays} options={RETENTION_OPTIONS} className="max-w-xs"
           hint="After this the zip is deleted and its download link stops working." />
-        <div><BfButton icon={<Play size={15} />} disabled={busy === "start" || !organizationIds.length || !kinds.length} onClick={() => void startExport()}>{busy === "start" ? "Starting export…" : "Start export"}</BfButton></div>
+        <div><BfButton icon={<Play size={15} />} disabled={busy === "start" || !organizationIds.length || !kinds.length} onClick={() => setConfirmStart(true)}>{busy === "start" ? "Starting export…" : "Start export"}</BfButton></div>
       </section>
       {notice && <BfAlert tone="success" title="Export started">{notice}</BfAlert>}
       {error && <BfAlert tone="danger" title="Export action failed">{error}</BfAlert>}
@@ -214,6 +218,14 @@ export function ExportsPage() {
         emptyState={{ title: "No exports yet", description: "Start an export above. Completed zips stay here until they expire or you delete them." }}
       />
     </div>
+    <BfDialog open={confirmStart} onOpenChange={setConfirmStart} title="Start this export?"
+      description="Every export and download is recorded in the audit trail."
+      footer={<><BfButton variant="secondary" onClick={() => setConfirmStart(false)}>Cancel</BfButton><BfButton icon={<Play size={15} />} disabled={busy === "start"} onClick={() => void startExport()}>Start export</BfButton></>}>
+      <BfAlert tone="warning" title="Exported data leaves Bifrost's access controls">
+        <p data-testid="export-warning">{EXPORT_WARNING}</p>
+        {includePasswords && canIncludePasswords && <p className="mt-2"><strong>This export includes password values, notes and one-time password seeds unencrypted.</strong></p>}
+      </BfAlert>
+    </BfDialog>
     <BfDialog open={Boolean(confirmDelete)} onOpenChange={(open) => { if (!open) setConfirmDelete(null); }} title={confirmDelete && ACTIVE.has(confirmDelete.status) ? "Cancel this export?" : "Delete this export?"}
       description="The export and its stored zip are removed. The audit trail keeps a record."
       footer={<><BfButton variant="secondary" onClick={() => setConfirmDelete(null)}>Keep export</BfButton><BfButton variant="danger" disabled={Boolean(busy)} onClick={() => confirmDelete && void act(confirmDelete, "delete")}>Delete export</BfButton></>}>

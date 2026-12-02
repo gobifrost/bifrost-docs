@@ -29,9 +29,11 @@ syncing until you cut over.
 - **Search and an agent.** Catalog search works across record types. The **Bifrost
   Documentation Agent** answers from an index of published, unrestricted documents only, and
   writes drafts that a provider Docs Administrator publishes.
-- **Exports and runbooks.** Exports are per-organization zips of CSVs, document HTML and
-  attachments. Runbooks are a single printable HTML file. Both are generated in the
-  background and expire after 1–14 days.
+- **Exports and runbooks.** Docs Administrators, including customer administrators for
+  their own organization, can export a zip of CSVs, document HTML and attachments.
+  Password values can be included by anyone who can see them. Everyone sees the same
+  warning before an export starts. Runbooks are a single printable HTML file without
+  password values. Both are generated in the background and expire after 1–14 days.
 - **Access control and audit.** Per-organization and per-user record-type grants, modelled on
   IT Glue's asset-type permissions. Reveals, edits, exports and access changes go to the
   audit trail.
