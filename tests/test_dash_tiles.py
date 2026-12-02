@@ -43,7 +43,7 @@ def test_put_replaces_one_tile_per_source_and_remove_deletes_it(monkeypatch):
     assert list(store.rows["docs-dash-tiles"]) == [other]
 
 
-def test_workflow_requires_docs_admin(monkeypatch):
+def test_workflow_requires_provider_docs_admin(monkeypatch):
     store = FakeTables({"docs-dash-tiles": {}})
     monkeypatch.setattr(dash_tiles, "tables", store)
 
@@ -56,4 +56,12 @@ def test_workflow_requires_docs_admin(monkeypatch):
     async def admin():
         return True
     monkeypatch.setattr(docs_access, "caller_is_docs_admin", admin)
+    # A customer-org Docs Administrator must not write tiles (any org's home page).
+    monkeypatch.setattr(docs_access, "caller_is_provider", lambda ctx=None: False)
+    with pytest.raises(UserError):
+        asyncio.run(dash.docs_dash_tile_put("org-a", "halo.tickets", "Tickets"))
+    with pytest.raises(UserError):
+        asyncio.run(dash.docs_dash_tile_remove("org-a", "halo.tickets"))
+
+    monkeypatch.setattr(docs_access, "caller_is_provider", lambda ctx=None: True)
     assert asyncio.run(dash.docs_dash_tile_put("org-a", "halo.tickets", "Tickets"))["id"] in store.rows["docs-dash-tiles"]

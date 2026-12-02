@@ -55,7 +55,7 @@ def test_update_preserves_itglue_provenance_and_refreshes_the_tenant_index(monke
                 return SimpleNamespace(id="doc-1", data=dict(document))
             if (table, row_id) == (document_mutations.FOLDERS_TABLE, "new-folder"):
                 assert kwargs == {"scope": "customer-a"}
-                return SimpleNamespace(id="new-folder", data={"organization_id": "customer-a"})
+                return SimpleNamespace(id="new-folder", data={"organization_id": "customer-a", "restricted": False})
             raise AssertionError((table, row_id))
 
         async def update(self, table, row_id, data, **kwargs):
@@ -452,6 +452,7 @@ def test_bulk_archive_archives_native_and_imported_rows_and_restores_them(monkey
             "source_system": "bifrost",
             "source_id": "native-document",
             "status": "published",
+            "published_at": "2026-11-01T00:00:00Z",
             "archived": False,
             "restricted": False,
         },
@@ -532,6 +533,30 @@ def test_bulk_archive_archives_native_and_imported_rows_and_restores_them(monkey
     assert [audit["event_type"] for audit in audits] == ["document.restored", "document.restored"]
 
 
+def test_bulk_restore_returns_an_unpublished_native_draft_as_a_draft(monkeypatch) -> None:
+    rows = {"draft": {"organization_id": "customer-a", "source_system": "bifrost", "source_id": "draft", "status": "archived", "archived": True, "restricted": False}}
+
+    class Tables:
+        async def get(self, table, row_id, **kwargs):
+            data = rows.get(row_id)
+            return SimpleNamespace(id=row_id, data=dict(data)) if data else None
+
+        async def update(self, table, row_id, data, **kwargs):
+            rows[row_id].update(data)
+
+        async def insert(self, table, data, **kwargs):
+            return None
+
+    async def sync(org_id, document_id):
+        return None
+
+    _set_context(monkeypatch, org_id="customer-a")
+    monkeypatch.setattr(document_mutations, "tables", Tables())
+    monkeypatch.setattr(document_mutations, "sync_document_index", sync)
+    asyncio.run(document_mutations.docs_bulk_archive_documents(["draft"], archived=False))
+    assert rows["draft"]["status"] == "draft" and rows["draft"]["archived"] is False
+
+
 def test_bulk_archive_rejects_another_tenant_before_archiving_any_selection(monkeypatch) -> None:
     rows = {
         "native-document": {
@@ -577,7 +602,7 @@ def test_folder_only_update_preserves_large_imported_content_and_provenance(monk
 
     class Tables:
         async def get(self, table, row_id, **kwargs):
-            data = original if table == document_mutations.DOCUMENTS_TABLE else {"organization_id": "customer-a"}
+            data = original if table == document_mutations.DOCUMENTS_TABLE else {"organization_id": "customer-a", "restricted": False}
             return SimpleNamespace(id=row_id, data=data)
 
         async def update(self, table, row_id, data, **kwargs):
@@ -629,3 +654,17 @@ def test_editor_may_still_change_an_unrestricted_document(monkeypatch) -> None:
     asyncio.run(allowed())
     with pytest.raises(docs_access.UserError):
         asyncio.run(docs_access.require_unrestricted_or_admin({}))
+
+
+def test_customer_without_the_documents_grant_cannot_reach_documents(monkeypatch, docs_grants) -> None:
+    docs_grants.type_keys = ["passwords"]
+
+    class Tables:
+        async def get(self, table, row_id, **kwargs):
+            return SimpleNamespace(id=row_id, data={"organization_id": "customer-a", "restricted": False, "source_system": "itglue"})
+
+    _set_context(monkeypatch, org_id="customer-a")
+    monkeypatch.setattr(document_mutations, "tables", Tables())
+    monkeypatch.setattr(docs_access, "context", document_mutations.context)
+    with pytest.raises(document_mutations.UserError, match="kind of record"):
+        asyncio.run(document_mutations._get_document("doc-1"))

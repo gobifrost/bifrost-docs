@@ -24,6 +24,7 @@ from functions.migration import (
     _get_run, _hydrate_resource, _included_of_type, _now, _require_migration_operator,
     _update_run,
 )
+from modules import docs_access
 from modules.itglue_api import ITGlueClient, ITGlueError, _reject_unexpected_html, attributes, scrub_secrets
 from modules.managed_files import complete_signed_upload
 from modules.migration_core import RESOURCE_SPECS, attr, safe_file_name, stable_id
@@ -45,8 +46,7 @@ EXPORT_WAIT_SECONDS = 7200
 
 def require_operator() -> None:
     """Retain the same provider/platform boundary as the migration controls."""
-    if not (getattr(context, "is_platform_admin", False)
-            or getattr(getattr(context, "organization", None), "is_provider", False)):
+    if not docs_access.caller_is_provider(context):
         raise UserError("Export recovery requires a provider or platform administrator")
 
 

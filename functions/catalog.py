@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 from bifrost import UserError, context, organizations, tables, tool, workflow
 
+from modules import docs_access
 from modules.docs_access import allowed_types, caller_is_docs_admin, is_unrestricted, type_allowed
 
 
@@ -18,11 +19,7 @@ def _caller_org_id() -> str | None:
 
 
 def _is_provider() -> bool:
-    organization = getattr(context, "organization", None)
-    return bool(
-        getattr(context, "is_platform_admin", False)
-        or getattr(organization, "is_provider", False)
-    )
+    return docs_access.caller_is_provider(context)
 
 
 def _row_data(row: Any) -> dict[str, Any]:

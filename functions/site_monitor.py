@@ -254,6 +254,14 @@ async def _put_tile(organization_id: str, checks: list[dict[str, Any]], at: date
 async def docs_site_checks_run(organization_id: str | None = None, force_registration: bool = False) -> dict[str, Any]:
     at = sc.now()
     org_filter = str(organization_id or "").strip() or None
+    if not docs_access.caller_is_provider():
+        # Customer-org callers (the workflow role list admits customer Docs
+        # Administrators) may only refresh their own organization.
+        await docs_access.require_docs_admin("Running site checks")
+        own = str(getattr(context, "org_id", "") or "").strip()
+        if not own or (org_filter and org_filter != own):
+            raise UserError("Site checks for another organization are restricted to provider administrators")
+        org_filter = own
     targets: list[tuple[str, str, dict[str, Any]]] = []
     for type_key, table in TARGETS.items():
         for row_id, data in await _all(table, {"organization_id": org_filter} if org_filter else None):

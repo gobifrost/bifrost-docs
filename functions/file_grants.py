@@ -6,6 +6,7 @@ from typing import Any
 
 from bifrost import UserError, context, tables, workflow
 
+from modules import docs_access
 from modules.migration_core import stable_id
 
 
@@ -23,11 +24,7 @@ def _data(row: Any) -> dict[str, Any]:
 
 
 def _may_cross_org() -> bool:
-    organization = getattr(context, "organization", None)
-    return bool(
-        getattr(context, "is_platform_admin", False)
-        or getattr(organization, "is_provider", False)
-    )
+    return docs_access.caller_is_provider(context)
 
 
 @workflow(

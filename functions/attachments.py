@@ -8,6 +8,7 @@ from typing import Any
 
 from bifrost import UserError, context, files, tables, workflow
 
+from modules import docs_access
 from modules.docs_access import require_docs_admin, require_editor, require_unrestricted_or_admin
 from modules.migration_core import safe_file_name
 
@@ -48,11 +49,7 @@ def _caller_org_id() -> str:
 
 
 def _may_cross_org() -> bool:
-    organization = getattr(context, "organization", None)
-    return bool(
-        getattr(context, "is_platform_admin", False)
-        or getattr(organization, "is_provider", False)
-    )
+    return docs_access.caller_is_provider(context)
 
 
 def _require_target_org(organization_id: Any) -> str:
@@ -70,6 +67,11 @@ def _attachment_location(restricted: bool) -> str:
 
 def _content_location(restricted: bool) -> str:
     return "docs-restricted-content" if restricted else "docs-content"
+
+
+def _grant_type(parent_type: str) -> str:
+    """Attachment parent types use ``flexible_assets``; type grants use ``flexible-assets``."""
+    return "flexible-assets" if parent_type in {"flexible_assets", "flexible-assets"} else parent_type
 
 
 def _parent_table(parent_type: Any) -> tuple[str, str]:
@@ -207,7 +209,8 @@ async def docs_register_attachment(
     )
     safe_content_type = _validate_content_type(content_type)
     safe_size = _validate_size(size_bytes)
-    restricted = bool(parent_data.get("restricted"))
+    restricted = not docs_access.is_unrestricted(parent_data)
+    await docs_access.require_type(organization_id, _grant_type(normalized_parent_type), str(parent_data.get("flexible_asset_type_id") or "") or None)
     await require_editor("Adding an attachment")
     if restricted:
         await require_docs_admin("Attaching files to a restricted record")
@@ -270,11 +273,16 @@ async def docs_delete_attachment(attachment_id: str) -> dict[str, Any]:
         raise UserError("Attachment not found")
     data = _data(attachment)
     organization_id = _require_target_org(data.get("organization_id"))
+    parent_type = str(data.get("parent_type") or "")
+    if parent_type and _grant_type(parent_type) != "flexible-assets":
+        # Custom-asset parents need the asset type ID, which the attachment row
+        # does not carry; their write path is already editor + org scoped.
+        await docs_access.require_type(organization_id, parent_type)
     await require_editor("Deleting an attachment")
     await require_unrestricted_or_admin(data, "This attachment")
     location = str(data.get("storage_location") or "").strip()
     file_kind = str(data.get("file_kind") or "").strip()
-    restricted = bool(data.get("restricted"))
+    restricted = not docs_access.is_unrestricted(data)
     if file_kind == "attachment":
         expected_location = _attachment_location(restricted)
         if location not in _ATTACHMENT_LOCATIONS:

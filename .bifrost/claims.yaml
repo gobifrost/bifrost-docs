@@ -47,3 +47,51 @@ claims:
               - row: principal_id
               - user: user_id
       select: type_key
+  b4c1e7d2-3a5f-4e8b-9c6d-2f1a0e9b8c71:
+    id: b4c1e7d2-3a5f-4e8b-9c6d-2f1a0e9b8c71
+    name: docs_type_itglue_file_paths
+    description: Imported-file prefixes for the record types the caller is granted in their organization.
+    type: list
+    query:
+      table: docs-type-grants
+      where:
+        and:
+        - eq:
+          - row: organization_id
+          - user: organization_id
+        - or:
+          - eq:
+            - row: principal_kind
+            - organization
+          - and:
+            - eq:
+              - row: principal_kind
+              - user
+            - eq:
+              - row: principal_id
+              - user: user_id
+      select: itglue_path_prefix
+  c5d2f8e3-4b6a-4f9c-8d7e-3a2b1f0c9d82:
+    id: c5d2f8e3-4b6a-4f9c-8d7e-3a2b1f0c9d82
+    name: docs_type_bifrost_file_paths
+    description: Native-file prefixes for the record types the caller is granted in their organization.
+    type: list
+    query:
+      table: docs-type-grants
+      where:
+        and:
+        - eq:
+          - row: organization_id
+          - user: organization_id
+        - or:
+          - eq:
+            - row: principal_kind
+            - organization
+          - and:
+            - eq:
+              - row: principal_kind
+              - user
+            - eq:
+              - row: principal_id
+              - user: user_id
+      select: bifrost_path_prefix

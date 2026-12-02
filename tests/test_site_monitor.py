@@ -312,3 +312,24 @@ def test_no_hostname_and_no_pem_stays_unknown_but_uses_recorded_date(env):
     asyncio.run(sm.docs_site_checks_run())
     row = env.tables.rows["docs-site-checks"]["c-3"]
     assert row["host"] is None and row["status"] == "ok" and row["summary"] == "Healthy"
+
+
+def test_customer_admin_runs_only_their_own_organization(env, monkeypatch):
+    env.tables.rows["docs-domains"]["d-other"] = {"organization_id": "org-b", "name": "other.example", "restricted": False}
+    _caller(monkeypatch, org="org-b", provider=False)
+    monkeypatch.setattr(sm, "context", docs_access.context)
+
+    async def admin():
+        return True
+    monkeypatch.setattr(docs_access, "caller_is_docs_admin", admin)
+    with pytest.raises(sm.UserError):
+        asyncio.run(sm.docs_site_checks_run("org-a"))
+    result = asyncio.run(sm.docs_site_checks_run())
+    assert result["checked"] == 1
+    assert set(env.tables.rows["docs-site-checks"]) >= {"d-other"} and "d-1" not in env.tables.rows["docs-site-checks"]
+
+    async def not_admin():
+        return False
+    monkeypatch.setattr(docs_access, "caller_is_docs_admin", not_admin)
+    with pytest.raises(sm.UserError):
+        asyncio.run(sm.docs_site_checks_run())

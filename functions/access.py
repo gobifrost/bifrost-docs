@@ -12,7 +12,7 @@ from typing import Any
 
 from bifrost import UserError, context, organizations, tables, users, workflow
 
-from modules.docs_access import ALL_ASSETS, CORE_TYPES, DEFAULT_CUSTOMER_TYPES, GRANTS_TABLE, allowed_types, caller_is_provider, require_docs_admin
+from modules.docs_access import ALL_ASSETS, CORE_TYPES, DEFAULT_CUSTOMER_TYPES, GRANTS_TABLE, allowed_types, caller_is_provider, grant_file_prefixes, require_docs_admin
 from modules.migration_core import stable_id
 
 PRINCIPAL_KINDS = {"organization", "user"}
@@ -90,7 +90,8 @@ async def docs_set_access(organization_id: str, principal_kind: str, principal_i
     if invalid:
         raise UserError(f"Unknown record types: {', '.join(invalid)}")
     existing = [row for row in await _grant_rows(target) if _field(row.data, "principal_kind") == kind and str(_field(row.data, "principal_id")) == principal]
-    keep = {str(_field(row.data, "type_key")) for row in existing}
+    keep = {str(_field(row.data, "type_key")) for row in existing
+            if _field(row.data, "itglue_path_prefix") == grant_file_prefixes(target, str(_field(row.data, "type_key")))["itglue_path_prefix"]}
     for row in existing:
         if str(_field(row.data, "type_key")) not in keys:
             await tables.delete_document(GRANTS_TABLE, str(row.id), scope=target)
@@ -100,6 +101,7 @@ async def docs_set_access(organization_id: str, principal_kind: str, principal_i
             continue
         await tables.upsert(GRANTS_TABLE, stable_id(target, "type-grant", f"{kind}:{principal}:{key}"), {
             "organization_id": target, "principal_kind": kind, "principal_id": principal, "principal_label": label, "type_key": key,
+            **grant_file_prefixes(target, key),
         })
     return {"organization_id": target, "principal_kind": kind, "principal_id": principal, "type_keys": keys}
 
@@ -118,3 +120,21 @@ async def docs_seed_access_defaults(dry_run: bool = False) -> dict[str, Any]:
         if not dry_run:
             await docs_set_access(org_id, "organization", org_id, list(DEFAULT_CUSTOMER_TYPES), "Everyone")
     return {"seeded": len(seeded), "dry_run": dry_run, "default_types": list(DEFAULT_CUSTOMER_TYPES)}
+
+
+@workflow(name="docs_backfill_grant_file_prefixes", description="Add the per-type managed-file prefixes to existing record-type grants.", category="Bifrost Docs")
+async def docs_backfill_grant_file_prefixes(dry_run: bool = False) -> dict[str, Any]:
+    """Grants written before file prefixes existed unlock no customer files until backfilled."""
+    await _require_access_admin()
+    updated = 0
+    organization_ids = {str(_field(org, "id") or "") for org in await organizations.list() or []}
+    for org_id in sorted(organization_ids - {""}):
+        for row in await _grant_rows(org_id):
+            data = row.data if isinstance(row.data, dict) else {}
+            wanted = grant_file_prefixes(org_id, str(data.get("type_key") or ""))
+            if all(data.get(key) == value for key, value in wanted.items()):
+                continue
+            updated += 1
+            if not dry_run:
+                await tables.upsert(GRANTS_TABLE, str(row.id), {**data, **wanted})
+    return {"updated": updated, "dry_run": dry_run}

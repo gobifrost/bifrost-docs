@@ -25,10 +25,14 @@ def _identity() -> tuple[str, bool]:
     When the runtime records an original user, it is authoritative: a Run As
     identity must not lend its own roles or platform status to the caller.
     """
-    original = getattr(context, "original_user_id", None)
+    return _identity_of(context)
+
+
+def _identity_of(ctx: Any) -> tuple[str, bool]:
+    original = getattr(ctx, "original_user_id", None)
     if original:
-        return str(original), bool(getattr(context, "original_user_is_platform_admin", False))
-    return str(getattr(context, "user_id", "") or ""), bool(getattr(context, "is_platform_admin", False))
+        return str(original), bool(getattr(ctx, "original_user_is_platform_admin", False))
+    return str(getattr(ctx, "user_id", "") or ""), bool(getattr(ctx, "is_platform_admin", False))
 
 
 def _field(item: Any, name: str) -> Any:
@@ -107,10 +111,44 @@ ALL_ASSETS = "flexible-assets:*"
 DEFAULT_CUSTOMER_TYPES = ("documents", "configurations", "locations")
 
 
-def caller_is_provider() -> bool:
-    _, platform_admin = _identity()
-    organization = getattr(context, "organization", None)
+# Managed files live at ``<org>/<itglue|bifrost>/<record type>/...``. Each type
+# grant row carries the two prefixes its type unlocks, which the
+# ``docs_type_*_file_paths`` claims hand to the file policies.
+_FILE_SEGMENTS = {"ssl-certificates": "ssl_certificates"}
+
+
+def grant_file_segment(type_key: str) -> str:
+    """Storage path segment for a granted type; every custom-asset grant maps to ``flexible_assets``."""
+    if type_key == ALL_ASSETS or type_key not in CORE_TYPES:
+        return "flexible_assets"
+    return _FILE_SEGMENTS.get(type_key, type_key)
+
+
+def grant_file_prefixes(organization_id: str, type_key: str) -> dict[str, str]:
+    segment = grant_file_segment(type_key)
+    return {"itglue_path_prefix": f"{organization_id}/itglue/{segment}", "bifrost_path_prefix": f"{organization_id}/bifrost/{segment}"}
+
+
+def caller_is_provider(ctx: Any = None) -> bool:
+    """Provider-org member or (original-caller) platform administrator.
+
+    ``ctx`` lets a workflow module pass its own imported ``context``.
+    """
+    _, platform_admin = _identity() if ctx is None else _identity_of(ctx)
+    ctx = context if ctx is None else ctx
+    organization = getattr(ctx, "organization", None)
     return platform_admin or bool(getattr(organization, "is_provider", False))
+
+
+async def require_provider_admin(action: str = "This action", ctx: Any = None) -> None:
+    """Docs Administrator in the provider org (or a platform administrator).
+
+    Roles are not org-scoped: a customer-org user can hold Docs Administrator,
+    so cross-organization operations need this provider check as well.
+    """
+    await require_docs_admin(action)
+    if not caller_is_provider(ctx):
+        raise UserError(f"{action} is restricted to provider or platform administrators")
 
 
 async def allowed_types(organization_id: str) -> set[str] | None:

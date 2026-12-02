@@ -8,6 +8,7 @@ from typing import Any
 
 from bifrost import UserError, context, tables, users, workflow
 
+from modules import docs_access
 from modules.itglue_api import attributes, scrub_secrets
 from modules.migration_core import (
     attr,
@@ -34,8 +35,7 @@ _PAGE = 200
 
 
 def _require_operator() -> None:
-    organization = getattr(context, "organization", None)
-    if not (getattr(context, "is_platform_admin", False) or getattr(organization, "is_provider", False)):
+    if not docs_access.caller_is_provider(context):
         raise UserError("Maintenance is restricted to provider or platform administrators")
 
 

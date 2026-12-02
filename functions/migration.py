@@ -14,6 +14,7 @@ from urllib.parse import urljoin, urlparse
 
 from bifrost import UserError, context, files, integrations, organizations, tables, tool, workflow, workflows
 
+from modules import docs_access
 from modules.docs_secrets import encrypt_with, initialize_keyring, load_keyring
 from modules.itglue_api import ITGlueClient, ITGlueError, attributes, resource_id, scrub_secrets
 from modules.managed_files import complete_signed_upload
@@ -96,11 +97,7 @@ def _value(row: Any, *names: str, default: Any = None) -> Any:
 
 def _require_migration_operator() -> None:
     """Keep global IT Glue mapping and run state out of customer-org tools."""
-    organization = getattr(context, "organization", None)
-    if not (
-        getattr(context, "is_platform_admin", False)
-        or getattr(organization, "is_provider", False)
-    ):
+    if not docs_access.caller_is_provider(context):
         raise UserError("Migration tools are restricted to provider or platform administrators")
 
 

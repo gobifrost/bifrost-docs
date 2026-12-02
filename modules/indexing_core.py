@@ -163,7 +163,8 @@ def project_document(
     row_org = str(data.get("organization_id") or "").strip()
     if not target_org or row_org != target_org:
         return IndexDecision(None, "organization_mismatch")
-    if _is_truthy(data.get("restricted")):
+    # Matches the table policies: only an explicit ``restricted: false`` is open.
+    if data.get("restricted") is not False:
         return IndexDecision(None, "restricted")
     if _is_truthy(data.get("archived")):
         return IndexDecision(None, "archived")

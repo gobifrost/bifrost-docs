@@ -263,6 +263,17 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
     timeout_seconds: 600
+  f0472d84-192b-51f1-90d2-75181d6e79f4:
+    id: f0472d84-192b-51f1-90d2-75181d6e79f4
+    name: docs_backfill_grant_file_prefixes
+    path: functions/access.py
+    function_name: docs_backfill_grant_file_prefixes
+    type: workflow
+    description: "Add the per-type managed-file prefixes to existing record-type grants."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 600
   cf73f8a1-07a4-4b34-9615-bb9134b78227:
     id: cf73f8a1-07a4-4b34-9615-bb9134b78227
     name: docs_create_draft

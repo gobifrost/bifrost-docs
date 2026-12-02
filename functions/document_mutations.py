@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from bifrost import UserError, context, files, tables, workflow
+from modules import docs_access
 from modules.docs_access import caller_is_docs_admin, is_unrestricted, require_editor, require_unrestricted_or_admin
 
 from functions.attachments import validate_owned_attachment_storage_path
@@ -52,11 +53,7 @@ def _caller_org_id() -> str:
 
 
 def _may_cross_org() -> bool:
-    organization = getattr(context, "organization", None)
-    return bool(
-        getattr(context, "is_platform_admin", False)
-        or getattr(organization, "is_provider", False)
-    )
+    return docs_access.caller_is_provider(context)
 
 
 def _require_document_id(document_id: str) -> str:
@@ -107,7 +104,9 @@ async def _get_document(document_id: str) -> tuple[str, dict[str, Any], str]:
     if row is None:
         raise UserError("Document not found")
     data = _data(row)
-    return doc_id, data, _require_document_org(data)
+    organization_id = _require_document_org(data)
+    await docs_access.require_type(organization_id, "documents")
+    return doc_id, data, organization_id
 
 
 async def _validate_folder(organization_id: str, folder_id: str | None) -> tuple[str | None, bool]:
@@ -119,7 +118,7 @@ async def _validate_folder(organization_id: str, folder_id: str | None) -> tuple
         raise UserError("Document folder not found")
     if str(_data(row).get("organization_id") or "") != organization_id:
         raise UserError("Document folder belongs to another organization")
-    return normalized, bool(_data(row).get("restricted"))
+    return normalized, not is_unrestricted(_data(row))
 
 
 async def _write_audit(
@@ -351,7 +350,10 @@ async def docs_bulk_archive_documents(document_ids: list[str], archived: bool = 
             continue
         values: dict[str, Any] = {"archived": target}
         if native:
-            values.update(status="archived" if target else "published", source_updated_at=_now())
+            # Restoring never publishes: only a document that was published before
+            # it was archived returns as published; drafts come back as drafts.
+            restored = "published" if data.get("published_at") else "draft"
+            values.update(status="archived" if target else restored, source_updated_at=_now())
         await tables.update(DOCUMENTS_TABLE, document_id, values, scope=organization_id)
         try:
             # Archiving removes the knowledge entry; restoring adds it back.

@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlparse
 from bifrost import UserError, context, tables, tool
 
 from functions.indexing import sync_document_index
+from modules import docs_access
 from modules.docs_access import caller_is_docs_admin, require_docs_admin, require_editor, require_unrestricted_or_admin
 from modules.indexing_core import contains_secret_like_text
 
@@ -55,11 +56,7 @@ def _caller_org_id() -> str:
 
 
 def _is_provider_or_platform() -> bool:
-    organization = getattr(context, "organization", None)
-    return bool(
-        getattr(context, "is_platform_admin", False)
-        or getattr(organization, "is_provider", False)
-    )
+    return docs_access.caller_is_provider(context)
 
 
 def _require_author_target(organization_id: str) -> str:
@@ -136,6 +133,7 @@ async def _get_native_draft(document_id: str) -> tuple[str, dict[str, Any]]:
     if not org_id:
         raise UserError("Document is missing its organization")
     _require_author_target(org_id)
+    await docs_access.require_type(org_id, "documents")
     await require_editor("Changing a draft")
     await require_unrestricted_or_admin(data, "This draft")
     return doc_id, data
@@ -151,7 +149,7 @@ async def _validate_document_folder(organization_id: str, folder_id: str | None)
         raise UserError("Document folder not found")
     if str(_data(row).get("organization_id") or "") != organization_id:
         raise UserError("Document folder belongs to another organization")
-    return normalized, bool(_data(row).get("restricted"))
+    return normalized, not docs_access.is_unrestricted(_data(row))
 
 
 async def _write_audit(
@@ -186,6 +184,7 @@ async def docs_create_draft(
 ) -> dict[str, str]:
     """Create a native organization-scoped draft; it is never globally visible."""
     target_org = _require_author_target(organization_id)
+    await docs_access.require_type(target_org, "documents")
     await require_editor("Creating a draft")
     safe_title, safe_content, safe_refs = _validate_document_input(title, content, source_refs)
     safe_folder_id, folder_restricted = await _validate_document_folder(target_org, folder_id)
@@ -333,6 +332,7 @@ async def docs_archive_native(document_id: str) -> dict[str, str]:
     if str(existing.get("source_system") or "").casefold() != SOURCE_SYSTEM:
         raise UserError("Only Bifrost-authored documents can be archived by native authoring tools")
     org_id = _require_author_target(str(existing.get("organization_id") or ""))
+    await docs_access.require_type(org_id, "documents")
     await require_editor("Archiving a document")
     await require_unrestricted_or_admin(existing, "This document")
     await tables.update(

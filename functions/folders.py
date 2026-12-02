@@ -7,6 +7,7 @@ from typing import Any
 
 from bifrost import UserError, context, tables, workflow
 
+from modules import docs_access
 from modules.docs_access import caller_is_docs_admin, is_unrestricted, require_editor, require_unrestricted_or_admin
 
 
@@ -39,11 +40,7 @@ def _normalize_id(value: Any, name: str, *, required: bool = False) -> str | Non
 
 
 def _may_cross_organization() -> bool:
-    organization = getattr(context, "organization", None)
-    return bool(
-        getattr(context, "is_platform_admin", False)
-        or getattr(organization, "is_provider", False)
-    )
+    return docs_access.caller_is_provider(context)
 
 
 def _require_folder_organization(data: dict[str, Any]) -> str:
@@ -60,7 +57,9 @@ async def _get_folder(folder_id: str) -> tuple[str, dict[str, Any], str]:
     if row is None:
         raise UserError("Document folder not found")
     data = _data(row)
-    return normalized_id, data, _require_folder_organization(data)
+    organization_id = _require_folder_organization(data)
+    await docs_access.require_type(organization_id, "documents")
+    return normalized_id, data, organization_id
 
 
 async def _visible_organization_folders(organization_id: str) -> dict[str, dict[str, Any]]:
@@ -167,7 +166,7 @@ async def docs_move_document_folder(folder_id: str, parent_id: str | None = None
         _, parent, parent_organization_id = await _get_folder(normalized_parent_id)
         if parent_organization_id != organization_id:
             raise UserError("Document folder parent belongs to another organization")
-        target_is_restricted = bool(parent.get("restricted"))
+        target_is_restricted = not is_unrestricted(parent)
 
     folders = await _visible_organization_folders(organization_id)
     folders[normalized_folder_id] = folder
