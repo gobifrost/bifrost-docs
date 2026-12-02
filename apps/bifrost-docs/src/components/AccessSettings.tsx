@@ -17,7 +17,7 @@ const CORE = [{ key: "documents", label: "Documents" }, { key: "passwords", labe
 const ALL_ASSETS = "flexible-assets:*";
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
-function TypePicker({ value, onChange, assetTypes }: { value: Set<string>; onChange: (next: Set<string>) => void; assetTypes: Array<{ id: string; name: string }> }) {
+export function TypePicker({ value, onChange, assetTypes }: { value: Set<string>; onChange: (next: Set<string>) => void; assetTypes: Array<{ id: string; name: string }> }) {
   const toggle = (key: string) => { const next = new Set(value); if (next.has(key)) next.delete(key); else next.add(key); onChange(next); };
   const allAssets = value.has(ALL_ASSETS);
   return <div className="type-picker">
@@ -28,7 +28,7 @@ function TypePicker({ value, onChange, assetTypes }: { value: Set<string>; onCha
   </div>;
 }
 
-function typeSummary(keys: string[], assetNames: Map<string, string>) {
+export function typeSummary(keys: string[], assetNames: Map<string, string>) {
   return keys.map(key => key === ALL_ASSETS ? "All custom assets" : CORE.find(item => item.key === key)?.label ?? assetNames.get(key) ?? "Custom asset").join(", ") || "No record types";
 }
 

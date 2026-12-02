@@ -1,7 +1,7 @@
 import { FormEvent, useEffect, useMemo, useRef, useState, isValidElement, type ReactNode } from "react";
 import { FileAccessDeniedError, FilePolicyError, TableAccessDeniedError, files, useBifrostContext, useWorkflowQuery } from "bifrost";
 import { tables, useFreshOnRefresh, useWorkflowMutation } from "@/lib/data";
-import { Archive, Globe, CalendarClock, ArchiveRestore, ArrowLeft, CheckCircle2, Clock3, Cloud, Copy, Download, ExternalLink, FileText, FolderOpen, KeyRound, Layers, Layers3, Link2, List, Loader2, Lock, MapPin, Network, Paperclip, PenLine, Pencil, Play, Plus, Printer, RefreshCw, RotateCcw, Server, ShieldCheck, Trash2, Upload, XCircle } from "lucide-react";
+import { Archive, History, Globe, CalendarClock, ArchiveRestore, ArrowLeft, CheckCircle2, Clock3, Cloud, Copy, Download, ExternalLink, FileText, FolderOpen, KeyRound, Layers, Layers3, Link2, List, Loader2, Lock, MapPin, Network, Paperclip, PenLine, Pencil, Play, Plus, Printer, RefreshCw, RotateCcw, Server, ShieldCheck, Trash2, Upload, XCircle } from "lucide-react";
 import { Link, Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { BfAlert } from "./components/bifrost/BfAlert";
 import { BfButton } from "./components/bifrost/BfButton";
@@ -34,6 +34,7 @@ import { DocumentEditorShell } from "./components/wiki/DocumentEditorShell";
 import { useMediaQuery } from "./lib/use-media-query";
 import { useDocsSettings } from "./lib/docs-settings";
 import { SecretCopyButtons, SecretField } from "./components/records/SecretField";
+import { REVISION_EDIT_KINDS, REVISION_KINDS, REVISION_WORKFLOWS, RevisionHistory } from "./components/RevisionHistory";
 import { CatalogToolbar } from "./components/CatalogToolbar";
 import { DashboardPage } from "./pages/DashboardPage";
 import { GlobalKindPage, GlobalPage } from "./pages/GlobalPages";
@@ -318,13 +319,14 @@ function RecordEditor({ entry, row, onClose, onSaved }: { entry: CatalogEntry; r
   const [values, setValues] = useState(() => initialValues(row)); const [error, setError] = useState(""); const [assetErrors, setAssetErrors] = useState<Record<string, string>>({}); const [saving, setSaving] = useState(false);
   const updateDraft = useWorkflowMutation("functions/authoring.py::docs_update_draft");
   const updateDocument = useWorkflowMutation(documentMutationRefs.update);
+  const updateRecord = useWorkflowMutation(REVISION_WORKFLOWS.update);
   const warning = sourceSyncWarning(row.source_system);
   async function save() {
     if (!values.name.trim()) { setError("A name is required."); return; }
     if (entry.kind === "flexible-assets" && !values.type.trim()) { setError("A flexible asset type is required."); return; }
     if (entry.kind === "flexible-assets" && Object.keys(assetErrors).length) { setError("Complete the required asset fields before saving."); return; }
     setSaving(true); setError("");
-    try { if (entry.kind === "documents" && String(row.source_system) === "bifrost" && String(row.status) === "draft") await updateDraft.mutate({ document_id: row.id, title: values.name, content: values.content, folder_id: values.folderId.trim() || null }); else if (entry.kind === "documents") await updateDocument.mutate({ document_id: row.id, title: values.name, content: values.content, folder_id: values.folderId.trim() || null }); else await tables.update(entry.table, row.id, editablePayload(entry, values)); onSaved(); onClose(); } catch (saveError) { setError(isDenied(saveError) ? "Your Bifrost role cannot edit this record." : errorText(saveError)); } finally { setSaving(false); }
+    try { if (entry.kind === "documents" && String(row.source_system) === "bifrost" && String(row.status) === "draft") await updateDraft.mutate({ document_id: row.id, title: values.name, content: values.content, folder_id: values.folderId.trim() || null }); else if (entry.kind === "documents") await updateDocument.mutate({ document_id: row.id, title: values.name, content: values.content, folder_id: values.folderId.trim() || null }); else if (REVISION_EDIT_KINDS.has(entry.kind)) await updateRecord.mutate({ kind: entry.kind, record_id: row.id, values: editablePayload(entry, values) }); else await tables.update(entry.table, row.id, editablePayload(entry, values)); onSaved(); onClose(); } catch (saveError) { setError(isDenied(saveError) ? "Your Bifrost role cannot edit this record." : errorText(saveError)); } finally { setSaving(false); }
   }
   return <BfDialog open onOpenChange={(open) => { if (!open && !saving) onClose(); }} title={`Edit ${lowerLabel(entry.singular)}`} description={asText(row.name, "")} footer={<><BfButton variant="secondary" disabled={saving} onClick={onClose}>Cancel</BfButton><BfButton disabled={saving} icon={saving ? <Loader2 className="spin" size={15} /> : <CheckCircle2 size={15} />} onClick={save}>{saving ? "Saving" : "Save changes"}</BfButton></>}><div className="editor-form">{warning && <BfAlert tone="warning" title="Source-mapped record">{warning}</BfAlert>}<EditorFields entry={entry} values={values} organizationId={asText(row.organization_id, "")} documentId={row.id} restricted={Boolean(row.restricted)} onChange={(changes) => setValues((current) => ({ ...current, ...changes }))} onAssetValidationChange={setAssetErrors} />{error && <BfAlert tone="danger" title="Could not save">{error}</BfAlert>}</div></BfDialog>;
 }
@@ -1016,7 +1018,7 @@ function RelatedItems({ parentId, parentOrganizationId, sourceType, canManage, p
 function ResourceDetail({ kind, isAdmin, canWrite }: { kind: CatalogKind; isAdmin: boolean; canWrite: boolean }) {
   const { viewerId } = useDocsOrganizations();
   const itglueLinksEnabled = useDocsSettings().settings.itglueLinksEnabled;
-  const { id, orgId, typeId } = useParams<{ id: string; orgId: string; typeId: string }>(); const navigate = useNavigate(); const entry = catalogEntry(kind); const [refreshKey, setRefreshKey] = useState(0); const [editOpen, setEditOpen] = useState(false); const [deleteOpen, setDeleteOpen] = useState(false); const [publishOpen, setPublishOpen] = useState(false); const [actionError, setActionError] = useState(""); const [deleting, setDeleting] = useState(false); const [outline, setOutline] = useState<ReaderHeading[]>([]); const [copied, setCopied] = useState(false); const record = useRecord(entry.table, id, refreshKey, !editOpen, orgId); useEffect(() => { if (record.row && id && (!orgId || record.row.organization_id === orgId)) trackRecentRecord(viewerId, { id, kind, name: asText(record.row.name, `Untitled ${kind}`), organizationId: asText(record.row.organization_id, "") }); }, [record.row, id, kind, orgId, viewerId]); const publish = useWorkflowMutation("functions/authoring.py::docs_publish_draft"); const deleteDocument = useWorkflowMutation(documentMutationRefs.delete); const archiveDocument = useWorkflowMutation<BulkArchiveResult>(documentMutationRefs.bulkArchive);
+  const { id, orgId, typeId } = useParams<{ id: string; orgId: string; typeId: string }>(); const navigate = useNavigate(); const entry = catalogEntry(kind); const [refreshKey, setRefreshKey] = useState(0); const [editOpen, setEditOpen] = useState(false); const [historyOpen, setHistoryOpen] = useState(false); const [deleteOpen, setDeleteOpen] = useState(false); const [publishOpen, setPublishOpen] = useState(false); const [actionError, setActionError] = useState(""); const [deleting, setDeleting] = useState(false); const [outline, setOutline] = useState<ReaderHeading[]>([]); const [copied, setCopied] = useState(false); const record = useRecord(entry.table, id, refreshKey, !editOpen, orgId); useEffect(() => { if (record.row && id && (!orgId || record.row.organization_id === orgId)) trackRecentRecord(viewerId, { id, kind, name: asText(record.row.name, `Untitled ${kind}`), organizationId: asText(record.row.organization_id, "") }); }, [record.row, id, kind, orgId, viewerId]); const publish = useWorkflowMutation("functions/authoring.py::docs_publish_draft"); const deleteDocument = useWorkflowMutation(documentMutationRefs.delete); const archiveDocument = useWorkflowMutation<BulkArchiveResult>(documentMutationRefs.bulkArchive);
   const assetTypeName = useNamedRecordReference(kind === "flexible-assets" ? catalogEntry("flexible-asset-types") : null, kind === "flexible-assets" ? (typeId || undefined) : undefined, orgId).name;
   if (record.loading && !record.row) return <div className="route-state"><Loader2 className="spin" />Loading {lowerLabel(entry.singular)}…</div>;
   if (record.error) return <div className="route-state"><BfAlert tone={isDenied(record.error) ? "warning" : "danger"} title={isDenied(record.error) ? "Record access denied" : "Record could not load"}>{isDenied(record.error) ? "Your Bifrost role cannot view this record." : errorText(record.error)}</BfAlert></div>;
@@ -1037,6 +1039,7 @@ function ResourceDetail({ kind, isAdmin, canWrite }: { kind: CatalogKind; isAdmi
   const recordName = asText(record.row.name, `Untitled ${lowerLabel(entry.singular)}`);
   const recordMenu = [
     { value: "copy", label: copied ? "Link copied" : "Copy link", icon: <Copy size={14} /> },
+    ...(REVISION_KINDS.has(kind) ? [{ value: "history", label: "History", icon: <History size={14} /> }] : []),
     ...(href && kind !== "passwords" ? [{ value: "source", label: "Open in IT Glue", icon: <ExternalLink size={14} /> }] : []),
     ...(canManageRecord && kind !== "passwords" ? [{ value: "delete", label: `Delete ${lowerLabel(entry.singular)}`, icon: <Trash2 size={14} />, tone: "danger" as const, separatorBefore: true }] : []),
   ];
@@ -1046,7 +1049,7 @@ function ResourceDetail({ kind, isAdmin, canWrite }: { kind: CatalogKind; isAdmi
       {copied && <span className="wiki-doc__copied" role="status">Link copied</span>}
       {canManageRecord && supportsEnabledState && <RecordEnabledAction key={`${kind}:${record.row.id}`} table={entry.table} recordId={record.row.id} organizationId={parentOrganizationId} name={recordName} singular={entry.singular} enabled={record.row.is_enabled !== false} imported={record.row.source_system === "itglue"} disabled={editOpen || deleting} onUpdated={() => setRefreshKey(value => value + 1)} />}
       {canManageRecord && kind !== "passwords" && <BfButton variant="secondary" icon={<Pencil size={15} />} onClick={() => setEditOpen(true)}>Edit</BfButton>}
-      <BfActionMenu label={`More ${lowerLabel(entry.singular)} actions`} items={recordMenu} onSelect={(value) => { if (value === "copy") void copyLink(); else if (value === "source" && href) window.open(href, "_blank", "noopener,noreferrer"); else if (value === "delete") setDeleteOpen(true); }} />
+      <BfActionMenu label={`More ${lowerLabel(entry.singular)} actions`} items={recordMenu} onSelect={(value) => { if (value === "copy") void copyLink(); else if (value === "history") setHistoryOpen(true); else if (value === "source" && href) window.open(href, "_blank", "noopener,noreferrer"); else if (value === "delete") setDeleteOpen(true); }} />
     </div></>}
     header={<><span className="record-sheet__icon"><RecordIcon aria-hidden="true" /></span><div className="record-sheet__heading"><p className="record-sheet__kind">{kind === "flexible-assets" && assetTypeName ? assetTypeName : entry.singular}</p><h1>{recordName}</h1><div className="wiki-doc__meta">
       <SourceBadge row={record.row} href={href} />
@@ -1063,6 +1066,7 @@ function ResourceDetail({ kind, isAdmin, canWrite }: { kind: CatalogKind; isAdmi
   const imported = String(record.row.source_system) !== "bifrost";
   const documentMenu = [
     { value: "copy", label: copied ? "Link copied" : "Copy link", icon: <Copy size={14} /> },
+    { value: "history", label: "History", icon: <History size={14} /> },
     ...(href ? [{ value: "source", label: "Open in IT Glue", icon: <ExternalLink size={14} /> }] : []),
     { value: "print", label: "Print", icon: <Printer size={14} /> },
     ...(canManageRecord && !isNativeDraft ? [{ value: "archive", label: record.row.archived ? "Restore document" : "Archive document", icon: record.row.archived ? <ArchiveRestore size={14} /> : <Archive size={14} />, separatorBefore: true }] : []),
@@ -1078,7 +1082,7 @@ function ResourceDetail({ kind, isAdmin, canWrite }: { kind: CatalogKind; isAdmi
       {copied && <span className="wiki-doc__copied" role="status">Link copied</span>}
       {mayPublish && <BfButton variant="secondary" disabled={publish.loading} icon={publish.loading ? <Loader2 className="spin" size={15} /> : <Upload size={15} />} onClick={() => setPublishOpen(true)}>Publish</BfButton>}
       {canManageRecord && <BfButton variant="secondary" icon={<Pencil size={15} />} onClick={() => setEditOpen(true)}>Edit</BfButton>}
-      <BfActionMenu label="More document actions" items={documentMenu} onSelect={(value) => { if (value === "archive") void toggleArchived(); else if (value === "copy") void copyLink(); else if (value === "source" && href) window.open(href, "_blank", "noopener,noreferrer"); else if (value === "print") window.print(); else if (value === "delete") setDeleteOpen(true); }} />
+      <BfActionMenu label="More document actions" items={documentMenu} onSelect={(value) => { if (value === "archive") void toggleArchived(); else if (value === "history") setHistoryOpen(true); else if (value === "copy") void copyLink(); else if (value === "source" && href) window.open(href, "_blank", "noopener,noreferrer"); else if (value === "print") window.print(); else if (value === "delete") setDeleteOpen(true); }} />
     </div></>}
     header={<><h1 className="wiki-doc__title">{documentName}</h1><div className="wiki-doc__meta">
       <SourceBadge row={record.row} href={href} />
@@ -1094,6 +1098,7 @@ function ResourceDetail({ kind, isAdmin, canWrite }: { kind: CatalogKind; isAdmi
   /> : null;
   return <div className={`docs-page detail-page${kind === "documents" ? " document-reader" : ""}`}>
     {kind === "documents" ? (editOpen && canManageRecord ? <DocumentEditMode key={record.row.id} row={record.row} onClose={() => { setEditOpen(false); setRefreshKey((value) => value + 1); }} onSaved={() => setRefreshKey((value) => value + 1)} /> : documentReader) : readerBody}
+    {historyOpen && <RevisionHistory kind={kind} recordId={record.row.id} name={asText(record.row.name, entry.singular)} canRestore={canManageRecord} onClose={() => setHistoryOpen(false)} onRestored={() => setRefreshKey((value) => value + 1)} />}
     {canManageRecord && editOpen && kind !== "documents" && <RecordEditor entry={entry} row={record.row} onClose={() => { setEditOpen(false); setRefreshKey((value) => value + 1); }} onSaved={() => setRefreshKey((value) => value + 1)} />}{deleteOpen && <BfDialog open onOpenChange={(open) => { if (!open && !deleting) setDeleteOpen(false); }} title={`Delete ${entry.singular}?`} description={record.row.source_system === "itglue" ? "This removes the Bifrost record. The next successful source migration may recreate a mapped record if it still exists in IT Glue." : "This removes the record from Bifrost Docs."} footer={<><BfButton variant="secondary" disabled={deleting} onClick={() => setDeleteOpen(false)}>Cancel</BfButton><BfButton variant="danger" disabled={deleting} onClick={remove}>{deleting ? "Deleting" : "Delete record"}</BfButton></>}><p className="empty-copy">Delete {asText(record.row.name, entry.singular)}?</p></BfDialog>}{publishOpen && <BfDialog open onOpenChange={(open) => { if (!open && !publish.loading) setPublishOpen(false); }} title="Publish draft?" description="Publishing makes this Bifrost-authored draft available as a document in Bifrost." footer={<><BfButton variant="secondary" disabled={publish.loading} onClick={() => setPublishOpen(false)}>Cancel</BfButton><BfButton disabled={publish.loading} icon={publish.loading ? <Loader2 className="spin" size={15} /> : <Upload size={15} />} onClick={publishDraft}>{publish.loading ? "Publishing" : "Publish draft"}</BfButton></>}><p className="empty-copy">Publish {asText(record.row.name, "this draft")}?</p></BfDialog>}</div>;
 }
 

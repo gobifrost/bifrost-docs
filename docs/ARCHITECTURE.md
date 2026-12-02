@@ -79,20 +79,40 @@ Mirrors IT Glue's group asset-type permissions. `docs-type-grants` rows grant re
 types (`documents`, `passwords`, `configurations`, `locations`,
 `flexible-assets:*`, or a custom asset type ID) to everyone in an organization or to
 one user; grants are unioned. (Policy claims cannot compare a row to the caller's
-role list, so role-based grants would need materialized per-user rows.) Provider staff see every type.
+role list, so role-based grants would need materialized per-user rows.) Provider staff see every type unless limited (below).
 Table policies enforce grants through the `docs_allowed_types` claim; workflows use
 `modules/docs_access.allowed_types`. Each grant row also carries the managed-file
 prefixes its type unlocks (`<org>/itglue/<type>` and `<org>/bifrost/<type>`), which
 the `docs_type_*_file_paths` claims give the file policies, so customer users reach
-only files belonging to granted record types.
+only files belonging to granted record types. Manage customer grants in Settings → Customer
+access; `docs_seed_access_defaults` gives organizations without a default documents,
+configurations and locations.
 
 Roles are not organization-scoped: a customer-organization user can hold any Docs
 role. Workflows therefore treat the provider organization (or a platform
 administrator) as a separate requirement for cross-organization and administrative
 actions (`docs_access.require_provider_admin` / `caller_is_provider`), always
-evaluated for the original caller rather than a Run As identity. Manage them in Settings → Access;
-`docs_seed_access_defaults` gives organizations without a default
-documents, configurations and locations.
+evaluated for the original caller rather than a Run As identity.
+
+Provider staff are unlimited by default. A provider Docs Administrator can limit a
+Reader or Editor to some record types and/or organizations (`functions/staff_access.py`,
+Settings → Staff access). Limits live in `docs-staff-access` as marker rows
+(`types_limited`, `orgs_limited`), allowed values, and generated managed-file prefixes;
+the `docs_staff_*` claims apply them in every record-table and file policy, and
+`docs_access.staff_scope` applies them in workflows. Docs Administrators are never
+limited. File prefixes are recomputed on change and daily so new organizations are
+covered.
+
+### Revision history
+
+Edits made through workflows (`docs_update_document`, `docs_update_draft`,
+`docs_update_record`, `docs_set_password_secret`) first store the record's tracked
+fields in `docs-revisions` (`modules/revisions.py`), keeping the newest 50 per record.
+`docs_list_revisions` and `docs_restore_revision` check access to the underlying record;
+the table itself has no browser policy. Restoring stores the current state as a new
+revision. Password revisions keep the sealed secret columns, which stay bound to the
+same row, so a restore recovers an overwritten value; old values are never returned.
+IT Glue sync overwrites are not recorded as revisions.
 
 ### IT Glue links
 

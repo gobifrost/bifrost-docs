@@ -27,3 +27,7 @@ events:
         target_type: workflow
         workflow_id: e55bbcd3-458a-58e7-9768-b20e13618799
         is_active: true
+      - id: b29e7c91-e146-51e8-98ef-a482c368f6cc
+        target_type: workflow
+        workflow_id: 78bad7ef-bb34-5170-b265-9bc2f98141ce
+        is_active: true

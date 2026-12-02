@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from bifrost import UserError, context, files, tables, workflow
-from modules import docs_access
+from modules import docs_access, revisions
 from modules.docs_access import caller_is_docs_admin, is_unrestricted, require_editor, require_unrestricted_or_admin
 
 from functions.attachments import validate_owned_attachment_storage_path
@@ -285,6 +285,8 @@ async def docs_update_document(
         raise UserError("Provide title, content, or folder_id to update")
     # Omitted presentation fields are untouched, including large source bodies.
     # Workflows run with Full Access: role and restriction checks above are the boundary.
+    if any(existing.get(key) != value for key, value in changes.items()):
+        await revisions.record("documents", doc_id, organization_id, existing)
     await tables.update(DOCUMENTS_TABLE, doc_id, changes, scope=organization_id)
     previous_presentation = {key: existing.get(key) for key in changes}
     try:

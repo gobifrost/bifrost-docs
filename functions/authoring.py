@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlparse
 from bifrost import UserError, context, tables, tool
 
 from functions.indexing import sync_document_index
-from modules import docs_access
+from modules import docs_access, revisions
 from modules.docs_access import caller_is_docs_admin, require_editor, require_unrestricted_or_admin
 from modules.indexing_core import contains_secret_like_text
 
@@ -247,6 +247,8 @@ async def docs_update_draft(
                 "Moving an existing draft into a restricted folder requires a restriction promotion workflow"
             )
         changes["folder_id"] = safe_folder_id
+    if any(existing.get(key) != value for key, value in changes.items() if key in ("name", "content", "folder_id")):
+        await revisions.record("documents", doc_id, org_id, existing)
     await tables.update(
         DOCUMENTS_TABLE,
         doc_id,

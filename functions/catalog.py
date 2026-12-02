@@ -61,6 +61,9 @@ async def docs_list_organizations() -> dict[str, Any]:
         if bool(_organization_field(organization, "is_active", True))
         and str(_organization_field(organization, "id", "") or "")
     ]
+    _, staff_orgs = await docs_access.staff_scope()
+    if staff_orgs is not None:
+        choices = [choice for choice in choices if choice["id"] in staff_orgs]
     choices.sort(key=lambda organization: (organization["name"].casefold(), organization["id"]))
     return {
         "caller_mode": "picker",

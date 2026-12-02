@@ -95,3 +95,121 @@ claims:
               - row: principal_id
               - user: user_id
       select: bifrost_path_prefix
+  565757f4-1963-5768-bdfe-4f9b793bb35e:
+    id: 565757f4-1963-5768-bdfe-4f9b793bb35e
+    name: docs_staff_types_limited
+    description: Contains the caller when their record types are limited (provider staff).
+    type: list
+    query:
+      table: docs-staff-access
+      where:
+        and:
+        - eq:
+          - row: organization_id
+          - user: organization_id
+        - eq:
+          - row: user_id
+          - user: user_id
+        - eq:
+          - row: kind
+          - types_limited
+      select: user_id
+  21e5bfb2-2a9f-53b1-ba63-f5ee2313eeb9:
+    id: 21e5bfb2-2a9f-53b1-ba63-f5ee2313eeb9
+    name: docs_staff_types
+    description: Record types a limited provider staff member may see.
+    type: list
+    query:
+      table: docs-staff-access
+      where:
+        and:
+        - eq:
+          - row: organization_id
+          - user: organization_id
+        - eq:
+          - row: user_id
+          - user: user_id
+        - eq:
+          - row: kind
+          - type
+      select: value
+  95480532-bc99-5790-bd64-e744694f8401:
+    id: 95480532-bc99-5790-bd64-e744694f8401
+    name: docs_staff_orgs_limited
+    description: Contains the caller when their organizations are limited (provider staff).
+    type: list
+    query:
+      table: docs-staff-access
+      where:
+        and:
+        - eq:
+          - row: organization_id
+          - user: organization_id
+        - eq:
+          - row: user_id
+          - user: user_id
+        - eq:
+          - row: kind
+          - orgs_limited
+      select: user_id
+  201e2734-8cbe-5f22-81a0-93313d0f4631:
+    id: 201e2734-8cbe-5f22-81a0-93313d0f4631
+    name: docs_staff_orgs
+    description: Organizations a limited provider staff member may see.
+    type: list
+    query:
+      table: docs-staff-access
+      where:
+        and:
+        - eq:
+          - row: organization_id
+          - user: organization_id
+        - eq:
+          - row: user_id
+          - user: user_id
+        - eq:
+          - row: kind
+          - org
+      select: value
+  5e268e4c-14b0-5880-a067-e3891c38414f:
+    id: 5e268e4c-14b0-5880-a067-e3891c38414f
+    name: docs_staff_limited
+    description: Contains the caller when any staff limit applies.
+    type: list
+    query:
+      table: docs-staff-access
+      where:
+        and:
+        - eq:
+          - row: organization_id
+          - user: organization_id
+        - eq:
+          - row: user_id
+          - user: user_id
+        - or:
+          - eq:
+            - row: kind
+            - types_limited
+          - eq:
+            - row: kind
+            - orgs_limited
+      select: user_id
+  6d5d614f-13f2-5abd-8d0a-247a2881d41b:
+    id: 6d5d614f-13f2-5abd-8d0a-247a2881d41b
+    name: docs_staff_file_paths
+    description: Managed-file prefixes a limited provider staff member may reach.
+    type: list
+    query:
+      table: docs-staff-access
+      where:
+        and:
+        - eq:
+          - row: organization_id
+          - user: organization_id
+        - eq:
+          - row: user_id
+          - user: user_id
+        - eq:
+          - row: kind
+          - path
+      select: value

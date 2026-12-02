@@ -17,6 +17,12 @@ file_policies:
                     - {call: has_role, args: ["Bifrost Docs Reader"]}
                     - {call: has_role, args: ["Bifrost Docs Editor"]}
                     - {call: has_role, args: ["Bifrost Docs Administrator"]}
+                # Limited provider staff reach only the file prefixes of their
+                # granted organizations and record types (Administrators are unlimited).
+                - or:
+                    - {call: has_role, args: ["Bifrost Docs Administrator"]}
+                    - not: {in: [{user: user_id}, {claims: docs_staff_limited}]}
+                    - path_within_any: [{file: path}, {claims: docs_staff_file_paths}]
             - and:
                 - or:
                     - {call: has_role, args: ["Bifrost Docs Reader"]}
@@ -36,6 +42,12 @@ file_policies:
                 - or:
                     - {call: has_role, args: ["Bifrost Docs Editor"]}
                     - {call: has_role, args: ["Bifrost Docs Administrator"]}
+                # Limited provider staff reach only the file prefixes of their
+                # granted organizations and record types (Administrators are unlimited).
+                - or:
+                    - {call: has_role, args: ["Bifrost Docs Administrator"]}
+                    - not: {in: [{user: user_id}, {claims: docs_staff_limited}]}
+                    - path_within_any: [{file: path}, {claims: docs_staff_file_paths}]
             - and:
                 - or:
                     - {call: has_role, args: ["Bifrost Docs Editor"]}

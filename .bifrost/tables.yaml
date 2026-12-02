@@ -282,7 +282,30 @@ tables:
             args:
             - Bifrost Docs Administrator
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - &id001
+                call: has_role
+                args:
+                - Bifrost Docs Administrator
+              - and:
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_types_limited
+                  - in:
+                    - documents
+                    - claims: docs_staff_types
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_orgs_limited
+                  - in:
+                    - row: organization_id
+                    - claims: docs_staff_orgs
           - and:
             - eq:
               - row: organization_id
@@ -350,7 +373,27 @@ tables:
             args:
             - Bifrost Docs Administrator
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - and:
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_types_limited
+                  - in:
+                    - documents
+                    - claims: docs_staff_types
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_orgs_limited
+                  - in:
+                    - row: organization_id
+                    - claims: docs_staff_orgs
           - and:
             - eq:
               - row: organization_id
@@ -374,7 +417,27 @@ tables:
       when:
         and:
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - and:
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_types_limited
+                  - in:
+                    - documents
+                    - claims: docs_staff_types
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_orgs_limited
+                  - in:
+                    - row: organization_id
+                    - claims: docs_staff_orgs
           - and:
             - eq:
               - row: organization_id
@@ -468,7 +531,40 @@ tables:
             args:
             - Bifrost Docs Administrator
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - and:
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_types_limited
+                  - or:
+                    - in:
+                      - row: parent_type
+                      - claims: docs_staff_types
+                    - and:
+                      - &id002
+                        or:
+                        - eq:
+                          - row: parent_type
+                          - flexible-assets
+                        - eq:
+                          - row: parent_type
+                          - flexible_assets
+                      - in:
+                        - flexible-assets:*
+                        - claims: docs_staff_types
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_orgs_limited
+                  - in:
+                    - row: organization_id
+                    - claims: docs_staff_orgs
           - and:
             - eq:
               - row: organization_id
@@ -478,9 +574,7 @@ tables:
                 - row: parent_type
                 - claims: docs_allowed_types
               - and:
-                - eq:
-                  - row: parent_type
-                  - flexible-assets
+                - *id002
                 - in:
                   - flexible-assets:*
                   - claims: docs_allowed_types
@@ -570,7 +664,27 @@ tables:
             args:
             - Bifrost Docs Administrator
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - and:
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_types_limited
+                  - in:
+                    - configurations
+                    - claims: docs_staff_types
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_orgs_limited
+                  - in:
+                    - row: organization_id
+                    - claims: docs_staff_orgs
           - and:
             - eq:
               - row: organization_id
@@ -594,7 +708,27 @@ tables:
             args:
             - Bifrost Docs Administrator
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - and:
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_types_limited
+                  - in:
+                    - configurations
+                    - claims: docs_staff_types
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_orgs_limited
+                  - in:
+                    - row: organization_id
+                    - claims: docs_staff_orgs
           - and:
             - eq:
               - row: organization_id
@@ -649,7 +783,18 @@ tables:
             args:
             - Bifrost Docs Administrator
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - or:
+                - not:
+                    in:
+                    - user: user_id
+                    - claims: docs_staff_orgs_limited
+                - in:
+                  - row: organization_id
+                  - claims: docs_staff_orgs
           - eq:
             - row: organization_id
             - user: organization_id
@@ -714,7 +859,18 @@ tables:
             args:
             - Bifrost Docs Administrator
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - or:
+                - not:
+                    in:
+                    - user: user_id
+                    - claims: docs_staff_orgs_limited
+                - in:
+                  - row: organization_id
+                  - claims: docs_staff_orgs
           - eq:
             - row: organization_id
             - user: organization_id
@@ -797,7 +953,27 @@ tables:
             args:
             - Bifrost Docs Administrator
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - and:
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_types_limited
+                  - in:
+                    - locations
+                    - claims: docs_staff_types
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_orgs_limited
+                  - in:
+                    - row: organization_id
+                    - claims: docs_staff_orgs
           - and:
             - eq:
               - row: organization_id
@@ -821,7 +997,27 @@ tables:
             args:
             - Bifrost Docs Administrator
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - and:
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_types_limited
+                  - in:
+                    - locations
+                    - claims: docs_staff_types
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_orgs_limited
+                  - in:
+                    - row: organization_id
+                    - claims: docs_staff_orgs
           - and:
             - eq:
               - row: organization_id
@@ -914,7 +1110,27 @@ tables:
             args:
             - Bifrost Docs Administrator
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - and:
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_types_limited
+                  - in:
+                    - passwords
+                    - claims: docs_staff_types
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_orgs_limited
+                  - in:
+                    - row: organization_id
+                    - claims: docs_staff_orgs
           - and:
             - eq:
               - row: organization_id
@@ -938,7 +1154,27 @@ tables:
       when:
         and:
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - and:
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_types_limited
+                  - in:
+                    - passwords
+                    - claims: docs_staff_types
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_orgs_limited
+                  - in:
+                    - row: organization_id
+                    - claims: docs_staff_orgs
           - and:
             - eq:
               - row: organization_id
@@ -1010,7 +1246,27 @@ tables:
             args:
             - Bifrost Docs Administrator
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - and:
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_types_limited
+                  - in:
+                    - passwords
+                    - claims: docs_staff_types
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_orgs_limited
+                  - in:
+                    - row: organization_id
+                    - claims: docs_staff_orgs
           - and:
             - eq:
               - row: organization_id
@@ -1034,7 +1290,27 @@ tables:
       when:
         and:
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - and:
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_types_limited
+                  - in:
+                    - passwords
+                    - claims: docs_staff_types
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_orgs_limited
+                  - in:
+                    - row: organization_id
+                    - claims: docs_staff_orgs
           - and:
             - eq:
               - row: organization_id
@@ -1102,7 +1378,18 @@ tables:
             args:
             - Bifrost Docs Administrator
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - or:
+                - not:
+                    in:
+                    - user: user_id
+                    - claims: docs_staff_orgs_limited
+                - in:
+                  - row: organization_id
+                  - claims: docs_staff_orgs
           - eq:
             - row: organization_id
             - user: organization_id
@@ -1185,7 +1472,31 @@ tables:
             args:
             - Bifrost Docs Administrator
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - and:
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_types_limited
+                  - or:
+                    - in:
+                      - row: flexible_asset_type_id
+                      - claims: docs_staff_types
+                    - in:
+                      - flexible-assets:*
+                      - claims: docs_staff_types
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_orgs_limited
+                  - in:
+                    - row: organization_id
+                    - claims: docs_staff_orgs
           - and:
             - eq:
               - row: organization_id
@@ -1213,7 +1524,31 @@ tables:
       when:
         and:
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - and:
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_types_limited
+                  - or:
+                    - in:
+                      - row: flexible_asset_type_id
+                      - claims: docs_staff_types
+                    - in:
+                      - flexible-assets:*
+                      - claims: docs_staff_types
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_orgs_limited
+                  - in:
+                    - row: organization_id
+                    - claims: docs_staff_orgs
           - and:
             - eq:
               - row: organization_id
@@ -1335,7 +1670,18 @@ tables:
             args:
             - Bifrost Docs Administrator
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - or:
+                - not:
+                    in:
+                    - user: user_id
+                    - claims: docs_staff_orgs_limited
+                - in:
+                  - row: organization_id
+                  - claims: docs_staff_orgs
           - eq:
             - row: organization_id
             - user: organization_id
@@ -1355,7 +1701,18 @@ tables:
             args:
             - Bifrost Docs Administrator
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - or:
+                - not:
+                    in:
+                    - user: user_id
+                    - claims: docs_staff_orgs_limited
+                - in:
+                  - row: organization_id
+                  - claims: docs_staff_orgs
           - eq:
             - row: organization_id
             - user: organization_id
@@ -1402,7 +1759,18 @@ tables:
           args:
           - Bifrost Docs Administrator
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - or:
+                - not:
+                    in:
+                    - user: user_id
+                    - claims: docs_staff_orgs_limited
+                - in:
+                  - row: organization_id
+                  - claims: docs_staff_orgs
           - eq:
             - row: organization_id
             - user: organization_id
@@ -1577,7 +1945,27 @@ tables:
             - Bifrost Docs Administrator
             call: has_role
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - and:
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_types_limited
+                  - in:
+                    - domains
+                    - claims: docs_staff_types
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_orgs_limited
+                  - in:
+                    - row: organization_id
+                    - claims: docs_staff_orgs
           - and:
             - eq:
               - row: organization_id
@@ -1601,7 +1989,27 @@ tables:
       when:
         and:
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - and:
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_types_limited
+                  - in:
+                    - domains
+                    - claims: docs_staff_types
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_orgs_limited
+                  - in:
+                    - row: organization_id
+                    - claims: docs_staff_orgs
           - and:
             - eq:
               - row: organization_id
@@ -1685,7 +2093,27 @@ tables:
             - Bifrost Docs Administrator
             call: has_role
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - and:
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_types_limited
+                  - in:
+                    - ssl-certificates
+                    - claims: docs_staff_types
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_orgs_limited
+                  - in:
+                    - row: organization_id
+                    - claims: docs_staff_orgs
           - and:
             - eq:
               - row: organization_id
@@ -1709,7 +2137,27 @@ tables:
       when:
         and:
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - and:
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_types_limited
+                  - in:
+                    - ssl-certificates
+                    - claims: docs_staff_types
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_orgs_limited
+                  - in:
+                    - row: organization_id
+                    - claims: docs_staff_orgs
           - and:
             - eq:
               - row: organization_id
@@ -1901,7 +2349,27 @@ tables:
             - Bifrost Docs Administrator
             call: has_role
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - and:
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_types_limited
+                  - in:
+                    - row: type_key
+                    - claims: docs_staff_types
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_orgs_limited
+                  - in:
+                    - row: organization_id
+                    - claims: docs_staff_orgs
           - and:
             - eq:
               - row: organization_id
@@ -1963,7 +2431,27 @@ tables:
             - Bifrost Docs Administrator
             call: has_role
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - and:
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_types_limited
+                  - in:
+                    - row: type_key
+                    - claims: docs_staff_types
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_orgs_limited
+                  - in:
+                    - row: organization_id
+                    - claims: docs_staff_orgs
           - and:
             - eq:
               - row: organization_id
@@ -2039,7 +2527,27 @@ tables:
             - Bifrost Docs Administrator
             call: has_role
         - or:
-          - user: is_provider_org
+          - and:
+            - user: is_provider_org
+            - or:
+              - *id001
+              - and:
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_types_limited
+                  - in:
+                    - row: type_key
+                    - claims: docs_staff_types
+                - or:
+                  - not:
+                      in:
+                      - user: user_id
+                      - claims: docs_staff_orgs_limited
+                  - in:
+                    - row: organization_id
+                    - claims: docs_staff_orgs
           - and:
             - eq:
               - row: organization_id
@@ -2054,3 +2562,92 @@ tables:
           - args:
             - Bifrost Docs Administrator
             call: has_role
+  a81554b4-8ee9-5f1f-b790-15377b02724a:
+    id: a81554b4-8ee9-5f1f-b790-15377b02724a
+    name: docs-staff-access
+    description: 'Record-type and organization limits for individual provider staff. Rows: kind type/org (allowed values), types_limited/orgs_limited (markers), path (managed-file prefixes).'
+    schema:
+      columns:
+      - name: organization_id
+        type: string
+      - name: user_id
+        type: string
+      - name: kind
+        type: string
+      - name: value
+        type: string
+    policies:
+    - name: platform_admin_bypass
+      description: Platform administrators may recover and administer Bifrost Docs data.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        user: is_platform_admin
+    - name: docs_staff_access_read_own
+      description: Staff read their own limits (the docs_staff_* claims resolve from them).
+      actions:
+      - read
+      when:
+        and:
+        - or:
+          - call: has_role
+            args:
+            - Bifrost Docs Reader
+          - call: has_role
+            args:
+            - Bifrost Docs Editor
+          - call: has_role
+            args:
+            - Bifrost Docs Administrator
+        - user: is_provider_org
+        - eq:
+          - row: user_id
+          - user: user_id
+    - name: docs_staff_access_admin
+      description: Only provider Docs administrators manage staff limits.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        or:
+        - user: is_platform_admin
+        - and:
+          - user: is_provider_org
+          - *id001
+  bf93ecd4-c5de-541b-8b12-742787f7e938:
+    id: bf93ecd4-c5de-541b-8b12-742787f7e938
+    name: docs-revisions
+    description: Earlier versions of documents and records, written and read only by Docs workflows (which check access to the record).
+    schema:
+      columns:
+      - name: organization_id
+        type: string
+      - name: kind
+        type: string
+      - name: record_id
+        type: string
+      - name: action
+        type: string
+      - name: created_at
+        type: string
+      - name: actor_id
+        type: string
+      - name: actor_name
+        type: string
+      - name: values
+        type: json
+    policies:
+    - name: platform_admin_bypass
+      description: Platform administrators may recover and administer Bifrost Docs data.
+      actions:
+      - read
+      - create
+      - update
+      - delete
+      when:
+        user: is_platform_admin

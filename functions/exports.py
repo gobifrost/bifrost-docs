@@ -302,6 +302,9 @@ async def _authorized_organizations(organization_ids: list[str]) -> dict[str, st
     missing = [org_id for org_id in organization_ids if org_id not in directory]
     if missing:
         raise UserError("One or more organizations are not available for export")
+    _, staff_orgs = await docs_access.staff_scope()
+    if staff_orgs is not None and any(org_id not in staff_orgs for org_id in organization_ids):
+        raise UserError("Your access does not include every selected organization")
     return {org_id: directory[org_id] for org_id in organization_ids}
 
 

@@ -11,6 +11,8 @@ Generated from `apps/bifrost-docs/src/lib/roleMatrix.ts`. The same table is in S
 | Create and edit records, attachments and related items | — | ✓ | ✓ | — | ✓ | ✓ |
 | Edit restricted records | — | — | ✓ | — | — | ✓ |
 | Check a domain or certificate now | — | ✓ | ✓ | — | ✓ | ✓ |
+| View history (earlier versions) | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
+| Restore an earlier version | — | ✓ | ✓ | — | ✓ | ✓ |
 
 ## Passwords
 
@@ -43,7 +45,8 @@ Generated from `apps/bifrost-docs/src/lib/roleMatrix.ts`. The same table is in S
 | Read the audit trail | — | — | ✓ | — | — | ✓ |
 | Manage custom asset types | — | — | — | — | — | ✓ |
 | Run site checks for every record | — | — | Own organization | — | — | ✓ |
-| Grant record-type access | — | — | — | — | — | ✓ |
+| Grant customer record-type access | — | — | — | — | — | ✓ |
+| Limit staff to record types or organizations | — | — | — | — | — | ✓ |
 | Change settings and configuration types | — | — | — | — | — | ✓ |
 | Publish dashboard tiles | — | — | — | — | — | ✓ |
 | Run the IT Glue migration and OTP-seed import | — | — | — | — | — | ✓ |
@@ -51,8 +54,8 @@ Generated from `apps/bifrost-docs/src/lib/roleMatrix.ts`. The same table is in S
 ## Notes
 
 - Customer users act only in their own organization and only on the record types granted to them in Settings → Access. Passwords need the Passwords grant.
-- Provider users work across every organization and record type.
+- Provider users work across every organization and record type, unless an Administrator limits them in Settings → Staff access. Administrators are never limited.
 - Restricted records, and their files, are visible only to Administrators; the same goes for editing or publishing them.
 - Customer Administrators see only Exports, Runbooks and their organization's audit trail on the Administration page. Settings, access, taxonomy, custom asset types and migration are provider-only.
 - Platform administrators can do everything.
-- Reveals, password changes, exports and access changes are recorded in the audit trail.
+- Reveals, edits, restores, password changes, exports and access changes are recorded in the audit trail. Password history never shows old values.

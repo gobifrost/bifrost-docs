@@ -17,6 +17,7 @@ from typing import Any
 from bifrost import UserError, context, integrations, tables, workflow
 
 from functions.export_recovery import _open_archive, _source_api
+from modules import revisions
 from modules.docs_access import caller_is_provider, require_docs_admin, require_editor, require_type, require_unrestricted_or_admin
 from modules.docs_secrets import decrypt_with, encrypt_with, initialize_keyring, load_keyring, totp_code
 from modules.itglue_api import ITGlueClient, ITGlueError, attributes
@@ -105,6 +106,8 @@ async def docs_set_password_secret(password_id: str, password: str | None = None
     if current.get("otp_secret"):
         totp_code(current["otp_secret"])  # validate the seed before storing it
     sealed = encrypt_with(keyring, organization_id, PASSWORDS_TABLE, row_id, current)
+    # Keep the previous sealed value so an overwritten password can be restored (never shown).
+    await revisions.record("passwords", row_id, organization_id, data)
     await tables.update(PASSWORDS_TABLE, row_id, {**sealed, "has_password": bool(current.get("password")), "has_totp": bool(current.get("otp_secret")), "has_notes": bool(current.get("notes"))}, scope=organization_id)
     await _audit(organization_id, "secret.updated", row_id, f"Updated secret for {data.get('name') or 'password'}", {"fields": [k for k, v in (("password", password), ("notes", notes), ("otp_secret", otp_secret)) if v is not None]})
     return {"password_id": row_id, "has_password": bool(current.get("password")), "has_totp": bool(current.get("otp_secret"))}

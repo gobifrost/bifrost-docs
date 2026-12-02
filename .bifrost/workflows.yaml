@@ -683,3 +683,69 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
     timeout_seconds: 120
+  ce8da734-f282-5ff7-8ce5-28022e72736f:
+    id: ce8da734-f282-5ff7-8ce5-28022e72736f
+    name: docs_staff_access_overview
+    path: functions/staff_access.py
+    function_name: docs_staff_access_overview
+    type: workflow
+    description: "Provider staff with their Docs role and record-type and organization limits."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 120
+  db89386a-c97e-5b89-ac68-1055c5621788:
+    id: db89386a-c97e-5b89-ac68-1055c5621788
+    name: docs_set_staff_access
+    path: functions/staff_access.py
+    function_name: docs_set_staff_access
+    type: workflow
+    description: "Limit a provider staff member to some record types and/or organizations (None = unlimited)."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 300
+  78bad7ef-bb34-5170-b265-9bc2f98141ce:
+    id: 78bad7ef-bb34-5170-b265-9bc2f98141ce
+    name: docs_refresh_staff_file_paths
+    path: functions/staff_access.py
+    function_name: docs_refresh_staff_file_paths
+    type: workflow
+    description: "Recompute limited staff members' managed-file prefixes (covers organizations added since). Runs daily."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 900
+  0b347834-709d-5094-be6f-032426bcdeb9:
+    id: 0b347834-709d-5094-be6f-032426bcdeb9
+    name: docs_update_record
+    path: functions/revisions.py
+    function_name: docs_update_record
+    type: workflow
+    description: "Edit a configuration, location, domain, certificate or custom asset, keeping a revision of the previous values."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 120
+  f4795207-bbf5-5950-845b-13a8a1f93ef0:
+    id: f4795207-bbf5-5950-845b-13a8a1f93ef0
+    name: docs_list_revisions
+    path: functions/revisions.py
+    function_name: docs_list_revisions
+    type: workflow
+    description: "Earlier revisions of a document or record, newest first, without secret values."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 120
+  00cab72c-5c2b-5b47-9087-c3c7e2f617e7:
+    id: 00cab72c-5c2b-5b47-9087-c3c7e2f617e7
+    name: docs_restore_revision
+    path: functions/revisions.py
+    function_name: docs_restore_revision
+    type: workflow
+    description: "Restore a document or record to an earlier revision (the current state is kept as a new revision)."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 120

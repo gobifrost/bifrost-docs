@@ -275,9 +275,11 @@ async def docs_delete_attachment(attachment_id: str) -> dict[str, Any]:
     organization_id = _require_target_org(data.get("organization_id"))
     parent_type = str(data.get("parent_type") or "")
     if parent_type and _grant_type(parent_type) != "flexible-assets":
-        # Custom-asset parents need the asset type ID, which the attachment row
-        # does not carry; their write path is already editor + org scoped.
         await docs_access.require_type(organization_id, parent_type)
+    elif not await docs_access.organization_allowed(organization_id):
+        # Custom-asset parents need the asset type ID, which the attachment row
+        # does not carry; still honour staff organization limits.
+        raise UserError("Your access does not include this organization")
     await require_editor("Deleting an attachment")
     await require_unrestricted_or_admin(data, "This attachment")
     location = str(data.get("storage_location") or "").strip()

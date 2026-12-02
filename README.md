@@ -34,8 +34,12 @@ syncing until you cut over.
   Password values can be included by anyone who can see them. Everyone sees the same
   warning before an export starts. Runbooks are a single printable HTML file without
   password values. Both are generated in the background and expire after 1–14 days.
-- **Access control and audit.** Per-organization and per-user record-type grants, modelled on
-  IT Glue's asset-type permissions. Reveals, edits, exports and access changes go to the
+- **Revision history.** Every edit to a document or record keeps the previous version. Anyone
+  who can read the record can view its history, and Editors can restore a version. Password
+  history never shows old values, but restoring brings an overwritten password back.
+- **Access control and audit.** Customer record-type grants per organization and per user,
+  modelled on IT Glue's asset-type permissions. Internal staff can be limited by record type
+  and organization in Settings → Staff access; Administrators are never limited. Reveals, edits, exports and access changes go to the
   audit trail.
 - **IT Glue migration.** Resumable proof, bulk and delta runs from the IT Glue REST API,
   including streamed attachments and images, encrypted password values, and OTP-seed import.

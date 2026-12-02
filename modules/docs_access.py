@@ -151,14 +151,61 @@ async def require_provider_admin(action: str = "This action", ctx: Any = None) -
         raise UserError(f"{action} is restricted to provider or platform administrators")
 
 
+STAFF_TABLE = "docs-staff-access"
+TYPES_LIMITED = "types_limited"
+ORGS_LIMITED = "orgs_limited"
+
+
+async def staff_scope() -> tuple[set[str] | None, set[str] | None]:
+    """(record types, organizations) a provider staff member is limited to; None means unlimited.
+
+    Mirrors the ``docs_staff_*`` claims. Docs Administrators and platform
+    administrators are never limited. Each dimension is limited only when its
+    marker row exists, so an empty selection really means "none".
+    """
+    user_id, platform_admin = _identity()
+    if platform_admin or not user_id or await caller_is_docs_admin():
+        return None, None
+    rows = []
+    offset = 0
+    while True:
+        page = await tables.query(STAFF_TABLE, where={"user_id": user_id}, limit=500, offset=offset)
+        batch = list(page.documents or [])
+        rows.extend(batch)
+        if len(batch) < 500:
+            break
+        offset += len(batch)
+    kinds: dict[str, set[str]] = {}
+    for row in rows:
+        data = row.data if isinstance(row.data, dict) else {}
+        if str(data.get("user_id") or "") != user_id:
+            continue
+        kinds.setdefault(str(data.get("kind") or ""), set()).add(str(data.get("value") or ""))
+    types = kinds.get("type", set()) if TYPES_LIMITED in kinds else None
+    orgs = kinds.get("org", set()) if ORGS_LIMITED in kinds else None
+    return types, orgs
+
+
+async def organization_allowed(organization_id: str) -> bool:
+    """Whether a provider caller's staff limits include ``organization_id`` (customers are scoped elsewhere)."""
+    if not caller_is_provider():
+        return True
+    _, orgs = await staff_scope()
+    return orgs is None or organization_id in orgs
+
+
 async def allowed_types(organization_id: str) -> set[str] | None:
     """Record types the caller may see in ``organization_id``; None means every type.
 
-    Mirrors the ``docs_allowed_types`` claim used by the table policies, for
+    Mirrors the ``docs_allowed_types`` claim (customers) and the
+    ``docs_staff_*`` claims (provider staff) used by the table policies, for
     workflows (which run with Full Access and so bypass those policies).
     """
     if caller_is_provider():
-        return None
+        types, orgs = await staff_scope()
+        if orgs is not None and organization_id not in orgs:
+            return set()
+        return types
 
     user_id, _ = _identity()
     rows = []

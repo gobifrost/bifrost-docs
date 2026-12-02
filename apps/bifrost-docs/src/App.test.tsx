@@ -416,7 +416,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(screen.queryByRole("button", { name: "Drop a file or browse" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Delete evidence.pdf" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "More document actions" }));
-    expect((await screen.findAllByRole("menuitem")).map(item => item.textContent)).toEqual(["Copy link", "Print"]);
+    expect((await screen.findAllByRole("menuitem")).map(item => item.textContent)).toEqual(["Copy link", "History", "Print"]);
   });
 
   it("keeps the reader and its supporting panels mounted during background record refresh", async () => {
@@ -645,7 +645,7 @@ describe("Bifrost Docs write access and confirmations", () => {
       await screen.findByRole("heading", { level: 1, name: "Draft runbook" });
       const menu = screen.getByRole("button", { name: "More document actions" });
       fireEvent.click(menu);
-      expect((await screen.findAllByRole("menuitem")).map(item => item.textContent)).toEqual(["Copy link", "Open in IT Glue", "Print", "Delete document"]);
+      expect((await screen.findAllByRole("menuitem")).map(item => item.textContent)).toEqual(["Copy link", "History", "Open in IT Glue", "Print", "Delete document"]);
       fireEvent.click(screen.getByRole("menuitem", { name: "Copy link" }));
       await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
       expect(await screen.findByText("Link copied", { selector: "[role=status]" })).toBeInTheDocument();

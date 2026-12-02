@@ -14,9 +14,10 @@ import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
 import { cn } from "@/lib/ds-utils";
 import { useTableInvalidation } from "@/lib/table-realtime";
 import { AccessSettings, ItGlueSettings } from "@/components/AccessSettings";
+import { StaffAccessSettings } from "@/components/StaffAccessSettings";
 
 type Row = Record<string, unknown> & { id: string };
-const SECTIONS = [{ path: "/settings/access", label: "Access" }, { path: "/settings/itglue", label: "IT Glue" }, { path: "/settings/configuration-types", label: "Configuration types" }, { path: "/settings/configuration-statuses", label: "Configuration statuses" }, { path: "/settings/custom-asset-types", label: "Custom asset types" }, { path: "/settings/knowledge", label: "Knowledge & agent" }, { path: "/settings/backup", label: "Backup & recovery" }];
+const SECTIONS = [{ path: "/settings/access", label: "Customer access" }, { path: "/settings/staff", label: "Staff access" }, { path: "/settings/itglue", label: "IT Glue" }, { path: "/settings/configuration-types", label: "Configuration types" }, { path: "/settings/configuration-statuses", label: "Configuration statuses" }, { path: "/settings/custom-asset-types", label: "Custom asset types" }, { path: "/settings/knowledge", label: "Knowledge & agent" }, { path: "/settings/backup", label: "Backup & recovery" }];
 const aliases: Record<string, string> = { "/settings/ai": "/settings/knowledge", "/settings/exports": "/settings/backup" };
 export const normalizeSettingsPath = (path: string) => aliases[path] ?? path;
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -95,6 +96,7 @@ function SettingsLayout({ isPlatformAdmin }: { isPlatformAdmin: boolean }) {
       <div className="min-w-0"><Routes>
         <Route index element={<Navigate to="access" replace />} />
         <Route path="access" element={<AccessSettings />} />
+        <Route path="staff" element={<StaffAccessSettings />} />
         <Route path="itglue" element={<ItGlueSettings />} />
         <Route path="configuration-types" element={<TaxonomySection kind="type" />} />
         <Route path="configuration-statuses" element={<TaxonomySection kind="status" />} />
