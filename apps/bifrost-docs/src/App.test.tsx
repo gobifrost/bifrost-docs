@@ -410,7 +410,7 @@ describe("Bifrost Docs write access and confirmations", () => {
 
     expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Publish" })).not.toBeInTheDocument();
-    expect(screen.getByText("Draft publication requires Bifrost Docs Administrator access")).toBeInTheDocument();
+    expect(screen.getByText("Publishing requires Bifrost Docs Editor access")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add related item" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Remove relationship/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Drop a file or browse" })).not.toBeInTheDocument();
@@ -1235,7 +1235,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     renderApp("/documents/document-1");
 
     fireEvent.click(await screen.findByRole("button", { name: "Publish" }));
-    expect(screen.queryByText("Draft publication requires Bifrost Docs Administrator access")).not.toBeInTheDocument();
+    expect(screen.queryByText("Publishing requires Bifrost Docs Editor access")).not.toBeInTheDocument();
 
     const confirmation = await screen.findByRole("dialog", { name: "Publish draft?" });
     expect(mocks.mutate).not.toHaveBeenCalled();

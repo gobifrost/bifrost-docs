@@ -123,8 +123,9 @@ writes; they change only through `docs_set_password_secret`.
 ### Native authoring
 
 The agent-first authoring path creates and revises organization-scoped,
-Bifrost-authored document drafts. Explicit confirmation plus a provider or platform
-`Bifrost Docs Administrator` is required to publish. A document published in the
+Bifrost-authored document drafts. Anyone who may edit a draft may publish it after
+explicit confirmation: an Editor in the draft's organization (any organization for
+provider staff), and only an Administrator for a restricted draft. A document published in the
 provider organization is visible to provider staff, not customer users. Native
 documents are independent of IT Glue mappings and are never overwritten by migration.
 

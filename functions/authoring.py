@@ -15,7 +15,7 @@ from bifrost import UserError, context, tables, tool
 
 from functions.indexing import sync_document_index
 from modules import docs_access
-from modules.docs_access import caller_is_docs_admin, require_docs_admin, require_editor, require_unrestricted_or_admin
+from modules.docs_access import caller_is_docs_admin, require_editor, require_unrestricted_or_admin
 from modules.indexing_core import contains_secret_like_text
 
 
@@ -66,14 +66,6 @@ def _require_author_target(organization_id: str) -> str:
     if not _is_provider_or_platform() and target != _caller_org_id():
         raise UserError("You can author only for your own organization")
     return target
-
-
-def _require_publisher() -> None:
-    # Bifrost's execution context intentionally does not expose role claims;
-    # the workflow row must require Bifrost Docs Administrator. This runtime
-    # gate adds the independent provider/platform boundary.
-    if not _is_provider_or_platform():
-        raise UserError("Publishing requires a provider or platform Docs Admin context")
 
 
 def _safe_text(value: str, name: str, maximum: int) -> str:
@@ -270,9 +262,12 @@ async def docs_update_draft(
     description="Publish a confirmed native Bifrost Docs draft and index its safe organization-scoped content.",
 )
 async def docs_publish_draft(document_id: str, confirmed: bool = False) -> dict[str, str]:
-    """Publish one native draft only after provider/platform Docs Admin confirmation."""
-    _require_publisher()
-    await require_docs_admin("Publishing a draft")
+    """Publish one native draft after explicit confirmation.
+
+    Whoever may edit the draft may publish it: an Editor in the draft's
+    organization (any organization for provider staff), and only an
+    Administrator for a restricted draft. ``_get_native_draft`` enforces that.
+    """
     if confirmed is not True:
         raise UserError("Publishing requires confirmed=true user confirmation")
     doc_id, existing = await _get_native_draft(document_id)

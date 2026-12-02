@@ -28,7 +28,7 @@ syncing until you cut over.
   workflows and agents can publish their own tiles; see [docs/DASH_TILES.md](docs/DASH_TILES.md).
 - **Search and an agent.** Catalog search works across record types. The **Bifrost
   Documentation Agent** answers from an index of published, unrestricted documents only, and
-  writes drafts that a provider Docs Administrator publishes.
+  writes drafts that an Editor publishes after confirming.
 - **Exports and runbooks.** Docs Administrators, including customer administrators for
   their own organization, can export a zip of CSVs, document HTML and attachments.
   Password values can be included by anyone who can see them. Everyone sees the same

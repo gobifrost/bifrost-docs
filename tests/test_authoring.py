@@ -146,7 +146,7 @@ def test_create_draft_rejects_a_folder_outside_the_target_organization(monkeypat
     assert tables.inserts == []
 
 
-def test_publish_requires_provider_context_confirmation_and_indexes_only_published_content(monkeypatch) -> None:
+def test_editors_publish_drafts_in_their_scope_after_confirmation(monkeypatch, docs_roles) -> None:
     tables = _Tables()
     tables.rows["native-doc-1"] = {
         "organization_id": "customer-a",
@@ -167,15 +167,22 @@ def test_publish_requires_provider_context_confirmation_and_indexes_only_publish
         synced.append((org_id, doc_id))
 
     monkeypatch.setattr(authoring, "sync_document_index", sync)
-    with pytest.raises(authoring.UserError, match="provider or platform"):
+    docs_roles.members = {"role-admin": set(), "role-editor": {"user-1"}}
+    # Another customer's editor cannot publish it.
+    _set_context(monkeypatch, org_id="customer-b")
+    with pytest.raises(authoring.UserError):
         asyncio.run(authoring.docs_publish_draft("native-doc-1", confirmed=True))
-    assert synced == []
-
-    _set_context(monkeypatch, org_id="provider", provider=True)
+    _set_context(monkeypatch, org_id="customer-a")
     with pytest.raises(authoring.UserError, match="confirmation"):
         asyncio.run(authoring.docs_publish_draft("native-doc-1", confirmed=False))
+    # An editor cannot publish a restricted draft.
+    tables.rows["native-doc-1"]["restricted"] = True
+    with pytest.raises(authoring.UserError, match="restricted"):
+        asyncio.run(authoring.docs_publish_draft("native-doc-1", confirmed=True))
+    tables.rows["native-doc-1"]["restricted"] = False
     assert synced == []
 
+    # The customer's own editor publishes it.
     result = asyncio.run(authoring.docs_publish_draft("native-doc-1", confirmed=True))
     assert result == {"document_id": "native-doc-1", "organization_id": "customer-a", "status": "published"}
     assert tables.rows["native-doc-1"]["status"] == "published"
@@ -406,9 +413,10 @@ def test_agent_reader_cannot_create_or_publish(monkeypatch, docs_roles) -> None:
     monkeypatch.setattr(authoring, "tables", tables)
     with pytest.raises(authoring.UserError, match="Editor"):
         asyncio.run(authoring.docs_create_draft(organization_id="customer-a", title="VPN recovery", content="Use the managed VPN client to reconnect."))
-    with pytest.raises(authoring.UserError, match="Administrator"):
+    tables.rows["doc-1"] = {"organization_id": "customer-a", "source_system": "bifrost", "source_id": "doc-1", "name": "VPN", "content": "Text", "status": "draft", "restricted": False}
+    with pytest.raises(authoring.UserError, match="Editor"):
         asyncio.run(authoring.docs_publish_draft(document_id="doc-1", confirmed=True))
-    assert tables.inserts == []
+    assert tables.inserts == [] and tables.rows["doc-1"]["status"] == "draft"
 
 
 def test_editor_cannot_create_a_draft_in_a_restricted_folder(monkeypatch, docs_roles) -> None:

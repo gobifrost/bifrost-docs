@@ -1106,26 +1106,20 @@ tables:
           - eq:
             - row: organization_id
             - user: organization_id
-    - name: docs_tenant_editor_write
-      description: Docs editors may author and edit records for their organization; provider editors may work across organizations.
+    - name: docs_asset_type_admin
+      description: Only provider Docs administrators (or platform administrators) manage custom asset types.
       actions:
       - create
       - update
       - delete
       when:
-        and:
-        - or:
-          - call: has_role
-            args:
-            - Bifrost Docs Editor
+        or:
+        - user: is_platform_admin
+        - and:
+          - user: is_provider_org
           - call: has_role
             args:
             - Bifrost Docs Administrator
-        - or:
-          - user: is_provider_org
-          - eq:
-            - row: organization_id
-            - user: organization_id
   b9ac86ba-45bd-4c98-bde0-41a9ca1da109:
     id: b9ac86ba-45bd-4c98-bde0-41a9ca1da109
     name: docs-flexible-assets

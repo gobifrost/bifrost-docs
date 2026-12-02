@@ -25,8 +25,8 @@ Generated from `apps/bifrost-docs/src/lib/roleMatrix.ts`. The same table is in S
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
 | Create and edit drafts | — | ✓ | ✓ | — | ✓ | ✓ |
 | Delete documents | — | ✓ | ✓ | — | ✓ | ✓ |
-| Archive or restore documents in bulk | — | — | ✓ | — | — | ✓ |
-| Publish drafts | — | — | — | — | — | ✓ |
+| Publish drafts | — | ✓ | ✓ | — | ✓ | ✓ |
+| Archive or restore documents in bulk | — | ✓ | ✓ | — | ✓ | ✓ |
 
 ## Exports
 
@@ -41,7 +41,7 @@ Generated from `apps/bifrost-docs/src/lib/roleMatrix.ts`. The same table is in S
 | Action | Customer Reader | Customer Editor | Customer Administrator | Provider Reader | Provider Editor | Provider Administrator |
 | --- | :---: | :---: | :---: | :---: | :---: | :---: |
 | Read the audit trail | — | — | ✓ | — | — | ✓ |
-| Manage custom asset types | — | ✓ | ✓ | — | ✓ | ✓ |
+| Manage custom asset types | — | — | — | — | — | ✓ |
 | Run site checks for every record | — | — | Own organization | — | — | ✓ |
 | Grant record-type access | — | — | — | — | — | ✓ |
 | Change settings and configuration types | — | — | — | — | — | ✓ |
@@ -52,6 +52,7 @@ Generated from `apps/bifrost-docs/src/lib/roleMatrix.ts`. The same table is in S
 
 - Customer users act only in their own organization and only on the record types granted to them in Settings → Access. Passwords need the Passwords grant.
 - Provider users work across every organization and record type.
-- Restricted records, and their files, are visible only to Administrators.
+- Restricted records, and their files, are visible only to Administrators; the same goes for editing or publishing them.
+- Customer Administrators see only Exports, Runbooks and their organization's audit trail on the Administration page. Settings, access, taxonomy, custom asset types and migration are provider-only.
 - Platform administrators can do everything.
 - Reveals, password changes, exports and access changes are recorded in the audit trail.

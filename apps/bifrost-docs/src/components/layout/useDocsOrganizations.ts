@@ -116,7 +116,9 @@ function useOrganizationState(viewer?: DocsOrganizationViewer | null) {
   const viewerSettled = viewer !== null && viewer !== undefined;
   /** True once the caller's organization mode is known, so an empty organization really means "global". */
   const settled = Boolean(hostScope) || directory !== null;
-  return useMemo(() => ({ mode, organizations: availableOrganizations, organizationId, selected, setOrganizationId, loading, error, retry, viewerId, viewerSettled, settled }), [mode, availableOrganizations, organizationId, selected, setOrganizationId, loading, error, retry, viewerId, viewerSettled, settled]);
+  /** Provider staff pick among organizations; customer users are fixed to their own. */
+  const isProvider = !hostScope && directory?.caller_mode === "picker";
+  return useMemo(() => ({ mode, organizations: availableOrganizations, organizationId, selected, setOrganizationId, loading, error, retry, viewerId, viewerSettled, settled, isProvider }), [mode, availableOrganizations, organizationId, selected, setOrganizationId, loading, error, retry, viewerId, viewerSettled, settled, isProvider]);
 }
 type OrganizationState = ReturnType<typeof useOrganizationState>;
 const OrganizationContext = createContext<OrganizationState | null>(null);

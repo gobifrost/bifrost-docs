@@ -305,7 +305,7 @@ workflows:
     description: "Publish a confirmed native Bifrost Docs draft and index its safe organization-scoped content."
     category: Bifrost Docs Authoring
     access_level: role_based
-    role_names: ["Bifrost Docs Administrator"]
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
     timeout_seconds: 60
   79c26aee-14d7-4f93-bfa0-8a7649e6fb50:
     id: 79c26aee-14d7-4f93-bfa0-8a7649e6fb50
@@ -360,7 +360,7 @@ workflows:
     description: "Archive or restore a bounded selection of Bifrost Docs documents."
     category: Bifrost Docs
     access_level: role_based
-    role_names: ["Bifrost Docs Administrator"]
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
     timeout_seconds: 120
   8944e021-5cb6-40c4-91d4-88a81180a7b0:
     id: 8944e021-5cb6-40c4-91d4-88a81180a7b0
