@@ -46,11 +46,9 @@ syncing until you cut over.
 Install the Solution globally. The provider organization's users work across every customer;
 customer users only ever see their own organization.
 
-| Role | Can |
-| --- | --- |
-| `Bifrost Docs Reader` | Browse records of the granted types, reveal passwords (audited), and generate runbooks. |
-| `Bifrost Docs Editor` | Also create and edit unrestricted records, attachments and drafts. |
-| `Bifrost Docs Administrator` | Also see and edit restricted records and read the audit trail. In the provider organization, also manage access, exports, settings, migration and publishing. |
+There are three roles: `Bifrost Docs Reader`, `Bifrost Docs Editor` and `Bifrost Docs Administrator`.
+Each applies to provider and customer users alike. **[docs/ROLES.md](docs/ROLES.md) has the full matrix of
+what each role can do**, and the same table is shown in Settings → Access.
 
 Bifrost creates these roles if they are missing. Assign users after installation.
 

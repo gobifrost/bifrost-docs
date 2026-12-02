@@ -9,6 +9,7 @@ import { BfSwitch } from "@/components/bifrost/BfSelection";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
 import { useDocsSettings } from "@/lib/docs-settings";
 import "./AccessSettings.css";
+import { RoleMatrix } from "./RoleMatrix";
 
 type Grant = { principal_kind: "organization" | "user"; principal_id: string; principal_label: string; type_keys: string[] };
 type Person = { id: string; name: string; email?: string };
@@ -97,6 +98,7 @@ export function AccessSettings() {
     </>}
     {saved && <p role="status" className="access-settings__saved"><Check size={14} aria-hidden="true" />{saved}</p>}
     {error && <BfAlert tone="danger" title="Access could not be saved">{error}</BfAlert>}
+    <RoleMatrix />
   </div>;
 }
 
