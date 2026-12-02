@@ -118,7 +118,7 @@ def test_set_access_replaces_a_principals_types_and_rejects_unknown_types(monkey
         async def delete_document(self, table, row_id, **_):
             rows.pop(row_id)
 
-    provider = SimpleNamespace(org_id="contoso", user_id="user-1", is_platform_admin=False, organization=SimpleNamespace(is_provider=True))
+    provider = SimpleNamespace(org_id="provider", user_id="user-1", is_platform_admin=False, organization=SimpleNamespace(is_provider=True))
     monkeypatch.setattr(access, "context", provider)
     monkeypatch.setattr(docs_access, "context", provider)
     monkeypatch.setattr(access, "tables", Grants())

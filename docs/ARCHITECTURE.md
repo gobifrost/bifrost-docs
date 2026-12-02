@@ -45,7 +45,7 @@ organization mapping in the Integration: the Bifrost organization is the mapping
 scope and its external entity ID is the IT Glue organization ID. The importer uses
 only those mappings; it neither matches names nor accepts manual ID pairs. The
 Integration may also set `base_url`; otherwise the importer uses the IT Glue API
-default documented in the README.
+default, `https://api.itglue.com`.
 
 ### Secrets
 
@@ -81,7 +81,16 @@ types (`documents`, `passwords`, `configurations`, `locations`,
 one user; grants are unioned. (Policy claims cannot compare a row to the caller's
 role list, so role-based grants would need materialized per-user rows.) Provider staff see every type.
 Table policies enforce grants through the `docs_allowed_types` claim; workflows use
-`modules/docs_access.allowed_types`. Manage them in Settings → Access;
+`modules/docs_access.allowed_types`. Each grant row also carries the managed-file
+prefixes its type unlocks (`<org>/itglue/<type>` and `<org>/bifrost/<type>`), which
+the `docs_type_*_file_paths` claims give the file policies, so customer users reach
+only files belonging to granted record types.
+
+Roles are not organization-scoped: a customer-organization user can hold any Docs
+role. Workflows therefore treat the provider organization (or a platform
+administrator) as a separate requirement for cross-organization and administrative
+actions (`docs_access.require_provider_admin` / `caller_is_provider`), always
+evaluated for the original caller rather than a Run As identity. Manage them in Settings → Access;
 `docs_seed_access_defaults` gives organizations without a default
 documents, configurations and locations.
 
@@ -108,18 +117,16 @@ non-archived document content with a stable citation and rejects a row with
 secret-shaped data. Restricted or otherwise ineligible rows remove any existing
 knowledge entry. The app contract is role-aware full CRUD for supported documentation
 records, with source links, attachment and relationship handling, and an
-Administrator-only migration area. Password records remain metadata/link-only; this
-does not authorize password-value CRUD. Static code presence is not browser, policy,
-or role-QA evidence.
+Administrator-only migration area. Password values are never edited through table
+writes; they change only through `docs_set_password_secret`.
 
 ### Native authoring
 
 The agent-first authoring path creates and revises organization-scoped,
 Bifrost-authored document drafts. Explicit confirmation plus a provider or platform
-`Bifrost Docs Administrator` is required to publish. Publishing a Contoso, Inc.
-document makes it available to Contoso staff, not customer users. A future global
-library requires a distinct product and authorization design. Native documents are
-independent of IT Glue mappings and are never overwritten by migration.
+`Bifrost Docs Administrator` is required to publish. A document published in the
+provider organization is visible to provider staff, not customer users. Native
+documents are independent of IT Glue mappings and are never overwritten by migration.
 
 ### Checkpoints and identity
 
@@ -169,10 +176,8 @@ The system remains correct if a worker stops between any two resources.
 
 ## Backup and recovery boundary
 
-Recovery uses Bifrost platform full backup rather than an app export. A backup is
-captures all registered managed files and preserves document IDs. Exports fail
-closed above 50,000 rows per table; the restore artifact is available for seven
-days. Verify the selected scope is supported; a
-restore rehearsal must also confirm that the restored IT Glue Integration credential
-is present and can authenticate before it is relied on for migration recovery. This
-is a documented recovery requirement, not a live-verified result.
+Recovery uses Bifrost platform full backup rather than an app export. A backup
+captures configs, secrets, table data and all registered managed files, and preserves
+document IDs; tables above 50,000 rows fail closed. Include the
+`bifrost_docs_secret_keyring` secret config, and after a restore confirm the IT Glue
+Integration credential is present and can authenticate.
