@@ -26,9 +26,12 @@ syncing until you cut over.
   flexible assets.
 - **Organization home pages.** Each organization has a dashboard of tiles. Other Solutions,
   workflows and agents can publish their own tiles; see [docs/DASH_TILES.md](docs/DASH_TILES.md).
-- **Search and an agent.** Catalog search works across record types. The **Bifrost
+- **Search and agents.** Catalog search works across record types. The **Bifrost
   Documentation Agent** answers from an index of published, unrestricted documents only, and
-  writes drafts that an Editor publishes after confirming.
+  writes drafts that an Editor publishes after confirming. The provider-only **Bifrost Docs
+  Maintenance Agent** finds, reviews, edits, renames and archives records across every
+  organization in bulk (for example "standardize the names of our Microsoft 365 credentials"),
+  showing planned changes before applying them. Its edits are revisioned like any other.
 - **Exports and runbooks.** Docs Administrators, including customer administrators for
   their own organization, can export a zip of CSVs, document HTML and attachments.
   Password values can be included by anyone who can see them. Everyone sees the same
@@ -37,8 +40,8 @@ syncing until you cut over.
 - **Revision history.** Every edit to a document or record keeps the previous version. Anyone
   who can read the record can view its history, and Editors can restore a version. Password
   history never shows old values, but restoring brings an overwritten password back.
-- **Access control and audit.** Customer record-type grants per organization and per user,
-  modelled on IT Glue's asset-type permissions. Internal staff can be limited by record type
+- **Access control and audit.** One customer default (every record type, until you narrow it),
+  per-organization overrides and per-user grants, modelled on IT Glue's asset-type permissions. Internal staff can be limited by record type
   and organization in Settings → Staff access; Administrators are never limited. Reveals, edits, exports and access changes go to the
   audit trail.
 - **IT Glue migration.** Resumable proof, bulk and delta runs from the IT Glue REST API,
@@ -52,13 +55,16 @@ customer users only ever see their own organization.
 
 There are three roles: `Bifrost Docs Reader`, `Bifrost Docs Editor` and `Bifrost Docs Administrator`.
 Each applies to provider and customer users alike. **[docs/ROLES.md](docs/ROLES.md) has the full matrix of
-what each role can do**, and the same table is shown in Settings → Access.
+what each role can do**, and the same table is shown in Settings → Customer access and Staff access.
 
 Bifrost creates these roles if they are missing. Assign users after installation.
 
-Customer users also need a record-type grant (Settings → Access). Organizations without one
-can be seeded with documents, configurations and locations (`docs_seed_access_defaults`).
-Passwords are never granted by default.
+Customer users see the record types their organization gets (Settings → Customer access).
+Each organization follows the **customer default** unless an administrator customizes it, and
+individual people can be granted more. The default starts as every record type, including
+Passwords; narrow it before inviting customer users if that is too broad. "Reset all
+organizations" puts every organization back on the default. New organizations pick up the
+default daily (`docs_seed_access_defaults`).
 
 Enforcement happens in three places:
 
@@ -68,7 +74,9 @@ Enforcement happens in three places:
 - **Workflows** run with full access, so each one checks the caller itself: organization,
   role, provider membership for cross-organization or administrative actions, restriction
   and type grants. The checks are centralised in `modules/docs_access.py`.
-- **The agent** reads only the curated knowledge index and cannot reveal secrets.
+- **The agents** never see secret values. The Documentation Agent reads only the curated
+  knowledge index. The Maintenance Agent's tools refuse anyone outside the provider
+  organization and apply the caller's own staff limits, restriction and Editor checks.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the security and data model.
 
@@ -86,7 +94,7 @@ After installing:
 2. Run `docs_secrets_initialize` once, as a provider Docs Administrator or platform
    administrator. It creates the encryption keyring used for password values and OTP seeds.
    Back up that secret config: without it, stored secrets cannot be decrypted.
-3. Grant customer organizations their record types in Settings → Access.
+3. Review the customer default in Settings → Customer access.
 
 To migrate from IT Glue, follow [docs/MIGRATING_FROM_ITGLUE.md](docs/MIGRATING_FROM_ITGLUE.md).
 

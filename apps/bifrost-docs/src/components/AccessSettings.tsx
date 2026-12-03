@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { tables, useWorkflowMutation } from "@/lib/data";
-import { Check, Loader2, Plus, Trash2, UserRound, Users } from "lucide-react";
+import { Check, Loader2, Pencil, Plus, RotateCcw, Search, Trash2, UserRound, Users } from "lucide-react";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
 import { BfCombobox } from "@/components/bifrost/BfCombobox";
+import { BfChip } from "@/components/bifrost/BfChip";
+import { BfDataTable, type BfDataColumn } from "@/components/bifrost/BfDataTable";
+import { BfDialog } from "@/components/bifrost/BfDialog";
+import { BfTextField } from "@/components/bifrost/BfField";
 import { BfSelect } from "@/components/bifrost/BfSelect";
-import { BfSwitch } from "@/components/bifrost/BfSelection";
-import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
+import { BfCheckbox, BfSwitch } from "@/components/bifrost/BfSelection";
 import { useDocsSettings } from "@/lib/docs-settings";
 import "./AccessSettings.css";
 import { RoleMatrix } from "./RoleMatrix";
@@ -29,77 +32,189 @@ export function TypePicker({ value, onChange, assetTypes }: { value: Set<string>
 }
 
 export function typeSummary(keys: string[], assetNames: Map<string, string>) {
+  if ([...CORE.map(item => item.key), ALL_ASSETS].every(key => keys.includes(key))) return "All record types";
   return keys.map(key => key === ALL_ASSETS ? "All custom assets" : CORE.find(item => item.key === key)?.label ?? assetNames.get(key) ?? "Custom asset").join(", ") || "No record types";
 }
 
-/** IT Glue-style record-type access: organization-wide default plus personal grants. */
+export const CUSTOMER_ACCESS_WORKFLOWS = {
+  defaults: "functions/access.py::docs_customer_access_defaults",
+  setDefault: "functions/access.py::docs_set_customer_default",
+  useDefault: "functions/access.py::docs_use_customer_default",
+  reset: "functions/access.py::docs_reset_customer_access",
+  overview: "functions/access.py::docs_access_overview",
+  set: "functions/access.py::docs_set_access",
+} as const;
+
+export type CustomerOrg = { id: string; name: string; mode: "default" | "custom"; type_keys: string[] };
+
+/** Customer record-type access: one default for every organization, per-organization overrides, and personal grants. */
 export function AccessSettings() {
-  const { organizations, organizationId, setOrganizationId, loading: orgsLoading } = useDocsOrganizations();
-  const overview = useWorkflowMutation<{ grants: Grant[]; users: Person[] }>("functions/access.py::docs_access_overview");
-  const setAccess = useWorkflowMutation("functions/access.py::docs_set_access");
-  const [grants, setGrants] = useState<Grant[]>([]);
-  const [people, setPeople] = useState<Person[]>([]);
+  const defaults = useWorkflowMutation<{ default_types: string[]; organizations: CustomerOrg[] }>(CUSTOMER_ACCESS_WORKFLOWS.defaults);
+  const setDefault = useWorkflowMutation<{ applied_to: number }>(CUSTOMER_ACCESS_WORKFLOWS.setDefault);
+  const reset = useWorkflowMutation<{ organizations: number; personal_grants_removed: number }>(CUSTOMER_ACCESS_WORKFLOWS.reset);
+  const [defaultTypes, setDefaultTypes] = useState<string[]>([]);
+  const [orgs, setOrgs] = useState<CustomerOrg[]>([]);
   const [assetTypes, setAssetTypes] = useState<Array<{ id: string; name: string }>>([]);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
-  const [everyone, setEveryone] = useState<Set<string>>(new Set());
-  const [adding, setAdding] = useState<{ kind: "user"; id: string; label: string; types: Set<string> } | null>(null);
-  const [editing, setEditing] = useState<string>("");
-  const [editTypes, setEditTypes] = useState<Set<string>>(new Set());
+  const [search, setSearch] = useState("");
+  const [mode, setMode] = useState("");
+  const [editingDefault, setEditingDefault] = useState<Set<string> | null>(null);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetPersonal, setResetPersonal] = useState(false);
+  const [editing, setEditing] = useState<CustomerOrg | null>(null);
 
   const load = useCallback(async () => {
-    if (!organizationId) return;
     setLoading(true); setError("");
     try {
       const [result, types] = await Promise.all([
-        overview.mutate({ organization_id: organizationId }),
-        tables.query("docs-flexible-asset-types", { where: { organization_id: organizationId }, limit: 500, offset: 0, order_by: "name", order_dir: "asc" }),
+        defaults.mutate({}),
+        tables.query("docs-flexible-asset-types", { limit: 500, offset: 0, order_by: "name", order_dir: "asc" }),
       ]);
-      setGrants(result?.grants ?? []); setPeople(result?.users ?? []);
+      setDefaultTypes(result?.default_types ?? []); setOrgs(result?.organizations ?? []);
       setAssetTypes((types.documents ?? []).map(document => ({ id: document.id, name: String(document.data?.name ?? "Custom asset") })));
-      setEveryone(new Set((result?.grants ?? []).find(grant => grant.principal_kind === "organization")?.type_keys ?? []));
     } catch (failure) { setError(errorText(failure)); } finally { setLoading(false); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [organizationId]);
-  useEffect(() => { setGrants([]); setPeople([]); setAdding(null); setEditing(""); setSaved(""); void load(); }, [load]);
+  }, []);
+  useEffect(() => { void load(); }, [load]);
 
   const assetNames = useMemo(() => new Map(assetTypes.map(type => [type.id, type.name])), [assetTypes]);
-  const others = grants.filter(grant => grant.principal_kind !== "organization");
-  async function save(kind: Grant["principal_kind"], id: string, label: string, keys: Set<string>, message: string) {
+  const rows = useMemo(() => {
+    const needle = search.trim().toLowerCase();
+    return orgs.filter(org => (!mode || org.mode === mode) && (!needle || org.name.toLowerCase().includes(needle)));
+  }, [orgs, search, mode]);
+  const custom = orgs.filter(org => org.mode === "custom").length;
+
+  async function saveDefault() {
+    if (!editingDefault) return;
     setError(""); setSaved("");
-    try { await setAccess.mutate({ organization_id: organizationId, principal_kind: kind, principal_id: id, principal_label: label, type_keys: [...keys] }); setSaved(message); await load(); return true; }
-    catch (failure) { setError(errorText(failure)); return false; }
+    try { const result = await setDefault.mutate({ type_keys: [...editingDefault] }); setEditingDefault(null); setSaved(`Customer default saved and applied to ${result?.applied_to ?? 0} organizations.`); await load(); }
+    catch (failure) { setError(errorText(failure)); }
   }
-  const selectedName = organizations.find(org => org.id === organizationId)?.name ?? "this organization";
+  async function resetAll() {
+    setError(""); setSaved("");
+    try {
+      const result = await reset.mutate({ remove_personal_grants: resetPersonal });
+      setResetOpen(false); setResetPersonal(false);
+      setSaved(`${result?.organizations ?? 0} organizations now use the customer default${resetPersonal ? `; ${result?.personal_grants_removed ?? 0} personal grants removed` : ""}.`);
+      await load();
+    } catch (failure) { setError(errorText(failure)); }
+  }
+
+  const columns: BfDataColumn<CustomerOrg>[] = [
+    { id: "name", header: "Organization", accessor: org => org.name, sortValue: org => org.name, sortable: true, width: "34%" },
+    { id: "mode", header: "Access", cell: org => <BfChip tone={org.mode === "default" ? "neutral" : "info"}>{org.mode === "default" ? "Default" : "Custom"}</BfChip>, sortValue: org => org.mode, sortable: true, width: "14%" },
+    { id: "types", header: "Record types", cell: org => { const text = typeSummary(org.type_keys, assetNames); return <span title={text}>{text}</span>; }, width: "42%" },
+    { id: "edit", header: <span className="sr-only">Actions</span>, align: "end", width: "10%",
+      cell: org => <BfButton variant="ghost" icon={<Pencil size={14} />} aria-label={`Edit access for ${org.name}`} onClick={(event) => { event.stopPropagation(); setSaved(""); setEditing(org); }}>Edit</BfButton> },
+  ];
+
   return <div className="access-settings">
-    <BfSelect label="Organization" value={organizationId} onValueChange={setOrganizationId} disabled={orgsLoading} options={[{ value: "", label: orgsLoading ? "Loading organizations…" : "Choose an organization" }, ...organizations.map(org => ({ value: org.id, label: org.name }))]} />
-    <p className="access-settings__intro">Provider staff see every record type. Customer users see the types granted to <strong>everyone</strong> in their organization, plus anything granted to them personally. Restricted records still require a Docs Administrator, and Readers can reveal passwords only when Passwords is granted.</p>
-    {!organizationId ? <BfAlert tone="info" title="Choose an organization">Access is configured per customer organization.</BfAlert> : loading && !grants.length ? <p className="access-settings__muted"><Loader2 className="spin" size={14} /> Loading access…</p> : <>
-      <section className="access-card" aria-labelledby="access-everyone">
-        <header><h2 id="access-everyone"><Users size={15} aria-hidden="true" />Everyone in {selectedName}</h2><BfButton disabled={setAccess.loading} onClick={() => void save("organization", organizationId, "Everyone", everyone, "Organization access saved.")}>Save</BfButton></header>
-        <TypePicker value={everyone} onChange={setEveryone} assetTypes={assetTypes} />
-      </section>
-      <section className="access-card" aria-labelledby="access-extra">
-        <header><h2 id="access-extra"><UserRound size={15} aria-hidden="true" />Additional access</h2>{!adding && <BfButton variant="secondary" icon={<Plus size={15} />} onClick={() => setAdding({ kind: "user", id: "", label: "", types: new Set(["passwords"]) })}>Grant access</BfButton>}</header>
-        {others.length === 0 && !adding && <p className="access-settings__muted">No one has access beyond the organization default.</p>}
-        <ul className="access-list">{others.map(grant => { const key = `${grant.principal_kind}:${grant.principal_id}`; return <li key={key}>
-          <div className="access-list__who"><UserRound size={15} aria-hidden="true" /><span><strong>{grant.principal_label}</strong><small>Person</small></span></div>
-          {editing === key ? <div className="access-list__edit"><TypePicker value={editTypes} onChange={setEditTypes} assetTypes={assetTypes} /><div className="access-list__buttons"><BfButton variant="secondary" onClick={() => setEditing("")}>Cancel</BfButton><BfButton disabled={setAccess.loading} onClick={async () => { if (await save(grant.principal_kind, grant.principal_id, grant.principal_label, editTypes, "Access updated.")) setEditing(""); }}>Save</BfButton></div></div>
-            : <><span className="access-list__types">{typeSummary(grant.type_keys, assetNames)}</span><span className="access-list__buttons"><BfButton variant="ghost" onClick={() => { setEditing(key); setEditTypes(new Set(grant.type_keys)); }}>Edit</BfButton><BfButton variant="ghost" className="is-destructive" aria-label={`Remove access for ${grant.principal_label}`} icon={<Trash2 size={15} />} onClick={() => void save(grant.principal_kind, grant.principal_id, grant.principal_label, new Set(), "Access removed.")} /></span></>}
-        </li>; })}</ul>
-        {adding && <div className="access-add">
-          <BfCombobox label="Person" placeholder={people.length ? "Choose a person" : "No users in this organization yet"} searchPlaceholder="Search people" options={people.map(person => ({ value: person.id, label: person.name, description: person.email }))} value={adding.id} onValueChange={id => setAdding({ ...adding, id, label: people.find(person => person.id === id)?.name ?? id })} />
-            
-          <TypePicker value={adding.types} onChange={types => setAdding({ ...adding, types })} assetTypes={assetTypes} />
-          <div className="access-list__buttons"><BfButton variant="secondary" onClick={() => setAdding(null)}>Cancel</BfButton><BfButton disabled={!adding.id.trim() || !adding.types.size || setAccess.loading} onClick={async () => { if (await save(adding.kind, adding.id.trim(), adding.label.trim() || adding.id.trim(), adding.types, "Access granted.")) setAdding(null); }}>Grant</BfButton></div>
-        </div>}
-      </section>
-    </>}
+    <p className="access-settings__intro">Customer users see the record types their organization gets, plus anything granted to them personally. Organizations use the customer default unless you customize them. Provider staff are managed in Staff access.</p>
+    <section className="access-card" aria-labelledby="access-default">
+      <header>
+        <h2 id="access-default"><Users size={15} aria-hidden="true" />Customer default</h2>
+        {!editingDefault && <span className="access-list__buttons">
+          <BfButton variant="secondary" icon={<RotateCcw size={14} />} disabled={loading || !orgs.length} onClick={() => setResetOpen(true)}>Reset all organizations</BfButton>
+          <BfButton variant="secondary" icon={<Pencil size={14} />} disabled={loading} onClick={() => setEditingDefault(new Set(defaultTypes))}>Edit</BfButton>
+        </span>}
+      </header>
+      {editingDefault ? <>
+        <TypePicker value={editingDefault} onChange={setEditingDefault} assetTypes={assetTypes} />
+        <div className="access-list__buttons"><BfButton variant="secondary" disabled={setDefault.loading} onClick={() => setEditingDefault(null)}>Cancel</BfButton><BfButton disabled={setDefault.loading} icon={setDefault.loading ? <Loader2 className="spin" size={14} /> : undefined} onClick={() => void saveDefault()}>Save and apply</BfButton></div>
+      </> : <p className="access-default__summary">{loading && !orgs.length ? "Loading…" : <><strong>{typeSummary(defaultTypes, assetNames)}</strong><span>{`${orgs.length - custom} of ${orgs.length} organizations use the default · ${custom} customized`}</span></>}</p>}
+    </section>
+    <BfDataTable<CustomerOrg>
+      className="staff-table"
+      ariaLabel="Customer organizations"
+      caption={`${orgs.length} organizations`}
+      rows={rows}
+      columns={columns}
+      getRowId={org => org.id}
+      loading={loading && !orgs.length}
+      defaultSort={{ columnId: "name", direction: "ascending" }}
+      onRowActivate={org => { setSaved(""); setEditing(org); }}
+      maxHeight="none"
+      minWidth="640px"
+      toolbar={<div className="staff-table__filters">
+        <BfTextField label="Search" placeholder="Organization name" leadingIcon={<Search size={14} />} value={search} onChange={event => setSearch(event.target.value)} />
+        <BfSelect label="Access" value={mode} onValueChange={setMode} options={[{ value: "", label: "All" }, { value: "default", label: "Default" }, { value: "custom", label: "Custom" }]} />
+      </div>}
+      emptyState={{ title: "No matching organizations", description: "Try a different name or filter." }}
+    />
     {saved && <p role="status" className="access-settings__saved"><Check size={14} aria-hidden="true" />{saved}</p>}
     {error && <BfAlert tone="danger" title="Access could not be saved">{error}</BfAlert>}
     <RoleMatrix />
+    {resetOpen && <BfDialog open onOpenChange={next => { if (!next && !reset.loading) setResetOpen(false); }} title="Reset every organization to the default?"
+      description={`All ${orgs.length} customer organizations will get the customer default (${typeSummary(defaultTypes, assetNames)}). ${custom} customized organizations lose their custom types.`}
+      footer={<><BfButton variant="secondary" disabled={reset.loading} onClick={() => setResetOpen(false)}>Cancel</BfButton><BfButton variant="danger" disabled={reset.loading} icon={reset.loading ? <Loader2 className="spin" size={14} /> : <RotateCcw size={14} />} onClick={() => void resetAll()}>Reset all organizations</BfButton></>}>
+      <BfCheckbox checked={resetPersonal} onChange={setResetPersonal}>Also remove personal grants (additional access for individual people)</BfCheckbox>
+    </BfDialog>}
+    {editing && <OrganizationAccessDialog org={editing} defaultTypes={defaultTypes} assetTypes={assetTypes} assetNames={assetNames} onClose={() => setEditing(null)} onSaved={async message => { setSaved(message); await load(); }} />}
   </div>;
+}
+
+/** One organization: follow the default or customize, plus personal grants. */
+function OrganizationAccessDialog({ org, defaultTypes, assetTypes, assetNames, onClose, onSaved }: { org: CustomerOrg; defaultTypes: string[]; assetTypes: Array<{ id: string; name: string }>; assetNames: Map<string, string>; onClose: () => void; onSaved: (message: string) => Promise<void> }) {
+  const overview = useWorkflowMutation<{ grants: Grant[]; users: Person[] }>(CUSTOMER_ACCESS_WORKFLOWS.overview);
+  const setAccess = useWorkflowMutation(CUSTOMER_ACCESS_WORKFLOWS.set);
+  const useDefault = useWorkflowMutation(CUSTOMER_ACCESS_WORKFLOWS.useDefault);
+  const [followDefault, setFollowDefault] = useState(org.mode === "default");
+  const [types, setTypes] = useState<Set<string>>(new Set(org.type_keys));
+  const [grants, setGrants] = useState<Grant[]>([]);
+  const [people, setPeople] = useState<Person[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [adding, setAdding] = useState<{ id: string; label: string; types: Set<string> } | null>(null);
+  const [editing, setEditing] = useState("");
+  const [editTypes, setEditTypes] = useState<Set<string>>(new Set());
+  const busy = setAccess.loading || useDefault.loading;
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try { const result = await overview.mutate({ organization_id: org.id }); setGrants((result?.grants ?? []).filter(grant => grant.principal_kind === "user")); setPeople(result?.users ?? []); }
+    catch (failure) { setError(errorText(failure)); } finally { setLoading(false); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [org.id]);
+  useEffect(() => { void load(); }, [load]);
+
+  async function grant(id: string, label: string, keys: Set<string>) {
+    setError("");
+    try { await setAccess.mutate({ organization_id: org.id, principal_kind: "user", principal_id: id, principal_label: label, type_keys: [...keys] }); await load(); return true; }
+    catch (failure) { setError(errorText(failure)); return false; }
+  }
+  async function save() {
+    setError("");
+    try {
+      if (followDefault) await useDefault.mutate({ organization_id: org.id });
+      else await setAccess.mutate({ organization_id: org.id, principal_kind: "organization", principal_id: org.id, principal_label: "Everyone", type_keys: [...types] });
+      onClose(); await onSaved(`Access saved for ${org.name}.`);
+    } catch (failure) { setError(errorText(failure)); }
+  }
+
+  return <BfDialog open onOpenChange={next => { if (!next && !busy) onClose(); }} title={`Access for ${org.name}`} description="Record types everyone in this organization sees, plus additional access for individual people."
+    footer={<><BfButton variant="secondary" disabled={busy} onClick={onClose}>Cancel</BfButton><BfButton disabled={busy} icon={busy ? <Loader2 className="spin" size={14} /> : undefined} onClick={() => void save()}>Save</BfButton></>}>
+    <div className="staff-dialog">
+      <BfSwitch checked={followDefault} onChange={next => { setFollowDefault(next); if (!next && org.mode === "default") setTypes(new Set(defaultTypes)); }} label="Use the customer default" description={followDefault ? typeSummary(defaultTypes, assetNames) : "Choose this organization's record types below."} />
+      {!followDefault && <TypePicker value={types} onChange={setTypes} assetTypes={assetTypes} />}
+      <div className="access-dialog__section">
+        <header><h3><UserRound size={14} aria-hidden="true" />Additional access</h3>{!adding && <BfButton variant="ghost" icon={<Plus size={14} />} onClick={() => setAdding({ id: "", label: "", types: new Set(["passwords"]) })}>Grant access</BfButton>}</header>
+        {loading ? <p className="access-settings__muted"><Loader2 className="spin" size={14} />Loading…</p> : !grants.length && !adding ? <p className="access-settings__muted">No one has access beyond the organization's.</p> : null}
+        <ul className="access-list">{grants.map(item => <li key={item.principal_id}>
+          <div className="access-list__who"><span><strong>{item.principal_label}</strong></span></div>
+          {editing === item.principal_id ? <div className="access-list__edit"><TypePicker value={editTypes} onChange={setEditTypes} assetTypes={assetTypes} /><div className="access-list__buttons"><BfButton variant="secondary" onClick={() => setEditing("")}>Cancel</BfButton><BfButton disabled={busy} onClick={async () => { if (await grant(item.principal_id, item.principal_label, editTypes)) setEditing(""); }}>Save</BfButton></div></div>
+            : <><span className="access-list__types">{typeSummary(item.type_keys, assetNames)}</span><span className="access-list__buttons"><BfButton variant="ghost" onClick={() => { setEditing(item.principal_id); setEditTypes(new Set(item.type_keys)); }}>Edit</BfButton><BfButton variant="ghost" className="is-destructive" aria-label={`Remove access for ${item.principal_label}`} icon={<Trash2 size={14} />} disabled={busy} onClick={() => void grant(item.principal_id, item.principal_label, new Set())} /></span></>}
+        </li>)}</ul>
+        {adding && <div className="access-add">
+          <BfCombobox label="Person" placeholder={people.length ? "Choose a person" : "No users in this organization yet"} searchPlaceholder="Search people" options={people.map(person => ({ value: person.id, label: person.name, description: person.email }))} value={adding.id} onValueChange={id => setAdding({ ...adding, id, label: people.find(person => person.id === id)?.name ?? id })} />
+          <TypePicker value={adding.types} onChange={next => setAdding({ ...adding, types: next })} assetTypes={assetTypes} />
+          <div className="access-list__buttons"><BfButton variant="secondary" onClick={() => setAdding(null)}>Cancel</BfButton><BfButton disabled={!adding.id || !adding.types.size || busy} onClick={async () => { if (await grant(adding.id, adding.label || adding.id, adding.types)) setAdding(null); }}>Grant</BfButton></div>
+        </div>}
+      </div>
+      {error && <BfAlert tone="danger" title="Access could not be saved">{error}</BfAlert>}
+    </div>
+  </BfDialog>;
 }
 
 export function ItGlueSettings() {

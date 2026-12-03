@@ -1,5 +1,5 @@
 /**
- * What each Docs role can do. One source for Settings → Access and docs/ROLES.md
+ * What each Docs role can do. One source for Settings → Customer access and docs/ROLES.md
  * (a test keeps the markdown in sync). Mirrors the server checks in
  * modules/docs_access.py, functions/*.py and the .bifrost table/file policies;
  * change those first, then this.
@@ -52,8 +52,33 @@ export const ROLE_ROWS: RoleRow[] = [
   { group: "Administration", action: "Run the IT Glue migration and OTP-seed import", cells: PROVIDER_ADMIN },
 ];
 
+/** The at-a-glance matrix: one row per role, one column per area (IT Glue's "Roles" layout). */
+export type SummaryColumn = { id: string; label: string };
+export const SUMMARY_COLUMNS: SummaryColumn[] = [
+  { id: "orgs", label: "Organizations" },
+  { id: "view", label: "View & reveal passwords" },
+  { id: "edit", label: "Create, edit & delete" },
+  { id: "restricted", label: "Restricted records" },
+  { id: "export", label: "Export data" },
+  { id: "audit", label: "Audit trail" },
+  { id: "manage", label: "Access, settings & migration" },
+];
+export type SummaryRow = { id: string; audience: RoleColumn["audience"]; role: RoleColumn["role"]; cells: RoleCell[] };
+export const ROLE_SUMMARY: SummaryRow[] = [
+  { id: "cr", audience: "Customer", role: "Reader", cells: ["Own", "Granted types", false, false, false, false, false] },
+  { id: "ce", audience: "Customer", role: "Editor", cells: ["Own", "Granted types", "Granted types", false, false, false, false] },
+  { id: "ca", audience: "Customer", role: "Administrator", cells: ["Own", "Granted types", "Granted types", true, true, "Own", false] },
+  { id: "pr", audience: "Provider", role: "Reader", cells: ["All*", true, false, false, false, false, false] },
+  { id: "pe", audience: "Provider", role: "Editor", cells: ["All*", true, true, false, false, false, false] },
+  { id: "pa", audience: "Provider", role: "Administrator", cells: ["All", true, true, true, true, true, true] },
+];
+export const SUMMARY_NOTES = [
+  "* Every organization and record type, unless an Administrator limits them in Settings → Staff access.",
+  "Granted types: the record types granted in Settings → Customer access. Passwords need the Passwords grant.",
+];
+
 export const ROLE_NOTES = [
-  "Customer users act only in their own organization and only on the record types granted to them in Settings → Access. Passwords need the Passwords grant.",
+  "Customer users act only in their own organization and only on the record types granted to them in Settings → Customer access. Passwords need the Passwords grant.",
   "Provider users work across every organization and record type, unless an Administrator limits them in Settings → Staff access. Administrators are never limited.",
   "Restricted records, and their files, are visible only to Administrators; the same goes for editing or publishing them.",
   "Customer Administrators see only Exports, Runbooks and their organization's audit trail on the Administration page. Settings, access, taxonomy, custom asset types and migration are provider-only.",
@@ -69,10 +94,13 @@ function markdownCell(cell: RoleCell): string {
 export function roleMatrixMarkdown(): string {
   const header = `| Action | ${ROLE_COLUMNS.map((column) => `${column.audience} ${column.role}`).join(" | ")} |`;
   const divider = `| --- | ${ROLE_COLUMNS.map(() => ":---:").join(" | ")} |`;
-  const lines = ["# Roles and permissions", "", "Generated from `apps/bifrost-docs/src/lib/roleMatrix.ts`. The same table is in Settings → Access.", ""];
+  const lines = ["# Roles and permissions", "", "Generated from `apps/bifrost-docs/src/lib/roleMatrix.ts`. The same tables are in Settings → Customer access.", ""];
+  lines.push("## At a glance", "", `| Role | ${SUMMARY_COLUMNS.map((column) => column.label).join(" | ")} |`, `| --- | ${SUMMARY_COLUMNS.map(() => ":---:").join(" | ")} |`);
+  for (const row of ROLE_SUMMARY) lines.push(`| ${row.audience} ${row.role} | ${row.cells.map(markdownCell).join(" | ")} |`);
+  lines.push("", ...SUMMARY_NOTES, "", "## Every permission", "");
   const groups = [...new Set(ROLE_ROWS.map((row) => row.group))];
   for (const group of groups) {
-    lines.push(`## ${group}`, "", header, divider);
+    lines.push(`### ${group}`, "", header, divider);
     for (const row of ROLE_ROWS.filter((candidate) => candidate.group === group)) {
       lines.push(`| ${row.action} | ${row.cells.map(markdownCell).join(" | ")} |`);
     }

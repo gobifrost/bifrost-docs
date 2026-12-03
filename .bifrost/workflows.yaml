@@ -247,7 +247,7 @@ workflows:
     path: functions/access.py
     function_name: docs_set_access
     type: workflow
-    description: "Replace the record types granted to an organization, role, or user."
+    description: "Replace the record types granted to an organization (which then stops following the customer default) or a user."
     category: Bifrost Docs
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
@@ -258,7 +258,7 @@ workflows:
     path: functions/access.py
     function_name: docs_seed_access_defaults
     type: workflow
-    description: "Give customer organizations without an organization-wide grant the default record types."
+    description: "Apply the customer default to organizations that follow it, including ones added since. Runs daily."
     category: Bifrost Docs
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
@@ -722,7 +722,7 @@ workflows:
     path: functions/revisions.py
     function_name: docs_update_record
     type: workflow
-    description: "Edit a configuration, location, domain, certificate or custom asset, keeping a revision of the previous values."
+    description: "Edit a configuration, location, domain, certificate, custom asset, or a password's details (never its value), keeping a revision of the previous values."
     category: Bifrost Docs
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
@@ -749,3 +749,102 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
     timeout_seconds: 120
+  5a1c1746-7caf-4424-9d38-338e2b983c7d:
+    id: 5a1c1746-7caf-4424-9d38-338e2b983c7d
+    name: docs_customer_access_defaults
+    path: functions/access.py
+    function_name: docs_customer_access_defaults
+    type: workflow
+    description: "The customer default record types and whether each customer organization follows it."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 120
+  42d15dba-2a4c-4afe-b334-b54c514f5ec8:
+    id: 42d15dba-2a4c-4afe-b334-b54c514f5ec8
+    name: docs_set_customer_default
+    path: functions/access.py
+    function_name: docs_set_customer_default
+    type: workflow
+    description: "Change the customer default record types and apply them to every organization that follows the default."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 600
+  cd8c96ca-3550-4b56-b8ff-183173d97678:
+    id: cd8c96ca-3550-4b56-b8ff-183173d97678
+    name: docs_use_customer_default
+    path: functions/access.py
+    function_name: docs_use_customer_default
+    type: workflow
+    description: "Make one customer organization follow the customer default again."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 120
+  129f98ee-dccc-4e59-b9f9-13a97b388cbb:
+    id: 129f98ee-dccc-4e59-b9f9-13a97b388cbb
+    name: docs_reset_customer_access
+    path: functions/access.py
+    function_name: docs_reset_customer_access
+    type: workflow
+    description: "Reset every customer organization to the customer default, optionally removing personal grants too."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 600
+  a14b3f1a-1cfd-4c83-a61a-77457fb1afe7:
+    id: a14b3f1a-1cfd-4c83-a61a-77457fb1afe7
+    name: docs_agent_list_organizations
+    path: functions/agent_tools.py
+    function_name: docs_agent_list_organizations
+    type: tool
+    description: "List the organizations (customers and the provider) whose documentation the caller may work on, with their IDs."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 300
+  5bbf60ac-9dc1-4fc8-87bc-085f32d31479:
+    id: 5bbf60ac-9dc1-4fc8-87bc-085f32d31479
+    name: docs_agent_find_records
+    path: functions/agent_tools.py
+    function_name: docs_agent_find_records
+    type: tool
+    description: "Find Docs records of one kind (documents, passwords, configurations, locations, domains, ssl-certificates, flexible-assets) across all organizations or one, filtered by name, archive state or custom asset type. Returns metadata, excerpts and last-updated times (never password values), paged by offset. Use it to audit, find duplicates or naming inconsistencies, and spot legacy items."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 300
+  4f057865-1dd8-46bf-8671-909e4f22911c:
+    id: 4f057865-1dd8-46bf-8671-909e4f22911c
+    name: docs_agent_get_record
+    path: functions/agent_tools.py
+    function_name: docs_agent_get_record
+    type: tool
+    description: "Read one Docs record in full (document content as HTML, record fields, custom asset fields); password values are never included."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 300
+  cebcd33f-cdc5-45e0-a0f3-9f62bb72fe7d:
+    id: cebcd33f-cdc5-45e0-a0f3-9f62bb72fe7d
+    name: docs_agent_update_records
+    path: functions/agent_tools.py
+    function_name: docs_agent_update_records
+    type: tool
+    description: "Edit up to 50 records of one kind in one call, e.g. to rename or standardize them. Each change is {record_id, values}; documents accept name, content (HTML) and folder_id; other kinds accept the editable_fields from docs_agent_get_record (never password values). Every change keeps a restorable revision. Confirm bulk changes with the user before calling."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 300
+  b97e7187-4650-495b-b012-97c7d58f42f3:
+    id: b97e7187-4650-495b-b012-97c7d58f42f3
+    name: docs_agent_set_archived
+    path: functions/agent_tools.py
+    function_name: docs_agent_set_archived
+    type: tool
+    description: "Archive (or restore with archived=false) up to 100 records of one kind. Archived records leave lists, search and the agent's knowledge but keep their content and history. Confirm with the user before archiving."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Reader", "Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 300

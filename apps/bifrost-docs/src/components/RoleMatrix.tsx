@@ -1,6 +1,7 @@
-import { Check, Minus } from "lucide-react";
+import { useState } from "react";
+import { Check, ChevronDown, ChevronRight, Minus } from "lucide-react";
 import { BfDataTable, type BfDataColumn } from "@/components/bifrost/BfDataTable";
-import { ROLE_COLUMNS, ROLE_NOTES, ROLE_ROWS, type RoleCell, type RoleRow } from "@/lib/roleMatrix";
+import { ROLE_COLUMNS, ROLE_NOTES, ROLE_ROWS, ROLE_SUMMARY, SUMMARY_COLUMNS, SUMMARY_NOTES, type RoleCell, type RoleRow, type SummaryRow } from "@/lib/roleMatrix";
 import "./RoleMatrix.css";
 
 function Cell({ value }: { value: RoleCell }) {
@@ -9,34 +10,35 @@ function Cell({ value }: { value: RoleCell }) {
   return <span className="role-matrix__limit">{value}</span>;
 }
 
-const columns: BfDataColumn<RoleRow>[] = [
-  { id: "action", header: "Action", accessor: (row) => row.action, clampLines: 0 },
+const summaryColumns: BfDataColumn<SummaryRow>[] = [
+  { id: "role", header: "Role", cell: (row) => <span className="role-matrix__role"><strong>{row.role}</strong><small>{row.audience}</small></span>, width: "15%" },
+  ...SUMMARY_COLUMNS.map((column, index): BfDataColumn<SummaryRow> => ({ id: column.id, header: column.label, cell: (row) => <Cell value={row.cells[index]} />, align: "center", clampLines: 0 })),
+];
+
+const detailColumns: BfDataColumn<RoleRow>[] = [
+  { id: "action", header: "Permission", cell: (row) => <span className="role-matrix__action"><small>{row.group}</small>{row.action}</span>, clampLines: 0 },
   ...ROLE_COLUMNS.map((column, index): BfDataColumn<RoleRow> => ({
     id: column.id,
     header: <span className="role-matrix__head"><small>{column.audience}</small>{column.role}</span>,
     cell: (row) => <Cell value={row.cells[index]} />,
     align: "center",
-    width: "11%",
+    width: "10%",
   })),
 ];
 
-/** Read-only matrix of what each Docs role can do. */
+/** Read-only summary of what each Docs role can do, with every permission one click away. */
 export function RoleMatrix() {
-  const groups = [...new Set(ROLE_ROWS.map((row) => row.group))];
+  const [details, setDetails] = useState(false);
   return <section className="access-card role-matrix" aria-labelledby="role-matrix-heading">
-    <header><h2 id="role-matrix-heading">What each role can do</h2></header>
-    {groups.map((group) => <BfDataTable<RoleRow>
-      key={group}
-      className="role-matrix__table"
-      ariaLabel={`${group} permissions`}
-      caption={group}
-      toolbar={<h3 className="role-matrix__group">{group}</h3>}
-      rows={ROLE_ROWS.filter((row) => row.group === group)}
-      columns={columns}
-      getRowId={(row) => row.action}
-      maxHeight="none"
-      minWidth="640px"
-    />)}
-    <ul className="role-matrix__notes">{ROLE_NOTES.map((note) => <li key={note}>{note}</li>)}</ul>
+    <header><h2 id="role-matrix-heading">Roles</h2></header>
+    <BfDataTable<SummaryRow> className="role-matrix__table" ariaLabel="What each role can do" rows={ROLE_SUMMARY} columns={summaryColumns} getRowId={(row) => row.id} maxHeight="none" minWidth="760px" />
+    <ul className="role-matrix__notes">{SUMMARY_NOTES.map((note) => <li key={note}>{note}</li>)}</ul>
+    <button type="button" className="role-matrix__toggle" aria-expanded={details} onClick={() => setDetails(!details)}>
+      {details ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}Every permission
+    </button>
+    {details && <>
+      <BfDataTable<RoleRow> className="role-matrix__table" ariaLabel="Every permission by role" rows={ROLE_ROWS} columns={detailColumns} getRowId={(row) => row.action} maxHeight="none" minWidth="720px" />
+      <ul className="role-matrix__notes">{ROLE_NOTES.map((note) => <li key={note}>{note}</li>)}</ul>
+    </>}
   </section>;
 }

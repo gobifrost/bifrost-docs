@@ -8,7 +8,7 @@ from bifrost import UserError, context, tables, workflow
 
 from modules import docs_access, revisions
 
-EDITABLE_KINDS = ("configurations", "locations", "domains", "ssl-certificates", "flexible-assets")
+EDITABLE_KINDS = ("configurations", "locations", "domains", "ssl-certificates", "flexible-assets", "passwords")
 _MAX_TEXT = 100_000
 
 
@@ -75,7 +75,7 @@ async def _audit(org_id: str, event_type: str, record_id: str, kind: str, summar
     })
 
 
-@workflow(name="docs_update_record", description="Edit a configuration, location, domain, certificate or custom asset, keeping a revision of the previous values.", category="Bifrost Docs")
+@workflow(name="docs_update_record", description="Edit a configuration, location, domain, certificate, custom asset, or a password's details (never its value), keeping a revision of the previous values.", category="Bifrost Docs")
 async def docs_update_record(kind: str, record_id: str, values: dict[str, Any]) -> dict[str, Any]:
     if kind not in EDITABLE_KINDS:
         raise UserError("This kind of record is edited elsewhere")

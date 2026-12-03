@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({ mutate: new Map<string, ReturnType<typeof vi.fn>>() }));
 vi.mock("bifrost", () => ({
@@ -19,6 +19,10 @@ const staff: StaffMember[] = [
   { id: "reader-1", name: "Riley Reader", role: "Bifrost Docs Reader", unlimited: false, type_keys: ["documents"], organization_ids: ["org-a"] },
 ];
 
+beforeAll(() => {
+  HTMLDialogElement.prototype.showModal = function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
+  HTMLDialogElement.prototype.close = function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
+});
 beforeEach(() => {
   mocks.mutate.clear();
   mocks.mutate.set(STAFF_WORKFLOWS.overview, vi.fn().mockResolvedValue({ staff }));
@@ -27,13 +31,25 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe("Staff access settings", () => {
-  it("shows administrators as unlimited and summarises limits", async () => {
+  it("lists staff in a table, shows administrators with full access and summarises limits", async () => {
     render(<StaffAccessSettings />);
-    const admin = (await screen.findByText("Avery Admin")).closest("li")!;
-    expect(within(admin).getByText("Everything")).toBeInTheDocument();
+    const admin = (await screen.findByText("Avery Admin")).closest("tr")!;
+    expect(within(admin).getByText("Full access")).toBeInTheDocument();
     expect(within(admin).queryByRole("button", { name: /Edit access/ })).not.toBeInTheDocument();
-    expect(within(screen.getByText("Taylor Tech").closest("li")!).getByText("All record types · All organizations")).toBeInTheDocument();
-    expect(within(screen.getByText("Riley Reader").closest("li")!).getByText("Documents · Alpha")).toBeInTheDocument();
+    const tech = screen.getByText("Taylor Tech").closest("tr")!;
+    expect(within(tech).getByText("All record types")).toBeInTheDocument();
+    expect(within(tech).getByText("All organizations")).toBeInTheDocument();
+    const reader = screen.getByText("Riley Reader").closest("tr")!;
+    expect(within(reader).getByText("Documents")).toBeInTheDocument();
+    expect(within(reader).getByText("Alpha")).toBeInTheDocument();
+  });
+
+  it("filters by name and role", async () => {
+    render(<StaffAccessSettings />);
+    await screen.findByText("Avery Admin");
+    fireEvent.change(screen.getByLabelText("Search"), { target: { value: "riley" } });
+    expect(screen.queryByText("Avery Admin")).not.toBeInTheDocument();
+    expect(screen.getByText("Riley Reader")).toBeInTheDocument();
   });
 
   it("saves a record-type limit and leaves organizations unlimited", async () => {

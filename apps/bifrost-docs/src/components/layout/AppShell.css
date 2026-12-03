@@ -28,7 +28,8 @@
 .docs-shell__rail-control:focus-visible { outline: 2px solid var(--bf-primary); outline-offset: 2px; }
 .docs-shell__rail-control svg { width: 16px; height: 16px; flex: none; }
 .docs-shell__sidebar-nav { flex: 1; min-height: 0; overflow-y: auto; padding-top: 22px; }
-.docs-shell__sidebar-nav > div { display: grid; gap: 18px; }
+.docs-shell__sidebar-nav { overflow-x: hidden; }
+.docs-shell__sidebar-nav > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
 .docs-shell__sidebar-nav [data-sidebar-nav-item] { min-height: 36px; padding: 0 10px; border-left: 2px solid transparent; border-radius: 0; color: var(--bf-muted); font-size: 13px; font-weight: 500; }
 .docs-shell__sidebar-nav [data-sidebar-nav-item]:hover { background: transparent; color: var(--bf-ink); }
 .docs-shell__sidebar-nav [data-sidebar-nav-item][data-active="true"] { border-left-color: var(--bf-primary); background: color-mix(in srgb, var(--bf-primary) 8%, transparent); color: var(--bf-primary); font-weight: 650; }

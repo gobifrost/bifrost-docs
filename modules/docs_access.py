@@ -108,7 +108,15 @@ async def require_unrestricted_or_admin(data: dict[str, Any] | None, noun: str =
 GRANTS_TABLE = "docs-type-grants"
 CORE_TYPES = ("documents", "passwords", "configurations", "locations", "domains", "ssl-certificates")
 ALL_ASSETS = "flexible-assets:*"
-DEFAULT_CUSTOMER_TYPES = ("documents", "configurations", "locations")
+# The customer default when an administrator has not chosen one: everything.
+DEFAULT_CUSTOMER_TYPES = (*CORE_TYPES, ALL_ASSETS)
+# Non-grant rows in docs-type-grants. Claims and allowed_types select only the
+# "organization" and "user" principal kinds, so these never grant anything:
+# - "default" rows (in the provider organization) hold the customer default types;
+# - one "mode" row per customer organization says whether it follows that default
+#   ("default") or keeps its own organization-wide types ("custom").
+DEFAULT_PRINCIPAL = "default"
+MODE_PRINCIPAL = "mode"
 
 
 # Managed files live at ``<org>/<itglue|bifrost>/<record type>/...``. Each type
