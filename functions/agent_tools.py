@@ -1,4 +1,4 @@
-"""Tools for the provider-only Bifrost Docs Maintenance Agent.
+"""Tools for the provider-only Bifrost Docs Staff Agent.
 
 Broad find / view / edit / archive operations across every organization, so an
 agent can do bulk clean-up ("standardize these names", "find legacy records to
@@ -49,8 +49,8 @@ def _field(item: Any, name: str) -> Any:
 
 async def _require_provider_staff() -> None:
     if not docs_access.caller_is_provider(context):
-        raise UserError("The Docs Maintenance Agent is available to provider staff only")
-    await docs_access.require_docs_user("Using the Docs Maintenance Agent")
+        raise UserError("The Docs Staff Agent is available to provider staff only")
+    await docs_access.require_docs_user("Using the Docs Staff Agent")
 
 
 def _kind(kind: str) -> tuple[str, tuple[str, ...]]:

@@ -1,4 +1,4 @@
-"""Maintenance agent tools: provider-only, scoped by the caller's access, revisioned edits."""
+"""Staff agent tools: provider-only, scoped by the caller's access, revisioned edits."""
 
 from __future__ import annotations
 

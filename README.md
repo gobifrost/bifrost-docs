@@ -29,7 +29,7 @@ syncing until you cut over.
 - **Search and agents.** Catalog search works across record types. The **Bifrost
   Documentation Agent** answers from an index of published, unrestricted documents only, and
   writes drafts that an Editor publishes after confirming. The provider-only **Bifrost Docs
-  Maintenance Agent** finds, reviews, edits, renames and archives records across every
+  Staff Agent** finds, reviews, edits, renames and archives records across every
   organization in bulk (for example "standardize the names of our Microsoft 365 credentials"),
   showing planned changes before applying them. Its edits are revisioned like any other.
 - **Exports and runbooks.** Docs Administrators, including customer administrators for
@@ -75,7 +75,7 @@ Enforcement happens in three places:
   role, provider membership for cross-organization or administrative actions, restriction
   and type grants. The checks are centralised in `modules/docs_access.py`.
 - **The agents** never see secret values. The Documentation Agent reads only the curated
-  knowledge index. The Maintenance Agent's tools refuse anyone outside the provider
+  knowledge index. The Staff Agent's tools refuse anyone outside the provider
   organization and apply the caller's own staff limits, restriction and Editor checks.
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the security and data model.

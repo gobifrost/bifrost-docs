@@ -72,8 +72,10 @@ export function OrgHomePage() {
   return <div className="docs-page home-page">
     <header className="home-hero">
       <div><p className="home-hero__kicker">Organization</p><h1>{selected.name}</h1></div>
-      <button type="button" className="home-search" onClick={openCatalogSearch}><Search size={16} aria-hidden="true" /><span>Search this organization…</span><kbd>⌘K</kbd></button>
-      <Link to={`${base}/runbook`} className="home-hero__action"><Printer size={15} aria-hidden="true" />Print runbook</Link>
+      <div className="home-hero__tools">
+        <button type="button" className="home-search" onClick={openCatalogSearch}><Search size={16} aria-hidden="true" /><span>Search this organization…</span><kbd>⌘K</kbd></button>
+        <Link to={`${base}/runbook`} className="home-hero__action"><Printer size={15} aria-hidden="true" />Print runbook</Link>
+      </div>
     </header>
     <DashTiles organizationId={organizationId} />
     <nav className="home-tiles" aria-label="Record types">

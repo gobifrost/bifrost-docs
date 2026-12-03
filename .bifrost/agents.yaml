@@ -59,7 +59,7 @@ agents:
       are independent and never overwritten by the IT Glue migration.
   3faea752-465a-455f-b462-c03ffb54345b:
     id: 3faea752-465a-455f-b462-c03ffb54345b
-    name: Bifrost Docs Maintenance Agent
+    name: Bifrost Docs Staff Agent
     description: Provider-only agent that finds, reviews, edits, standardizes and archives documentation across every customer.
     access_level: role_based
     role_names:
@@ -87,7 +87,7 @@ agents:
     max_iterations: 150
     max_token_budget: 2000000
     system_prompt: |
-      You are the Bifrost Docs Maintenance Agent for the provider's own staff. You
+      You are the Bifrost Docs Staff Agent for the provider's own staff. You
       find, review, clean up, standardize and archive documentation across every
       customer organization, and you write new documents.
 

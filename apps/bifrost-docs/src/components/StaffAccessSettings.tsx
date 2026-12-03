@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Check, Loader2, Pencil, Search } from "lucide-react";
-import { tables, useWorkflowMutation } from "@/lib/data";
+import { useWorkflowMutation } from "@/lib/data";
 import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
 import { BfChip } from "@/components/bifrost/BfChip";
@@ -11,7 +11,7 @@ import { BfTextField } from "@/components/bifrost/BfField";
 import { BfSelect } from "@/components/bifrost/BfSelect";
 import { BfSwitch } from "@/components/bifrost/BfSelection";
 import { useDocsOrganizations } from "@/components/layout/useDocsOrganizations";
-import { TypePicker, typeSummary } from "./AccessSettings";
+import { loadAssetTypeRows, TypePicker, typeSummary, type AssetTypeRow } from "./AccessSettings";
 import { RoleMatrix } from "./RoleMatrix";
 import "./AccessSettings.css";
 
@@ -32,7 +32,7 @@ export function StaffAccessSettings() {
   const overview = useWorkflowMutation<{ staff: StaffMember[] }>(STAFF_WORKFLOWS.overview);
   const setAccess = useWorkflowMutation(STAFF_WORKFLOWS.set);
   const [staff, setStaff] = useState<StaffMember[]>([]);
-  const [assetTypes, setAssetTypes] = useState<Array<{ id: string; name: string }>>([]);
+  const [assetTypes, setAssetTypes] = useState<AssetTypeRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState("");
@@ -47,10 +47,10 @@ export function StaffAccessSettings() {
     try {
       const [result, types] = await Promise.all([
         overview.mutate({}),
-        tables.query("docs-flexible-asset-types", { limit: 500, offset: 0, order_by: "name", order_dir: "asc" }),
+        loadAssetTypeRows(),
       ]);
       setStaff(result?.staff ?? []);
-      setAssetTypes((types.documents ?? []).map(document => ({ id: document.id, name: String(document.data?.name ?? "Custom asset") })));
+      setAssetTypes(types);
     } catch (failure) { setError(errorText(failure)); } finally { setLoading(false); }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -123,7 +123,7 @@ export function StaffAccessSettings() {
       error={error && !editing ? { title: "Staff access could not load", description: error, onRetry: () => void load() } : undefined}
     />
     {saved && <p role="status" className="access-settings__saved"><Check size={14} aria-hidden="true" />{saved}</p>}
-    <RoleMatrix />
+    <RoleMatrix audience="Provider" />
     {editing && <BfDialog open onOpenChange={next => { if (!next && !setAccess.loading) setEditing(null); }} title={`Access for ${editing.name}`} description={`${roleLabel(editing)} · leave a switch off for full access in that dimension.`}
       footer={<><BfButton variant="secondary" disabled={setAccess.loading} onClick={() => setEditing(null)}>Cancel</BfButton><BfButton disabled={setAccess.loading} icon={setAccess.loading ? <Loader2 className="spin" size={14} /> : undefined} onClick={() => void save()}>Save</BfButton></>}>
       <div className="staff-dialog">

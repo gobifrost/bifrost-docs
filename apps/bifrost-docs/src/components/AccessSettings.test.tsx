@@ -8,7 +8,7 @@ vi.mock("bifrost", () => ({
   useWorkflowMutation: (reference: string) => ({ loading: false, mutate: mocks.mutate.get(reference) ?? vi.fn() }),
 }));
 
-import { AccessSettings, CUSTOMER_ACCESS_WORKFLOWS, type CustomerOrg } from "./AccessSettings";
+import { AccessSettings, CUSTOMER_ACCESS_WORKFLOWS, groupAssetTypes, TypePicker, type AssetTypeRow, type CustomerOrg } from "./AccessSettings";
 
 const EVERYTHING = ["configurations", "documents", "domains", "flexible-assets:*", "locations", "passwords", "ssl-certificates"];
 const orgs: CustomerOrg[] = [
@@ -50,5 +50,20 @@ describe("Customer access settings", () => {
     const dialog = screen.getByRole("dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Reset all organizations" }));
     await waitFor(() => expect(mocks.mutate.get(CUSTOMER_ACCESS_WORKFLOWS.reset)).toHaveBeenCalledWith({ remove_personal_grants: false }));
+  });
+
+  it("shows one chip per custom asset type, not one per organization's copy", () => {
+    const rows: AssetTypeRow[] = [
+      { id: "ad-a", name: "Active Directory", organizationId: "org-a", key: "itglue:1" },
+      { id: "ad-b", name: "Active Directory", organizationId: "org-b", key: "itglue:1" },
+      { id: "fs-a", name: "File Share", organizationId: "org-a", key: "itglue:2" },
+    ];
+    expect(groupAssetTypes(rows).map(group => [group.name, group.typeIds])).toEqual([["Active Directory", ["ad-a", "ad-b"]], ["File Share", ["fs-a"]]]);
+    expect(groupAssetTypes(rows, "org-b").map(group => group.typeIds)).toEqual([["ad-b"]]);
+    const onChange = vi.fn();
+    render(<TypePicker value={new Set()} onChange={onChange} assetTypes={rows} />);
+    expect(screen.getAllByText("Active Directory")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("checkbox", { name: "Active Directory" }));
+    expect([...onChange.mock.calls[0][0]]).toEqual(["ad-a", "ad-b"]);
   });
 });
