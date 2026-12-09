@@ -8,6 +8,7 @@ from functions import migration
 from modules.migration_core import (
     RESOURCE_SPECS,
     flexible_asset_cursor_key,
+    flexible_asset_secret_refs,
     hydrated_document_content_fingerprint,
     presentation_fingerprint,
     source_detail_path,
@@ -158,6 +159,7 @@ async def test_flexible_asset_processing_redacts_password_kinds_and_ambiguous_ri
     assert row["traits"]["hostname"] == "fw-01"
     assert row["traits"]["unmapped-rich-value"] == "[REDACTED]"
     assert row["raw"]["attributes"]["traits"]["admin-password"] == "[REDACTED]"
+    assert row["secret_refs"] == {}
     assert "never-table-this" not in str(row)
     assert "also-never-table-this" not in str(row)
 
@@ -480,3 +482,11 @@ def test_configuration_dates_become_columns() -> None:
     assert row["warranty_expires_at"] == "2027-01-04"
     assert row["purchased_at"] == "2024-01-04"
     assert row["installed_at"] is None
+
+
+def test_flexible_asset_secret_refs_link_password_fields_to_embedded_password_ids() -> None:
+    """IT Glue stores a password trait as the embedded password's ID; only those IDs are kept."""
+    traits = {"pre-shared-key": 2002168, "admin": "8297993", "notes": "hello", "flag": True, "rich": {"a": 1}}
+    refs = flexible_asset_secret_refs(traits, ["pre-shared-key", "admin", "flag", "rich", "missing"])
+    assert refs == {"pre-shared-key": "2002168", "admin": "8297993"}
+    assert flexible_asset_secret_refs(None, ["a"]) == {}

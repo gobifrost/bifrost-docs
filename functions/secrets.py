@@ -21,6 +21,7 @@ from modules import revisions
 from modules.docs_access import caller_is_provider, require_docs_admin, require_editor, require_type, require_unrestricted_or_admin
 from modules.docs_secrets import decrypt_with, encrypt_with, initialize_keyring, load_keyring, totp_code
 from modules.itglue_api import ITGlueClient, ITGlueError, attributes
+from modules.migration_core import flexible_asset_secret_refs
 
 PASSWORDS_TABLE = "docs-passwords"
 AUDIT_TABLE = "docs-audit-events"
@@ -159,6 +160,60 @@ async def docs_secrets_backfill(after_id: str = "", budget_seconds: int = 240, f
                 sealed = encrypt_with(keyring, organization_id, PASSWORDS_TABLE, str(row.id), payload)
                 await tables.update(PASSWORDS_TABLE, str(row.id), {**sealed, "has_password": bool(payload["password"]), "has_totp": bool(payload["otp_secret"]), "itglue_otp_enabled": otp_enabled, "has_notes": bool(payload["notes"])}, scope=organization_id)
                 stats["encrypted"] += 1
+            if len(rows) < 100:
+                return {"done": True, "next_after_id": None, **stats}
+            cursor = str(rows[-1].id)
+        return {"done": False, "next_after_id": cursor, **stats}
+    finally:
+        for client in clients.values():
+            if client is not None:
+                await client.__aexit__(None, None, None)
+
+
+FLEXIBLE_ASSETS_TABLE = "docs-flexible-assets"
+
+
+@workflow(name="docs_link_asset_passwords", description="Link custom asset password fields to their imported passwords so they can be revealed (rows imported before the link was stored).", category="Bifrost Docs Migration")
+async def docs_link_asset_passwords(after_id: str = "", budget_seconds: int = 600, force: bool = False) -> dict[str, Any]:
+    await require_docs_admin("Linking asset passwords")
+    if not caller_is_provider():
+        raise UserError("Only provider administrators link asset passwords")
+    deadline = time.monotonic() + max(10, min(int(budget_seconds), 1500))
+    clients: dict[str, Any] = {}
+    cursor = after_id or ""
+    stats = {"scanned": 0, "linked": 0, "fields": 0, "already": 0, "no_secrets": 0, "missing_source": 0, "errors": 0}
+    try:
+        while time.monotonic() < deadline:
+            page = await tables.query(FLEXIBLE_ASSETS_TABLE, after_document_id=cursor, limit=100, skip_count=True)
+            rows = list(page.documents or [])
+            for row in rows:
+                stats["scanned"] += 1
+                data = _data(row)
+                secret_fields = data.get("secret_fields") if isinstance(data.get("secret_fields"), list) else []
+                if not secret_fields or data.get("source_system") != "itglue" or not data.get("source_id"):
+                    stats["no_secrets"] += 1
+                    continue
+                if data.get("secret_refs") and not force:
+                    stats["already"] += 1
+                    continue
+                organization_id = str(data.get("organization_id") or "")
+                if organization_id not in clients:
+                    connection = await integrations.get("IT Glue", scope=organization_id)
+                    api_key = connection.config.get("api_key") if connection else None
+                    clients[organization_id] = ITGlueClient(str(api_key), base_url=str(connection.config.get("base_url") or "https://api.itglue.com")) if api_key else None
+                client = clients[organization_id]
+                if client is None:
+                    stats["errors"] += 1
+                    continue
+                try:
+                    detail = await client.get_document(f"/flexible_assets/{data['source_id']}")
+                except ITGlueError as exc:
+                    stats["missing_source" if exc.status_code == 404 else "errors"] += 1
+                    continue
+                refs = flexible_asset_secret_refs(attributes(detail.get("data") or {}).get("traits"), secret_fields)
+                await tables.update(FLEXIBLE_ASSETS_TABLE, str(row.id), {"secret_refs": refs}, scope=organization_id)
+                stats["linked"] += 1
+                stats["fields"] += len(refs)
             if len(rows) < 100:
                 return {"done": True, "next_after_id": None, **stats}
             cursor = str(rows[-1].id)

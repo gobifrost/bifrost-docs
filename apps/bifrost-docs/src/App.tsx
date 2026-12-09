@@ -46,7 +46,7 @@ import { attachmentLocation, attachmentWorkflowRefs, nativeAttachmentPath, safeA
 import { draftContentWithoutPendingImages, pendingAttachmentRef, resolvePendingImageRefs } from "./lib/pending-images";
 import { ConfigurationTaxonomyAdmin, ConfigurationTaxonomySelect } from "./components/ConfigurationTaxonomy";
 import { ExportRecoveryPanel } from "./components/ExportRecoveryPanel";
-import { AssetFields, assetFieldDefaults, safeAssetFields, safeAssetTraits, validateAssetTraits, displayAssetValue, assetTagLabels } from "./components/AssetFields";
+import { AssetFields, assetFieldDefaults, protectedAssetFieldNames, safeAssetFields, safeAssetTraits, validateAssetTraits, displayAssetValue, assetTagLabels } from "./components/AssetFields";
 import { useDocsOrganizations } from "./components/layout/useDocsOrganizations";
 import { SearchDialog, type CatalogSearchResult } from "./components/layout/SearchDialog";
 import { OrgHomePage } from "./pages/OrgHomePage";
@@ -741,46 +741,73 @@ function RecordNotes({ row }: { row: Row }) {
   const notes = asText(row.notes, "");
   return <PropertySection title="Notes" icon={FileText}>{!notes ? <p className="record-section__empty">No notes yet.</p> : looksLikeHtml(notes) ? <RichContent html={notes} organizationId={asText(row.organization_id, "")} /> : <p className="record-notes">{notes}</p>}</PropertySection>;
 }
-function useEmbeddedPasswords(organizationId: string, sourceId: string, refreshKey: number) {
-  const [state, setState] = useState<{ rows: Row[]; loading: boolean }>({ rows: [], loading: Boolean(sourceId) });
+/** Password records attached to another record (IT Glue embedded passwords), fetched with the caller's own access. */
+function useAttachedPasswords(organizationId: string, where: Record<string, unknown> | null, refreshKey: number) {
+  const whereKey = where ? JSON.stringify(where) : "";
+  const [state, setState] = useState<{ rows: Row[]; loading: boolean }>({ rows: [], loading: Boolean(whereKey) });
   useEffect(() => {
-    if (!organizationId || !sourceId) { setState({ rows: [], loading: false }); return; }
+    if (!organizationId || !whereKey) { setState({ rows: [], loading: false }); return; }
     let active = true;
-    tables.query("docs-passwords", { where: { organization_id: organizationId, resource_type: "flexible-asset-traits", resource_id: sourceId }, limit: 100, offset: 0, order_by: "name", order_dir: "asc" })
+    setState(current => ({ ...current, loading: true }));
+    tables.query("docs-passwords", { where: { organization_id: organizationId, archived: false, ...JSON.parse(whereKey) }, limit: 100, offset: 0, order_by: "name", order_dir: "asc" })
       .then(result => { if (active) setState({ rows: (result.documents ?? []).map(document => flatten(document)).filter((item): item is Row => item !== null), loading: false }); })
       .catch(() => { if (active) setState({ rows: [], loading: false }); });
     return () => { active = false; };
-  }, [organizationId, sourceId, refreshKey]);
+  }, [organizationId, whereKey, refreshKey]);
   return state;
+}
+function AttachedSecret({ item, canManage, onChanged }: { item: Row; canManage: boolean; onChanged: () => void }) {
+  return <span className="record-embedded-secret">{item.username ? <span className="record-prop__mono">{String(item.username)}</span> : null}<SecretField compact passwordId={item.id} hasPassword={Boolean(item.has_password || item.secret_ciphertext)} hasTotp={Boolean(item.has_totp)} itglueOtp={Boolean(item.itglue_otp_enabled)} canEdit={canManage} onChanged={onChanged} /></span>;
+}
+/** Passwords IT Glue attached to a configuration or location, each with the usual reveal and copy controls. */
+function AttachedPasswords({ row, organizationId, resourceType, canManage }: { row: Row; organizationId: string; resourceType: "configurations" | "locations"; canManage: boolean }) {
+  const [refresh, setRefresh] = useState(0);
+  const sourceId = asText(row.source_id, "");
+  const attached = useAttachedPasswords(organizationId, sourceId ? { resource_type: resourceType, resource_id: sourceId } : null, refresh);
+  if (!attached.rows.length) return null;
+  return <PropertySection title="Passwords" icon={KeyRound} rows={attached.rows.map(item => ({ label: asText(item.name, "Password"), wide: true, value: <AttachedSecret item={item} canManage={canManage} onChanged={() => setRefresh(value => value + 1)} /> }))} />;
 }
 function FlexibleAssetSheet({ row, organizationId, canManage }: { row: Row; organizationId: string; canManage: boolean }) {
   const [passwordRefresh, setPasswordRefresh] = useState(0);
-  const embedded = useEmbeddedPasswords(organizationId, asText(row.source_id, ""), passwordRefresh);
-  const embeddedNames = new Set(embedded.rows.map(item => asText(item.name, "").toLowerCase()));
+  const secretRefs = useMemo(() => {
+    const refs = row.secret_refs && typeof row.secret_refs === "object" && !Array.isArray(row.secret_refs) ? row.secret_refs as Record<string, unknown> : {};
+    return Object.fromEntries(Object.entries(refs).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1] !== ""));
+  }, [row.secret_refs]);
+  const refIds = [...new Set(Object.values(secretRefs))].sort();
+  const embedded = useAttachedPasswords(organizationId, refIds.length ? { resource_type: "flexible-asset-traits", source_id: { in: refIds } } : null, passwordRefresh);
+  const passwordsBySource = new Map(embedded.rows.map(item => [asText(item.source_id, ""), item]));
   const typeId = asText(row.flexible_asset_type_id, "");
   const [fields, setFields] = useState<ReturnType<typeof safeAssetFields>>([]);
-  useEffect(() => { let active = true; if (!typeId) { setFields([]); return; } tables.get("docs-flexible-asset-types", typeId, organizationId || undefined).then(document => { if (active) setFields(safeAssetFields(document?.data?.fields)); }).catch(() => { if (active) setFields([]); }); return () => { active = false; }; }, [typeId, organizationId]);
+  const [protectedNames, setProtectedNames] = useState<Map<string, string>>(new Map());
+  useEffect(() => { let active = true; if (!typeId) { setFields([]); setProtectedNames(new Map()); return; } tables.get("docs-flexible-asset-types", typeId, organizationId || undefined).then(document => { if (active) { setFields(safeAssetFields(document?.data?.fields)); setProtectedNames(protectedAssetFieldNames(document?.data?.fields)); } }).catch(() => { if (active) { setFields([]); setProtectedNames(new Map()); } }); return () => { active = false; }; }, [typeId, organizationId]);
   const traits = typeof row.traits === "object" && row.traits !== null ? row.traits as Record<string, unknown> : {};
   const known = new Set(fields.map(field => field.key));
+  const secretFields = new Set(Array.isArray(row.secret_fields) ? row.secret_fields.map(String) : []);
   const sections: Array<{ title: string; rows: PropertyRow[] }> = [{ title: "Details", rows: [] }];
+  let unavailable = 0;
+  const secretRow = (key: string, label: string): PropertyRow => {
+    const item = secretRefs[key] ? passwordsBySource.get(secretRefs[key]) : undefined;
+    if (!item && !embedded.loading && (protectedNames.has(key) || secretRefs[key])) unavailable += 1;
+    return { label, wide: true, value: item ? <AttachedSecret item={item} canManage={canManage} onChanged={() => setPasswordRefresh(value => value + 1)} /> : <span className="muted">{embedded.loading ? "Loading…" : "Protected"}</span> };
+  };
   for (const field of fields) {
     if (field.type === "header") { sections.push({ title: field.name, rows: [] }); continue; }
     const value = traits[field.key];
-    if (value === "[REDACTED]" && (embeddedNames.has(field.name.toLowerCase()) || embedded.rows.length > 0)) continue;
+    if (value === "[REDACTED]") { sections[sections.length - 1].rows.push(secretRow(field.key, field.name)); continue; }
     const linked = value && typeof value === "object" && !Array.isArray(value) && Array.isArray((value as Record<string, unknown>).values);
     sections[sections.length - 1].rows.push({ label: field.name, value: linked ? <LinkedTraitValue value={value as Record<string, unknown>} organizationId={organizationId} /> : field.type === "textbox" && typeof value === "string" && looksLikeHtml(value) ? <RichContent html={value} organizationId={organizationId} /> : displayAssetValue(field, value), wide: field.type === "textbox", href: field.type === "url" ? safeHref(value) : undefined, copy: ["text", "url"].includes(field.type) });
   }
   for (const [key, value] of Object.entries(traits)) {
     if (known.has(key)) continue;
+    const label = protectedNames.get(key) ?? key.replace(/[-_]+/g, " ").replace(/^./, c => c.toUpperCase());
+    if (value === "[REDACTED]" || secretFields.has(key)) { sections[0].rows.push(secretRow(key, label)); continue; }
     const linked = value && typeof value === "object" && !Array.isArray(value) && Array.isArray((value as Record<string, unknown>).values);
-    sections[0].rows.push({ label: key.replace(/[-_]+/g, " ").replace(/^./, c => c.toUpperCase()), value: linked ? <LinkedTraitValue value={value as Record<string, unknown>} organizationId={organizationId} /> : typeof value === "object" ? <TraitValue value={value} /> : value });
+    sections[0].rows.push({ label, value: linked ? <LinkedTraitValue value={value as Record<string, unknown>} organizationId={organizationId} /> : typeof value === "object" ? <TraitValue value={value} /> : value });
   }
-  const protectedCount = Array.isArray(row.secret_fields) ? row.secret_fields.length : 0;
   return <>
     {sections.filter(section => section.rows.length).map((section, index) => <PropertySection key={`${section.title}-${index}`} title={section.title} icon={index === 0 ? Layers : undefined} rows={section.rows} />)}
     {!Object.keys(traits).length && <PropertySection title="Details" icon={Layers}><p className="record-section__empty">This asset has no recorded fields.</p></PropertySection>}
-    {embedded.rows.length > 0 && <PropertySection title="Passwords" icon={KeyRound} rows={embedded.rows.map(item => ({ label: asText(item.name, "Password"), wide: true, value: <span className="record-embedded-secret">{item.username ? <span className="record-prop__mono">{String(item.username)}</span> : null}<SecretField compact passwordId={item.id} hasPassword={Boolean(item.has_password || item.secret_ciphertext)} hasTotp={Boolean(item.has_totp)} itglueOtp={Boolean(item.itglue_otp_enabled)} canEdit={canManage} onChanged={() => setPasswordRefresh(value => value + 1)} /></span> }))} />}
-    {protectedCount > 0 && !embedded.loading && embedded.rows.length === 0 && <div className="record-callout" role="note"><span><strong>{protectedCount} protected field{protectedCount === 1 ? "" : "s"} not yet available</strong>Their values arrive with the next IT Glue sync.</span></div>}
+    {unavailable > 0 && <div className="record-callout" role="note"><span><strong>{unavailable} protected field{unavailable === 1 ? "" : "s"} cannot be revealed here</strong>{refIds.length ? "Your access does not include these passwords, or they were removed." : "Their values arrive with the next IT Glue sync."}</span></div>}
   </>;
 }
 function TraitValue({ value }: { value: unknown }) {
@@ -831,6 +858,7 @@ function Metadata({ entry, row, heading, canManage = false, onChanged }: { entry
         { label: "Primary IP", value: row.ip_address ?? row.primary_ip, copy: true, mono: true },
         { label: "MAC address", value: row.mac_address, copy: true, mono: true },
       ]}>{interfaces.length > 0 && <BfDataTable className="record-interfaces" ariaLabel="Network interfaces" rows={interfaces.map((item, index) => { const attrs = (item.attributes && typeof item.attributes === "object" ? item.attributes : item) as Record<string, unknown>; return { id: String(item.id ?? index), name: asText(attrs.name, `Interface ${index + 1}`), ip: asText(attrs["ip-address"] ?? attrs.ip_address), mac: asText(attrs["mac-address"] ?? attrs.mac_address), primary: attrs.primary ? "Yes" : "" }; })} getRowId={(item) => item.id} columns={[{ id: "name", header: "Interface", accessor: "name" }, { id: "ip", header: "IP address", accessor: "ip", className: "record-prop__mono" }, { id: "mac", header: "MAC address", accessor: "mac", className: "record-prop__mono" }, { id: "primary", header: "Primary", accessor: "primary" }]} />}</PropertySection>
+      <AttachedPasswords row={row} organizationId={organizationId} resourceType="configurations" canManage={canManage} />
       <RecordNotes row={row} />
     </>;
   }
@@ -843,6 +871,7 @@ function Metadata({ entry, row, heading, canManage = false, onChanged }: { entry
         { label: "Phone", value: row.phone ? <a className="record-prop__link" href={`tel:${String(row.phone).replace(/[^+\d]/g, "")}`}>{String(row.phone)}</a> : null },
         { label: "Country", value: row.country },
       ]} />
+      <AttachedPasswords row={row} organizationId={organizationId} resourceType="locations" canManage={canManage} />
       <RecordNotes row={row} />
     </>;
   }

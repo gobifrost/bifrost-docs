@@ -1535,6 +1535,30 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(screen.queryByText(/"resource-url"|"values":/)).not.toBeInTheDocument();
   });
 
+  it("puts a reveal control on custom asset password fields, linked to their imported password", async () => {
+    mocks.get.mockImplementation(async (table: string) => table === "docs-flexible-assets"
+      ? { id: "asset-1", data: { name: "Office Wi-Fi", organization_id: "org-1", flexible_asset_type_id: "type-1", traits: { ssid: "Office", "pre-shared-key": "[REDACTED]" }, secret_fields: ["pre-shared-key"], secret_refs: { "pre-shared-key": "2002168" } } }
+      : { id: "type-1", data: { name: "Wireless", fields: [{ "name-key": "ssid", name: "SSID", kind: "Text" }, { "name-key": "pre-shared-key", name: "Pre-Shared Key", kind: "Password" }] } });
+    mocks.query.mockImplementation(async (table: string) => table === "docs-passwords"
+      ? { documents: [{ id: "pw-1", data: { name: "Pre-Shared Key", organization_id: "org-1", source_id: "2002168", resource_type: "flexible-asset-traits", has_password: true } }], total: 1 }
+      : { documents: [], total: 0 });
+    renderApp("/org/org-1/assets/type-1/asset-1");
+    expect(await screen.findByRole("button", { name: "Reveal password" })).toBeVisible();
+    expect(screen.getByText("Pre-Shared Key")).toBeVisible();
+    expect(screen.queryByText("[REDACTED]")).not.toBeInTheDocument();
+    expect(mocks.query).toHaveBeenCalledWith("docs-passwords", expect.objectContaining({ where: { organization_id: "org-1", archived: false, resource_type: "flexible-asset-traits", source_id: { in: ["2002168"] } } }));
+  });
+
+  it("lists passwords IT Glue attached to a configuration with reveal controls", async () => {
+    mocks.get.mockResolvedValue({ id: "config-1", data: { organization_id: "org-1", source_system: "itglue", source_id: "7505674", name: "NAS" } });
+    mocks.query.mockImplementation(async (table: string, options: { where?: Record<string, unknown> }) => table === "docs-passwords" && options.where?.resource_type === "configurations"
+      ? { documents: [{ id: "pw-2", data: { name: "Root", username: "admin", organization_id: "org-1", resource_type: "configurations", resource_id: "7505674", has_password: true } }], total: 1 }
+      : { documents: [], total: 0 });
+    renderApp("/org/org-1/configurations/config-1");
+    expect(await screen.findByRole("button", { name: "Reveal password" })).toBeVisible();
+    expect(screen.getByText("Root")).toBeVisible();
+  });
+
   it("links a named search result in the parent organization without requiring internal IDs", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
     mocks.get.mockResolvedValue({ id: "config-1", data: { organization_id: "org-1", source_system: "bifrost", name: "Edge firewall" } });

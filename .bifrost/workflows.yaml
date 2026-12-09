@@ -219,6 +219,17 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
     timeout_seconds: 1800
+  b789ce26-4baf-53c7-bd4a-81db02a3acdd:
+    id: b789ce26-4baf-53c7-bd4a-81db02a3acdd
+    name: docs_link_asset_passwords
+    path: functions/secrets.py
+    function_name: docs_link_asset_passwords
+    type: workflow
+    description: "Link custom asset password fields to their imported passwords so they can be revealed (rows imported before the link was stored)."
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
   da211cf6-203b-53a3-9ad2-643f4fa53547:
     id: da211cf6-203b-53a3-9ad2-643f4fa53547
     name: docs_my_access

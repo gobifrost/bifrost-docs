@@ -251,6 +251,27 @@ def project_flexible_asset_traits(
     return safe_traits, sorted(redacted_fields)
 
 
+def flexible_asset_secret_refs(traits: Any, secret_fields: list[str] | set[str]) -> dict[str, str]:
+    """Map each protected trait to the IT Glue password that holds its value.
+
+    IT Glue stores a password field's trait value as the ID of the embedded
+    password record (resource type ``flexible-asset-traits``). The ID is not a
+    secret: it links the field to the encrypted Docs password, whose value is
+    revealed through the usual checked workflow.
+    """
+    if not isinstance(traits, Mapping):
+        return {}
+    wanted = {str(name) for name in secret_fields}
+    refs: dict[str, str] = {}
+    for name, value in traits.items():
+        if str(name) not in wanted or isinstance(value, bool):
+            continue
+        text = str(value).strip() if isinstance(value, (int, str)) else ""
+        if text.isdigit():
+            refs[str(name)] = text
+    return refs
+
+
 def safe_file_name(value: str | None) -> str:
     cleaned = re.sub(r"[^A-Za-z0-9._-]+", "_", (value or "file").strip()).strip("._")
     return (cleaned or "file")[:180]

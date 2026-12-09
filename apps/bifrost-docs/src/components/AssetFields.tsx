@@ -70,6 +70,18 @@ function protectedTraitKeys(rawFields: unknown): Set<string> {
   }));
 }
 
+/** Display names of password and TOTP fields, keyed by trait key (their values are never stored on the asset). */
+export function protectedAssetFieldNames(rawFields: unknown): Map<string, string> {
+  if (!Array.isArray(rawFields)) return new Map();
+  return new Map(rawFields.flatMap((raw): Array<[string, string]> => {
+    const definition = rawDefinition(raw);
+    if (!definition || !protectedTypes.has(normalizedType(definition))) return [];
+    const key = rawKey(definition);
+    const name = typeof definition.name === "string" && definition.name.trim() ? definition.name.trim() : key;
+    return key ? [[key, name]] : [];
+  }));
+}
+
 /** Normalizes safe source definitions. Password and TOTP fields are never rendered or written. */
 export function safeAssetFields(fields: unknown): AssetField[] {
   if (!Array.isArray(fields)) return [];
