@@ -29,6 +29,14 @@
 .docs-shell__rail-control svg { width: 16px; height: 16px; flex: none; }
 .docs-shell__sidebar-nav { flex: 1; min-height: 0; overflow-y: auto; padding-top: 22px; }
 .docs-shell__sidebar-nav { overflow-x: hidden; }
+/* A thin scrollbar that only shows while the pointer is over the navigation; the
+   gutter is reserved so items do not shift when it appears. */
+.docs-shell__sidebar-nav { scrollbar-width: thin; scrollbar-color: transparent transparent; scrollbar-gutter: stable; }
+.docs-shell__sidebar-nav:hover, .docs-shell__sidebar-nav:focus-within { scrollbar-color: color-mix(in srgb, var(--bf-muted) 40%, transparent) transparent; }
+.docs-shell__sidebar-nav::-webkit-scrollbar { width: 8px; }
+.docs-shell__sidebar-nav::-webkit-scrollbar-track { background: transparent; }
+.docs-shell__sidebar-nav::-webkit-scrollbar-thumb { border: 2px solid transparent; border-radius: 999px; background: transparent; background-clip: padding-box; }
+.docs-shell__sidebar-nav:hover::-webkit-scrollbar-thumb { background-color: color-mix(in srgb, var(--bf-muted) 40%, transparent); }
 .docs-shell__sidebar-nav > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
 .docs-shell__sidebar-nav [data-sidebar-nav-item] { min-height: 36px; padding: 0 10px; border-left: 2px solid transparent; border-radius: 0; color: var(--bf-muted); font-size: 13px; font-weight: 500; }
 .docs-shell__sidebar-nav [data-sidebar-nav-item]:hover { background: transparent; color: var(--bf-ink); }
