@@ -57,7 +57,7 @@ export function enabledRecordWhere(): Record<string, unknown> {
 
 export function catalogEnabledWhere(kind: CatalogKind, showDisabled = false): Record<string, unknown> {
   if (showDisabled) return {};
-  // Archived records (2,874 imported IT Glue passwords among them) stay out of lists until asked for.
+  // Archived records (including archived IT Glue passwords) stay out of lists until asked for.
   if (["documents", "passwords", "domains", "ssl-certificates"].includes(kind)) return { archived: { ne: true } };
   return ["configurations", "locations", "flexible-assets"].includes(kind) ? enabledRecordWhere() : {};
 }
