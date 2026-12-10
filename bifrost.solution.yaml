@@ -1,6 +1,6 @@
 slug: bifrost-docs
 name: Bifrost Docs
 logo: apps/bifrost-docs/public/bifrost-logo.svg
-version: 0.3.47
+version: 0.3.48
 allow_outbound_access: false
 allow_inbound_access: true

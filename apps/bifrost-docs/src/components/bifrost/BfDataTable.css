@@ -74,4 +74,6 @@
   outline-offset: -2px;
 }
 .bds-data-table__cell-with-trailing { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.bds-data-table__cell-with-trailing > :first-child { min-width: 0; }
+.bds-data-table__cell-with-trailing > :first-child { flex: 1 1 auto; min-width: 0; }
+/* Trailing controls pin to the cell's end so they line up down the column whatever the name length. */
+.bds-data-table__cell-with-trailing > :last-child { flex: 0 0 auto; margin-left: auto; }
