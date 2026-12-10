@@ -13,24 +13,16 @@
 .record-sheet:not(.is-wide) .record-sheet__rail { margin-top: 8px; padding-top: 24px; border-top: 1px solid var(--bf-line); }
 .wiki-crumbs__current { display: inline-block; max-width: 28ch; overflow: hidden; padding: 3px 6px; color: var(--bf-ink); text-overflow: ellipsis; white-space: nowrap; }
 
-.record-section { container-type: inline-size; padding: 18px 20px; border: 1px solid var(--bf-line); border-radius: var(--bf-radius-surface); background: var(--bf-paper); }
+.record-section { padding: 18px 20px; border: 1px solid var(--bf-line); border-radius: var(--bf-radius-surface); background: var(--bf-paper); }
 .record-section__title { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; color: var(--bf-ink); font-family: var(--bf-font-sans); font-size: 13px; font-weight: 600; }
 .record-section__title svg { color: var(--bf-primary); }
 .record-section__empty { margin: 0; color: var(--bf-muted); font-size: 13px; }
-.record-props { --record-label-width: 150px; display: grid; grid-template-columns: minmax(0, 1fr); column-gap: 32px; margin: 0; }
-/* One fixed label width for every row, so half-width and full-width values start on the same line. */
-.record-prop { display: grid; grid-template-columns: var(--record-label-width) minmax(0, 1fr); gap: 12px; align-items: baseline; min-width: 0; padding: 9px 0; border-top: 1px solid var(--bf-line); }
-.record-prop:first-child { border-top: 0; }
-/* Two columns only when each half still fits a GUID beside its label. */
-@container (min-width: 980px) {
-  .record-props { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .record-prop:first-child:not(.is-wide) + .record-prop:not(.is-wide) { border-top: 0; }
-}
+/* Label above value in a responsive grid: no gap between a short label and its value, and long values get the whole cell. */
+.record-props { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 18px 32px; margin: 0; }
+.record-prop { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .record-prop.is-wide { grid-column: 1 / -1; }
-/* Long text reads top to bottom: label on its own line, content across the full card. */
-.record-prop.is-stacked { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 12px 0; }
 .record-prop.is-stacked dd { display: block; }
-.record-prop dt { color: var(--bf-muted); font-size: 12.5px; font-weight: 400; letter-spacing: normal; line-height: 1.5; text-transform: none; overflow-wrap: anywhere; }
+.record-prop dt { display: flex; align-items: center; gap: 4px; min-height: 20px; color: var(--bf-muted); font-size: 12px; font-weight: 500; letter-spacing: normal; line-height: 1.5; text-transform: none; overflow-wrap: anywhere; }
 .record-prop dd { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin: 0; color: var(--bf-ink); font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
 .record-prop__empty { color: color-mix(in srgb, var(--bf-muted) 80%, transparent); font-style: italic; }
 .record-prop__mono { font-family: var(--bf-font-mono); font-size: 12.5px; }
@@ -43,6 +35,7 @@
 .record-copy.is-copied { color: var(--bf-success); }
 .record-copy:focus-visible { outline: 2px solid var(--bf-primary); outline-offset: 1px; }
 @media (hover: none) { .record-copy { opacity: 1; } }
+.record-prop dt .record-copy { width: 20px; height: 20px; margin: -2px 0; }
 .record-chips { display: inline-flex; flex-wrap: wrap; gap: 6px; }
 .record-chip { display: inline-flex; align-items: center; padding: 1px 9px; border: 1px solid var(--bf-line); border-radius: 999px; background: var(--bf-canvas); color: var(--bf-ink); font-size: 12.5px; line-height: 1.6; text-decoration: none; }
 .record-chip.is-link { color: var(--bf-primary); }
@@ -52,16 +45,12 @@
 .record-section .rich-content { font-size: 14px; line-height: 1.65; }
 .record-prop dd .rich-content > :first-child { margin-top: 0; }
 .record-prop dd .rich-content > :last-child { margin-bottom: 0; }
-/* Line the label up with the text inside a boxed secret instead of the box edge. */
-.record-prop:has(.secret-field__row) { align-items: start; }
-.record-prop:has(.secret-field__row) dt { padding-top: 7px; }
 .record-embedded-secret .secret-field { max-width: 560px; }
 .record-notes { margin: 0; color: var(--bf-ink); font-size: 14px; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   .record-sheet__icon { width: 40px; height: 40px; border-radius: 10px; }
   .record-section { padding: 14px 16px; }
 }
-@media (max-width: 420px) { .record-prop { grid-template-columns: minmax(0, 1fr); gap: 2px; } }
 .record-interfaces { margin-top: 12px; }
 .record-address { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .record-secret { display: grid; gap: 8px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--bf-line); }

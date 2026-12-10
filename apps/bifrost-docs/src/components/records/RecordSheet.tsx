@@ -42,8 +42,8 @@ export function PropertySection({ title, icon: Icon, rows, hideEmpty = false, ch
   return <section className="record-section" aria-label={title}>
     <h2 className="record-section__title">{Icon && <Icon size={15} aria-hidden={true} />}{title}</h2>
     {visible.length > 0 && <dl className="record-props">{visible.map(row => <div key={row.label} className={`record-prop${row.wide || row.stacked ? " is-wide" : ""}${row.stacked ? " is-stacked" : ""}`}>
-      <dt>{row.label}</dt>
-      <dd>{renderValue(row)}{row.copy && !isBlank(row.value) && typeof row.value !== "object" ? <CopyButton value={String(row.value)} label={lowerLabel(row.label)} /> : null}</dd>
+      <dt>{row.label}{row.copy && !isBlank(row.value) && typeof row.value !== "object" ? <CopyButton value={String(row.value)} label={lowerLabel(row.label)} /> : null}</dt>
+      <dd>{renderValue(row)}</dd>
     </div>)}</dl>}
     {rows && !visible.length && !children && <p className="record-section__empty">Nothing recorded yet.</p>}
     {children}
