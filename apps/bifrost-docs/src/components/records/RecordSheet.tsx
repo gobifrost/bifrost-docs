@@ -7,7 +7,7 @@ import { useWideLayout } from "@/components/wiki/DocumentReader";
 import { stableId } from "@/lib/stable-id";
 import "./RecordSheet.css";
 
-export type PropertyRow = { label: string; value: unknown; copy?: boolean; href?: string | null; mono?: boolean; wide?: boolean };
+export type PropertyRow = { label: string; value: unknown; copy?: boolean; href?: string | null; mono?: boolean; wide?: boolean; /** Long-form value: label above, content full width below. Implies wide. */ stacked?: boolean };
 
 const isBlank = (value: unknown) => value === null || value === undefined || (typeof value === "string" && !value.trim()) || (Array.isArray(value) && !value.length);
 
@@ -41,7 +41,7 @@ export function PropertySection({ title, icon: Icon, rows, hideEmpty = false, ch
   const visible = (rows ?? []).filter(row => !hideEmpty || !isBlank(row.value));
   return <section className="record-section" aria-label={title}>
     <h2 className="record-section__title">{Icon && <Icon size={15} aria-hidden={true} />}{title}</h2>
-    {visible.length > 0 && <dl className="record-props">{visible.map(row => <div key={row.label} className={`record-prop${row.wide ? " is-wide" : ""}`}>
+    {visible.length > 0 && <dl className="record-props">{visible.map(row => <div key={row.label} className={`record-prop${row.wide || row.stacked ? " is-wide" : ""}${row.stacked ? " is-stacked" : ""}`}>
       <dt>{row.label}</dt>
       <dd>{renderValue(row)}{row.copy && !isBlank(row.value) && typeof row.value !== "object" ? <CopyButton value={String(row.value)} label={lowerLabel(row.label)} /> : null}</dd>
     </div>)}</dl>}

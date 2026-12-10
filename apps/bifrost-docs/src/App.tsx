@@ -831,7 +831,7 @@ function FlexibleAssetSheet({ row, organizationId, canManage }: { row: Row; orga
     const value = traits[field.key];
     if (value === "[REDACTED]") { sections[sections.length - 1].rows.push(secretRow(field.key, field.name)); continue; }
     const linked = value && typeof value === "object" && !Array.isArray(value) && Array.isArray((value as Record<string, unknown>).values);
-    sections[sections.length - 1].rows.push({ label: field.name, value: linked ? <LinkedTraitValue value={value as Record<string, unknown>} organizationId={organizationId} /> : field.type === "textbox" && typeof value === "string" && looksLikeHtml(value) ? <RichContent html={value} organizationId={organizationId} /> : displayAssetValue(field, value), wide: field.type === "textbox", href: field.type === "url" ? safeHref(value) : undefined, copy: ["text", "url"].includes(field.type) });
+    sections[sections.length - 1].rows.push({ label: field.name, value: linked ? <LinkedTraitValue value={value as Record<string, unknown>} organizationId={organizationId} /> : field.type === "textbox" && typeof value === "string" && looksLikeHtml(value) ? <RichContent html={value} organizationId={organizationId} /> : displayAssetValue(field, value), stacked: field.type === "textbox", href: field.type === "url" ? safeHref(value) : undefined, copy: ["text", "url"].includes(field.type) });
   }
   for (const [key, value] of Object.entries(traits)) {
     if (known.has(key)) continue;
@@ -929,7 +929,7 @@ function Metadata({ entry, row, heading, canManage = false, onChanged }: { entry
       { label: "Signature algorithm", value: row.signature_algorithm },
     ]} />
     <SiteHealthPanel typeKey="ssl-certificates" targetId={row.id} organizationId={organizationId} canCheck={canManage} />
-    {typeof row.certificate === "string" && row.certificate.trim() ? <PropertySection title="Public certificate" icon={CalendarClock} rows={[{ label: "PEM", value: <pre className="record-certificate">{row.certificate}</pre>, copy: true, wide: true }]} /> : null}
+    {typeof row.certificate === "string" && row.certificate.trim() ? <PropertySection title="Public certificate" icon={CalendarClock} rows={[{ label: "PEM", value: <pre className="record-certificate">{row.certificate}</pre>, copy: true, stacked: true }]} /> : null}
     <RecordNotes row={row} />
   </>;
   if (entry.kind === "flexible-assets") return <FlexibleAssetSheet row={row} organizationId={organizationId} canManage={canManage} />;

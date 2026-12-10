@@ -22,11 +22,14 @@
 .record-prop { display: grid; grid-template-columns: var(--record-label-width) minmax(0, 1fr); gap: 12px; align-items: baseline; min-width: 0; padding: 9px 0; border-top: 1px solid var(--bf-line); }
 .record-prop:first-child { border-top: 0; }
 /* Two columns only when each half still fits a GUID beside its label. */
-@container (min-width: 860px) {
+@container (min-width: 980px) {
   .record-props { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .record-prop:first-child:not(.is-wide) + .record-prop:not(.is-wide) { border-top: 0; }
 }
 .record-prop.is-wide { grid-column: 1 / -1; }
+/* Long text reads top to bottom: label on its own line, content across the full card. */
+.record-prop.is-stacked { grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 12px 0; }
+.record-prop.is-stacked dd { display: block; }
 .record-prop dt { color: var(--bf-muted); font-size: 12.5px; font-weight: 400; letter-spacing: normal; line-height: 1.5; text-transform: none; overflow-wrap: anywhere; }
 .record-prop dd { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin: 0; color: var(--bf-ink); font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere; }
 .record-prop__empty { color: color-mix(in srgb, var(--bf-muted) 80%, transparent); font-style: italic; }
