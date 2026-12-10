@@ -39,10 +39,10 @@ const importedB = { id: "destination-b", data: { name: "Endpoints", source_syste
     expect(groups?.[0]?.typeIds).toEqual(["destination-a", "destination-b"]);
     expect(query).toHaveBeenNthCalledWith(3, "docs-flexible-asset-types", expect.objectContaining({ offset: 2, limit: 1 }));
   });
-  it("keeps the organization constraint while loading a scoped type directory", async () => {
+  it("reads the one shared type library in every scope", async () => {
     const query = vi.fn().mockResolvedValue({ documents: [importedB], table_id: "types-uuid" });
     await loadGlobalAssetTypeGroups(query, "org-b");
-    expect(query).toHaveBeenCalledWith("docs-flexible-asset-types", expect.objectContaining({ where: { organization_id: "org-b" } }));
+    expect(query.mock.calls[0][1]).not.toHaveProperty("where");
   });
 
 });

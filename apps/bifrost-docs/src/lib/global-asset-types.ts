@@ -50,9 +50,9 @@ export async function loadGlobalAssetTypeGroups(
     query,
     "docs-flexible-asset-types",
     {
+      // One shared row per type: every scope reads the same small library.
       order_by: "name",
       order_dir: "asc",
-      where: organizationId ? { organization_id: organizationId } : undefined,
     },
     options,
   );

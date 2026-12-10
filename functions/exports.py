@@ -393,9 +393,10 @@ async def export_page(export: dict[str, Any], state: dict[str, Any], org: dict[s
     spec = KINDS[kind]
     include_restricted = bool(export.get("include_restricted"))
     include_passwords = bool(export.get("include_passwords"))
-    where: dict[str, Any] = {"organization_id": org["id"], **_restriction_filter(kind, include_restricted)}
+    # Asset types are shared rows with no organization; each organization's export carries the ones it may see.
+    where: dict[str, Any] = {} if kind == "flexible_asset_types" else {"organization_id": org["id"], **_restriction_filter(kind, include_restricted)}
     try:
-        page = await tables.query(spec["table"], where=where, after_document_id=state.get("cursor") or "", limit=PAGE_SIZE, skip_count=True)
+        page = await tables.query(spec["table"], where=where or None, after_document_id=state.get("cursor") or "", limit=PAGE_SIZE, skip_count=True)
     except Exception:
         if spec.get("optional") and not state.get("cursor"):
             state.setdefault("unavailable", {}).setdefault(org["id"], []).append(kind)
@@ -409,7 +410,7 @@ async def export_page(export: dict[str, Any], state: dict[str, Any], org: dict[s
         row_id = str(row.id)
         data = _data(row)
         if kind == "flexible_asset_types" and org.get("asset_type_ids") is not None:
-            if data.get("organization_id") != org["id"] or row_id not in allowed_type_ids:
+            if row_id not in allowed_type_ids:
                 continue
         elif not _row_visible(kind, data, org, include_restricted):
             continue
@@ -557,12 +558,12 @@ async def runbook_meta(export: dict[str, Any], state: dict[str, Any], org: dict[
             if key == "folders" and org.get("folder_ids") is not None:
                 meta["document_folder_ids"] = _descendants(visible, list(org["folder_ids"]))
     if "flexible_assets" in org["kinds"]:
-        rows = await _all_rows("docs-flexible-asset-types", {"organization_id": org["id"]})
+        rows = await _all_rows("docs-flexible-asset-types", {})
         granted = org.get("asset_type_ids")
         chosen = org.get("asset_type_filter")
         for row in rows:
             row_id, data = str(row.id), _data(row)
-            if data.get("organization_id") != org["id"] or (granted is not None and row_id not in granted) or (chosen is not None and row_id not in chosen):
+            if (granted is not None and row_id not in granted) or (chosen is not None and row_id not in chosen):
                 continue
             meta["asset_types"][row_id] = {"name": rb.text(data.get("name")) or "Untitled type", "fields": data.get("fields") if isinstance(data.get("fields"), list) else []}
     path = f"{export['prefix']}/parts/{state['task_index']:04d}-meta.json"

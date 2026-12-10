@@ -22,6 +22,8 @@ describe("catalog browse contracts", () => {
     expect(catalogEnabledWhere("documents", true)).toEqual({});
     expect(catalogEnabledWhere("configurations")).toEqual({ is_enabled: { ne: false } });
     expect(catalogEnabledWhere("configurations", true)).toEqual({});
-    expect(catalogEnabledWhere("passwords")).toEqual({});
+    expect(catalogEnabledWhere("passwords")).toEqual({ archived: { ne: true } });
+    expect(catalogEnabledWhere("passwords", true)).toEqual({});
+    expect(catalogEnabledWhere("locations")).toEqual({ is_enabled: { ne: false } });
   });
 });

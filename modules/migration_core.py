@@ -17,6 +17,16 @@ def stable_id(target_org_id: str, resource_type: str, source_id: str) -> str:
     return str(uuid.uuid5(NAMESPACE, material))
 
 
+# IT Glue flexible asset types are account-wide, so Docs keeps one shared row per
+# source type instead of a copy in every organization. Shared rows carry no
+# organization_id; every Docs user may read type definitions (field layouts only).
+SHARED_ASSET_TYPE_SCOPE = "shared"
+
+
+def shared_asset_type_id(source_type_id: str) -> str:
+    return stable_id(SHARED_ASSET_TYPE_SCOPE, "flexible_asset_types", str(source_type_id))
+
+
 def migration_item_id(
     run_id: str,
     target_org_id: str,

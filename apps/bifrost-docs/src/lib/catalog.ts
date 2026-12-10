@@ -24,7 +24,7 @@ export type CatalogEntry = {
 
 export const catalogEntries: CatalogEntry[] = [
   { kind: "documents", label: "Documents", singular: "Document", table: "docs-documents", description: "Runbooks, guides, and organization documentation.", searchField: "name", searchLabel: "document name", sourceUrl: true },
-  { kind: "passwords", label: "Passwords", singular: "Password", table: "docs-passwords", description: "Usernames, sites, and categories. The secret values themselves stay in IT Glue.", searchField: "name", searchLabel: "record name", sourceUrl: true },
+  { kind: "passwords", label: "Passwords", singular: "Password", table: "docs-passwords", description: "Credentials, one-time codes, and sign-in links.", searchField: "name", searchLabel: "record name", sourceUrl: true },
   { kind: "configurations", label: "Configurations", singular: "Configuration", table: "docs-configurations", description: "Devices, servers, and network equipment.", searchField: "name", searchLabel: "configuration name" },
   { kind: "locations", label: "Locations", singular: "Location", table: "docs-locations", description: "Offices, sites, and other places you support.", searchField: "name", searchLabel: "location name" },
   { kind: "domains", label: "Domains", singular: "Domain", table: "docs-domains", description: "Registered domains, registrars, and renewal dates.", searchField: "name", searchLabel: "domain name", sourceUrl: true },
@@ -57,7 +57,8 @@ export function enabledRecordWhere(): Record<string, unknown> {
 
 export function catalogEnabledWhere(kind: CatalogKind, showDisabled = false): Record<string, unknown> {
   if (showDisabled) return {};
-  if (kind === "documents") return { archived: { ne: true } };
+  // Archived records (2,874 imported IT Glue passwords among them) stay out of lists until asked for.
+  if (["documents", "passwords", "domains", "ssl-certificates"].includes(kind)) return { archived: { ne: true } };
   return ["configurations", "locations", "flexible-assets"].includes(kind) ? enabledRecordWhere() : {};
 }
 

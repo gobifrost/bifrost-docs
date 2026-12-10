@@ -54,7 +54,7 @@ function useGlobalCounts(organizationId: string) {
     setLoading(true); setError("");
     loadTableCountsSnapshot(
       tables.query as TableQuery,
-      PRIMARY_GLOBAL_KINDS.map((kind) => ({ key: kind, table: catalogEntry(kind).table, ...(kind === "documents" ? { where: { archived: { ne: true } } } : {}) })),
+      PRIMARY_GLOBAL_KINDS.map((kind) => ({ key: kind, table: catalogEntry(kind).table, ...(kind === "documents" || kind === "passwords" ? { where: { archived: { ne: true } } } : {}) })),
       { ...enabledRecordWhere(), ...(organizationId ? { organization_id: organizationId } : {}) },
       { isCurrent: () => active },
     ).then((next) => {
@@ -250,7 +250,7 @@ export function GlobalPage() {
       </Link>; })}</nav>
       <div className="home-columns">
         <section className="home-panel" aria-labelledby="global-configurations-heading"><header><h2 id="global-configurations-heading"><Server size={15} aria-hidden="true" />Configurations by type</h2><Link to="/global/configurations">All configurations</Link></header>
-          <CountList icon={Server} loading={typed.loading} unavailable={Boolean(typed.error)} empty="No configuration types are available in this scope." items={typed.configurationTypes.map(type => ({ key: type.name, name: type.name, count: type.count, to: `/global/configurations?type=${encodeURIComponent(type.name)}` }))} />
+          <CountList icon={Server} loading={typed.loading} unavailable={Boolean(typed.error)} empty="No configuration types are available in this scope." items={typed.configurationTypes.map(type => ({ key: type.name, name: type.name, count: type.count, to: `/global/configurations?configurationType=${encodeURIComponent(type.name)}` }))} />
         </section>
         <section className="home-panel" aria-labelledby="global-custom-assets-heading"><header><h2 id="global-custom-assets-heading"><Layers size={15} aria-hidden="true" />Custom assets by type</h2></header>
           <CountList icon={Layers} loading={typed.loading} unavailable={Boolean(typed.error)} empty="No custom asset types are available in this scope." items={typed.assetTypes.map(type => ({ key: type.id, name: type.name, count: type.count, to: `/global/assets/${type.id}` }))} />

@@ -1327,7 +1327,7 @@ async def test_flexible_assets_enumerate_each_source_type_with_independent_resum
 
     async def query(table, *, where, limit, offset=0):
         assert table == "docs-flexible-asset-types"
-        assert where == {"organization_id": "bifrost-a", "source_system": "itglue"}
+        assert where == {"source_system": "itglue"}  # asset types are shared rows
         return SimpleNamespace(documents=[
             SimpleNamespace(data={"source_id": "type-9"}),
             SimpleNamespace(data={"source_id": "type-10"}),

@@ -1361,38 +1361,21 @@ tables:
       - delete
       when:
         user: is_platform_admin
-    - name: docs_tenant_read
-      description: Provider users see all clients; customer roles see their organization only.
+    - name: docs_asset_type_read
+      description: Asset types are shared field layouts with no organization; every Docs user may read them. Customers still need a type grant to see assets.
       actions:
       - read
       when:
-        and:
-        - or:
-          - call: has_role
-            args:
-            - Bifrost Docs Reader
-          - call: has_role
-            args:
-            - Bifrost Docs Editor
-          - call: has_role
-            args:
-            - Bifrost Docs Administrator
-        - or:
-          - and:
-            - user: is_provider_org
-            - or:
-              - *id001
-              - or:
-                - not:
-                    in:
-                    - user: user_id
-                    - claims: docs_staff_orgs_limited
-                - in:
-                  - row: organization_id
-                  - claims: docs_staff_orgs
-          - eq:
-            - row: organization_id
-            - user: organization_id
+        or:
+        - call: has_role
+          args:
+          - Bifrost Docs Reader
+        - call: has_role
+          args:
+          - Bifrost Docs Editor
+        - call: has_role
+          args:
+          - Bifrost Docs Administrator
     - name: docs_asset_type_admin
       description: Only provider Docs administrators (or platform administrators) manage custom asset types.
       actions:

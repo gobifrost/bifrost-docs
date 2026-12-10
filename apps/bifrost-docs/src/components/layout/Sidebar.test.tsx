@@ -39,8 +39,8 @@ describe("Sidebar realtime data", () => {
         { id: "legacy", data: { organization_id: "org-a" } as Record<string, unknown> },
         { id: "disabled", data: { organization_id: "org-a", is_enabled: false } as Record<string, unknown> },
         { id: "other", data: { organization_id: "org-b", is_enabled: true } as Record<string, unknown> },
-        // Archived documents stay out of the Documents count; other tables have no archived column.
-        ...(table === "docs-documents" ? [{ id: "archived", data: { organization_id: "org-a", is_enabled: true, archived: true } as Record<string, unknown> }] : []),
+        // Archived documents and passwords stay out of their counts, like their lists.
+        ...(table === "docs-documents" || table === "docs-passwords" ? [{ id: "archived", data: { organization_id: "org-a", is_enabled: true, archived: true } as Record<string, unknown> }] : []),
       ].filter(row => (!options.where?.organization_id || row.data.organization_id === options.where.organization_id)
         && ((options.where?.is_enabled as { ne?: boolean })?.ne !== false || row.data.is_enabled !== false)
         && ((options.where?.archived as { ne?: boolean })?.ne !== true || row.data.archived !== true));
@@ -60,7 +60,7 @@ describe("Sidebar realtime data", () => {
         expect(options.where).toEqual({
           is_enabled: { ne: false },
           ...(organizationId ? { organization_id: organizationId } : {}),
-          ...(table === "docs-documents" ? { archived: { ne: true } } : {}),
+          ...(table === "docs-documents" || table === "docs-passwords" ? { archived: { ne: true } } : {}),
         });
       }
     } finally { Object.defineProperty(window, "matchMedia", { configurable: true, value: originalMatchMedia }); }

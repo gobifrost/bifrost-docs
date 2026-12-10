@@ -74,6 +74,19 @@
   outline-offset: -2px;
 }
 .bds-data-table__cell-with-trailing { display: flex; align-items: center; gap: 12px; min-width: 0; }
-.bds-data-table__cell-with-trailing > :first-child { flex: 1 1 auto; min-width: 0; }
+.bds-data-table__cell-with-trailing > :first-child { flex: 1 1 auto; min-width: 7rem; }
 /* Trailing controls pin to the cell's end so they line up down the column whatever the name length. */
 .bds-data-table__cell-with-trailing > :last-child { flex: 0 0 auto; margin-left: auto; }
+
+/* Visual hierarchy: the record title leads, supporting columns recede, empty values fade. */
+/* Only record lists (rows that open something) have a title column to lead with. */
+.bds-data-table tbody tr[data-interactive] td { color: var(--bf-muted); }
+.bds-data-table td .bds-data-table__row-action { color: var(--bf-ink); font-size: 13px; font-weight: 600; }
+.bds-data-table td .bds-data-table__row-action:hover { color: var(--bf-primary); }
+.bds-data-table__table td { height: 42px; padding-block: 6px; }
+.bds-data-table__empty { color: color-mix(in srgb, var(--bf-muted) 45%, transparent); }
+.bds-cell-mono { font-family: var(--bf-font-mono); font-size: 11.5px; letter-spacing: 0; }
+.bds-cell-date { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.bds-status { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 999px; background: var(--bf-cool); color: var(--bf-muted); font-size: 11.5px; font-weight: 600; white-space: nowrap; }
+.bds-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; opacity: .7; }
+.bds-status[data-tone="success"] { background: var(--bf-success-soft); color: var(--bf-success); }

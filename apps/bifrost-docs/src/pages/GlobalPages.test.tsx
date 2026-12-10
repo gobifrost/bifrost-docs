@@ -63,7 +63,8 @@ describe("Global pages", () => {
       expect(options.where).toMatchObject({ is_enabled: { ne: false } });
       if (organizationId) expect(options.where).toMatchObject({ organization_id: organizationId });
       if (table === "docs-configurations") expect(options.where).toMatchObject({ configuration_type_name: "Firewall" });
-      if (table === "docs-flexible-assets") expect(options.where).toMatchObject({ flexible_asset_type_id: { in: organizationId ? ["destination-a"] : ["destination-a", "destination-b"] } });
+      // Types are one shared library: every scope reads the whole directory and filters assets by organization.
+      if (table === "docs-flexible-assets") expect(options.where).toMatchObject({ flexible_asset_type_id: { in: ["destination-a", "destination-b"] } });
     }
   });
 
@@ -122,7 +123,7 @@ describe("Global pages", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Custom assets by type" })).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole("link", { name: /Endpoints/ })).toHaveAttribute("href", "/global/assets/destination-a"));
     expect(screen.getAllByRole("link", { name: /Endpoints/ })).toHaveLength(1);
-    expect(screen.getByRole("link", { name: /Firewall/ })).toHaveAttribute("href", "/global/configurations?type=Firewall");
+    expect(screen.getByRole("link", { name: /Firewall/ })).toHaveAttribute("href", "/global/configurations?configurationType=Firewall");
     expect(countOf("Endpoints")).toHaveTextContent("7");
   });
 

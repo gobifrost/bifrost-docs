@@ -71,6 +71,8 @@ export function useTableInvalidations(
   onInvalidate: () => void,
   onAccessLost?: () => void,
   debounceMs = 250,
+  /** Bulk writers (imports, syncs) emit a change per row: refresh at most this often. */
+  minIntervalMs = 0,
 ) {
   const callback = useRef(onInvalidate);
   const accessLost = useRef(onAccessLost);
@@ -82,13 +84,16 @@ export function useTableInvalidations(
     if (!ids.length) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
+    let lastFired = 0;
     const subscribed = new Set<string>();
     const schedule = () => {
       if (disposed || timer) return;
+      const wait = Math.max(debounceMs, lastFired + minIntervalMs - Date.now());
       timer = setTimeout(() => {
         timer = null;
+        lastFired = Date.now();
         if (!disposed) callback.current();
-      }, debounceMs);
+      }, wait);
     };
     const onEvent = (event: TableEvent, tableId: string) => {
       if (disposed) return;
@@ -113,5 +118,5 @@ export function useTableInvalidations(
       if (timer) clearTimeout(timer);
       unsubscribers.forEach((unsubscribe) => unsubscribe());
     };
-  }, [stableIds, organizationId, debounceMs]);
+  }, [stableIds, organizationId, debounceMs, minIntervalMs]);
 }

@@ -18,7 +18,7 @@ export interface BfDataColumn<Row> {
   className?: string;
   /**
    * Lines of text a primitive cell may occupy before it is clamped with an ellipsis
-   * (the full value moves to the cell's tooltip). Defaults to 2; 0 lets the cell wrap.
+   * (the full value moves to the cell's tooltip). Defaults to 1; 0 lets the cell wrap.
    */
   clampLines?: number;
   /** Controls rendered after the cell (outside the row link), e.g. per-row quick actions. */
@@ -29,7 +29,8 @@ export interface BfDataColumn<Row> {
 
 /** Shared column id for an organization column. BfDataTable always renders it first. */
 export const ORGANIZATION_COLUMN_ID = "organization";
-const DEFAULT_CLAMP_LINES = 2;
+/** One line keeps every row the same height; the full value is in the tooltip. */
+const DEFAULT_CLAMP_LINES = 1;
 
 export function isOrganizationColumn<Row>(column: BfDataColumn<Row>) {
   return column.organization === true || column.id === ORGANIZATION_COLUMN_ID;
@@ -50,6 +51,7 @@ function primitiveText(content: ReactNode): string | null {
 
 function CellContent({ content, lines }: { content: ReactNode; lines: number }) {
   const text = primitiveText(content);
+  if (text !== null && text.trim() === "—") return <span className="bds-data-table__empty" aria-label="None">—</span>;
   if (text === null || lines <= 0) return <>{content}</>;
   return <span className="bds-data-table__cell-text" data-clamp={lines} style={{ "--bds-cell-lines": lines } as CSSProperties} title={text.trim() ? text : undefined}>{content}</span>;
 }

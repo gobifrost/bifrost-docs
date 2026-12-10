@@ -19,11 +19,18 @@ import { useTableInvalidations } from "@/lib/table-realtime";
 import { useDocsOrganizations } from "./useDocsOrganizations";
 import { useSidebarCollapse } from "./useSidebarCollapse";
 import { useMediaQuery } from "@/lib/use-media-query";
+import { readNavSnapshot, writeNavSnapshot } from "@/lib/nav-snapshot";
+
+/** Syncs and imports change rows continuously; recount the sidebar at most this often. */
+const NAV_REFRESH_INTERVAL_MS = 12_000;
 import { BifrostSignature } from "./BifrostSignature";
 import { RecentDropdown } from "./RecentDropdown";
 import { ChevronDown } from "lucide-react";
 
 type SidebarCounts = Record<string, number>;
+
+/** Counted like their lists: archived rows are hidden by default. */
+const ARCHIVED_HIDDEN = new Set(["documents", "passwords", "domains", "ssl-certificates"]);
 
 const CORE_TABLES: Array<{ kind: string; table: string }> = [
   { kind: "passwords", table: "docs-passwords" },
@@ -34,7 +41,7 @@ const CORE_TABLES: Array<{ kind: string; table: string }> = [
   { kind: "ssl-certificates", table: "docs-ssl-certificates" },
 ];
 
-function useCoreCounts(organizationId: string, ready = true) {
+function useCoreCounts(organizationId: string, viewerId: string, ready = true) {
   const [counts, setCounts] = useState<SidebarCounts>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -43,31 +50,34 @@ function useCoreCounts(organizationId: string, ready = true) {
   const [tableScope, setTableScope] = useState("");
   const [snapshotScope, setSnapshotScope] = useState("");
   const scope = `core-counts:${organizationId}`;
-  useEffect(() => { setCounts({}); setTableIds([]); setTableScope(""); setSnapshotScope(""); setLoading(true); setError(""); }, [scope]);
+  useEffect(() => {
+    const cached = readNavSnapshot<SidebarCounts>(viewerId, scope);
+    setCounts(cached ?? {}); setTableIds([]); setTableScope(""); setSnapshotScope(cached ? scope : ""); setLoading(true); setError("");
+  }, [scope, viewerId]);
   useEffect(() => {
     let active = true;
     if (!ready) return; // an empty organization means "global" only once the caller's scope is known
     setLoading(true); setError("");
     loadTableCountsSnapshot(
       tables.query as TableQuery,
-      CORE_TABLES.map(({ kind, table }) => ({ key: kind, table, ...(kind === "documents" ? { where: { archived: { ne: true } } } : {}) })),
+      CORE_TABLES.map(({ kind, table }) => ({ key: kind, table, ...(ARCHIVED_HIDDEN.has(kind) ? { where: { archived: { ne: true } } } : {}) })),
       { ...enabledRecordWhere(), ...(organizationId ? { organization_id: organizationId } : {}) },
       { isCurrent: () => active },
     )
-      .then((next) => { if (active) { setCounts(next.counts); setTableIds(next.tableIds); setTableScope(scope); setSnapshotScope(scope); setLoading(false); } })
+      .then((next) => { if (active) { setCounts(next.counts); writeNavSnapshot(viewerId, scope, next.counts); setTableIds(next.tableIds); setTableScope(scope); setSnapshotScope(scope); setLoading(false); } })
       .catch((failure: unknown) => { if (active) { setCounts({}); setTableIds([]); setTableScope(""); setSnapshotScope(""); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); } });
     return () => {
       active = false;
     };
-  }, [organizationId, refresh, scope, ready]);
-  useTableInvalidations(tableScope === scope ? tableIds : [], organizationId || null, () => setRefresh((value) => value + 1), () => { setCounts({}); setTableIds([]); setTableScope(""); setSnapshotScope(""); setLoading(false); setError(""); });
+  }, [organizationId, refresh, scope, ready, viewerId]);
+  useTableInvalidations(tableScope === scope ? tableIds : [], organizationId || null, () => setRefresh((value) => value + 1), () => { setCounts({}); setTableIds([]); setTableScope(""); setSnapshotScope(""); setLoading(false); setError(""); }, 250, NAV_REFRESH_INTERVAL_MS);
   return { counts, loading, error, hasSnapshot: snapshotScope === scope, retry: () => setRefresh((value) => value + 1) };
 }
 
 type SidebarAssetType = { id: string; name: string; count: number };
 
 /** Asset types plus their enabled record counts, counted the same way as the core entries. */
-function useAssetTypes(organizationId: string, ready = true) {
+function useAssetTypes(organizationId: string, viewerId: string, ready = true) {
   const [types, setTypes] = useState<SidebarAssetType[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -76,7 +86,10 @@ function useAssetTypes(organizationId: string, ready = true) {
   const [tableScope, setTableScope] = useState("");
   const [snapshotScope, setSnapshotScope] = useState("");
   const scope = `asset-types:${organizationId}`;
-  useEffect(() => { setTypes([]); setTableIds([]); setTableScope(""); setSnapshotScope(""); setLoading(true); setError(""); }, [scope]);
+  useEffect(() => {
+    const cached = readNavSnapshot<SidebarAssetType[]>(viewerId, scope);
+    setTypes(Array.isArray(cached) ? cached : []); setTableIds([]); setTableScope(""); setSnapshotScope(Array.isArray(cached) ? scope : ""); setLoading(true); setError("");
+  }, [scope, viewerId]);
   useEffect(() => {
     let active = true;
     let tableId: string | null = null;
@@ -92,14 +105,16 @@ function useAssetTypes(organizationId: string, ready = true) {
       setTableIds([...new Set([...(tableId ? [tableId] : []), ...counts.tableIds])]);
       setTableScope(scope);
       setSnapshotScope(scope);
-      setTypes(groups.map((group) => ({ id: group.id, name: group.name, count: counts.counts[group.id] ?? 0 })));
+      const next = groups.map((group) => ({ id: group.id, name: group.name, count: counts.counts[group.id] ?? 0 }));
+      setTypes(next);
+      writeNavSnapshot(viewerId, scope, next);
       setLoading(false);
     }).catch((failure: unknown) => {
       if (active) { setTypes([]); setTableIds([]); setTableScope(""); setSnapshotScope(""); setError(failure instanceof Error ? failure.message : String(failure)); setLoading(false); }
     });
     return () => { active = false; };
-  }, [organizationId, refresh, scope, ready]);
-  useTableInvalidations(tableScope === scope ? tableIds : [], organizationId || null, () => setRefresh((value) => value + 1), () => { setTypes([]); setTableIds([]); setTableScope(""); setSnapshotScope(""); setLoading(false); setError(""); });
+  }, [organizationId, refresh, scope, ready, viewerId]);
+  useTableInvalidations(tableScope === scope ? tableIds : [], organizationId || null, () => setRefresh((value) => value + 1), () => { setTypes([]); setTableIds([]); setTableScope(""); setSnapshotScope(""); setLoading(false); setError(""); }, 250, NAV_REFRESH_INTERVAL_MS);
   return { types, loading, error, hasSnapshot: snapshotScope === scope, retry: () => setRefresh((value) => value + 1) };
 }
 
@@ -205,7 +220,7 @@ export function Sidebar({
   setIsMobileMenuOpen: (open: boolean) => void;
   onSearchClick: () => void;
 }) {
-  const { organizationId, settled } = useDocsOrganizations();
+  const { organizationId, settled, viewerId } = useDocsOrganizations();
   const { pathname, search } = useLocation();
   const catalogKind = new URLSearchParams(search).get("type");
   const documentCatalog = /^(?:\/org\/[^/]+)?\/browse$/.test(pathname) && (!isCatalogKind(catalogKind) || catalogKind === "documents");
@@ -223,8 +238,8 @@ export function Sidebar({
     return () => media.removeEventListener("change", update);
   }, [setIsMobileMenuOpen]);
   const href = (kind: string) => organizationId ? `/org/${organizationId}/${kind === "flexible-assets" ? "assets" : kind}` : `/global/${kind}`;
-  const { counts, hasSnapshot: hasCountsSnapshot, error: countsError, retry: retryCounts } = useCoreCounts(organizationId, settled);
-  const { types, hasSnapshot: hasTypesSnapshot, error: typesError, retry: retryTypes } = useAssetTypes(organizationId, settled);
+  const { counts, hasSnapshot: hasCountsSnapshot, error: countsError, retry: retryCounts } = useCoreCounts(organizationId, viewerId ?? "", settled);
+  const { types, hasSnapshot: hasTypesSnapshot, error: typesError, retry: retryTypes } = useAssetTypes(organizationId, viewerId ?? "", settled);
   const closeMobileMenu = () => setIsMobileMenuOpen(false);
   const access = useMyAccess(organizationId);
   const visibleTypes = types.filter((item) => canSeeType(access, "flexible-assets", item.id));

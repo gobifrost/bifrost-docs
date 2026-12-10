@@ -230,6 +230,17 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
     timeout_seconds: 1800
+  a781470e-d832-51c5-b68b-d82463196f8d:
+    id: a781470e-d832-51c5-b68b-d82463196f8d
+    name: docs_consolidate_asset_types
+    path: functions/asset_types.py
+    function_name: docs_consolidate_asset_types
+    type: workflow
+    description: "Merge the per-organization copies of each IT Glue asset type into one shared row and repoint assets and grants."
+    category: Bifrost Docs Migration
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 1800
   da211cf6-203b-53a3-9ad2-643f4fa53547:
     id: da211cf6-203b-53a3-9ad2-643f4fa53547
     name: docs_my_access

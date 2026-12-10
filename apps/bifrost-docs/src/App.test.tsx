@@ -1016,13 +1016,12 @@ describe("Bifrost Docs write access and confirmations", () => {
     ));
   });
 
-  it("opens every visible imported copy when choosing a global flexible asset type", async () => {
+  it("opens a shared asset type across every organization from the global grid", async () => {
     mocks.query.mockImplementation(async (table: string) => {
       if (table === "docs-flexible-asset-types") {
         return { documents: [
-          { id: "type-1", data: { name: "Active Directory", fields: [], source_system: "itglue", source_id: "shared-1", organization_id: "org-1" } },
-          { id: "type-2", data: { name: "Active Directory", fields: [], source_system: "itglue", source_id: "shared-1", organization_id: "org-2" } },
-        ], total: 2 };
+          { id: "type-1", data: { name: "Active Directory", fields: [], source_system: "itglue", source_id: "shared-1", organization_id: null } },
+        ], total: 1 };
       }
       return { documents: [], total: 0 };
     });
@@ -1031,13 +1030,16 @@ describe("Bifrost Docs write access and confirmations", () => {
     await screen.findByText("Active Directory");
     expect(screen.getAllByRole("button", { name: /Active Directory/ })).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: /Active Directory/ }));
-    await screen.findByRole("table", { name: "Global Custom assets" });
+    // The global list is the regular list page without an organization filter.
+    await screen.findByRole("table", { name: "Custom assets" });
     await waitFor(() => {
       expect(mocks.query).toHaveBeenCalledWith(
         "docs-flexible-assets",
-        expect.objectContaining({ where: expect.objectContaining({ flexible_asset_type_id: { in: ["type-1", "type-2"] } }) }),
+        expect.objectContaining({ where: expect.objectContaining({ flexible_asset_type_id: "type-1" }) }),
       );
     });
+    const assetQuery = mocks.query.mock.calls.find(([table]) => table === "docs-flexible-assets");
+    expect(assetQuery?.[1].where).not.toHaveProperty("organization_id");
   });
 
   it("shows matching records when searching from the flexible asset type grid", async () => {
@@ -1104,7 +1106,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     ));
   });
 
-  it("does not expose bulk actions for password metadata", async () => {
+  it("offers archive for passwords like other record lists", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Administrator"] };
     mocks.query.mockImplementation(async (table: string) => table === "docs-passwords"
       ? { documents: [
@@ -1114,8 +1116,11 @@ describe("Bifrost Docs write access and confirmations", () => {
     renderApp("/browse?type=passwords");
 
     await screen.findByText("VPN account");
-    expect(screen.queryByRole("button", { name: "Archive selected" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("checkbox", { name: "Select row password-metadata" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "Select row password-metadata" }));
+    expect(screen.getByRole("button", { name: "Archive selected" })).toBeInTheDocument();
+    // Archived passwords are hidden unless asked for.
+    const passwordQuery = mocks.query.mock.calls.find(([table]) => table === "docs-passwords");
+    expect(passwordQuery?.[1].where).toMatchObject({ archived: { ne: true } });
   });
 
   it.each([
@@ -1475,7 +1480,8 @@ describe("Bifrost Docs write access and confirmations", () => {
     fireEvent.change(await within(dialog).findByLabelText("Hostname"), { target: { value: "edge-01" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Create custom asset" }));
     await waitFor(() => expect(mocks.insert).toHaveBeenCalledWith("docs-flexible-assets", expect.objectContaining({ organization_id: "org-1", flexible_asset_type_id: "type-1", traits: { hostname: "edge-01" } })));
-    expect(mocks.query).toHaveBeenCalledWith("docs-flexible-asset-types", expect.objectContaining({ where: { organization_id: "org-1" } }));
+    // Asset types are one shared library: the picker reads it without an organization filter.
+    expect(mocks.query).toHaveBeenCalledWith("docs-flexible-asset-types", expect.objectContaining({ where: {} }));
   });
 
   it("uses one record type selector and clears the previous search when switching kinds", async () => {

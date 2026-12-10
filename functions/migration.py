@@ -20,6 +20,7 @@ from modules.itglue_api import ITGlueClient, ITGlueError, attributes, resource_i
 from modules.managed_files import complete_signed_upload
 from modules.migration_core import (
     DEFAULT_RESOURCE_TYPES,
+    shared_asset_type_id,
     RESOURCE_SPECS,
     ResourceSpec,
     attr,
@@ -1754,6 +1755,7 @@ def _domain_row(
         )
     elif spec.name == "flexible_asset_types":
         base.update(
+            organization_id=None,
             name=attr(attrs, "name"), icon=attr(attrs, "icon"),
             fields=scrub_secrets(source.get("_fields") or []),
         )
@@ -1770,10 +1772,7 @@ def _domain_row(
         base["raw"] = stored_source_projection(protected_source, scrub_secrets)
         base.update(
             is_enabled=not bool(attr(attrs, "archived", default=False)),
-            flexible_asset_type_id=(
-                stable_id(target_org_id, "flexible_asset_types", source_type_id)
-                if source_type_id else ""
-            ),
+            flexible_asset_type_id=shared_asset_type_id(source_type_id) if source_type_id else "",
             name=attr(attrs, "name"),
             traits=scrub_secrets(safe_traits),
             secret_fields=secret_fields,
@@ -2368,7 +2367,11 @@ async def _process_resource(
     mode: str,
 ) -> str:
     source_id = resource_id(source)
-    destination_id = stable_id(target_org_id, spec.name, source_id)
+    destination_id = (
+        shared_asset_type_id(source_id)
+        if spec.name == "flexible_asset_types"
+        else stable_id(target_org_id, spec.name, source_id)
+    )
     item_id = migration_item_id(run_id, target_org_id, spec.name, source_id)
     existing = await tables.get(ITEMS_TABLE, item_id)
     if _data(existing).get("status") in {"succeeded", "skipped"}:
@@ -2393,7 +2396,7 @@ async def _process_resource(
     source_fingerprint = canonical_source_fingerprint(fingerprint_source)
     destination_data = _data(destination)
     if destination is not None and not _is_source_owned_destination(
-        destination_data, target_org_id, source_id
+        destination_data, target_org_id, source_id, shared=spec.name == "flexible_asset_types"
     ):
         await _record_skipped_item(
             run_id,
@@ -2666,20 +2669,18 @@ async def _flexible_asset_fields(
     source_type_id = str(attr(attributes(source), "flexible_asset_type_id", default="") or "")
     if not source_type_id:
         return []
-    type_row = await tables.get(
-        "docs-flexible-asset-types",
-        stable_id(target_org_id, "flexible_asset_types", source_type_id),
-    )
+    type_row = await tables.get("docs-flexible-asset-types", shared_asset_type_id(source_type_id))
     fields = _data(type_row).get("fields")
     return fields if isinstance(fields, list) else []
 
 
 def _is_source_owned_destination(
-    data: Mapping[str, Any], target_org_id: str, source_id: str
+    data: Mapping[str, Any], target_org_id: str, source_id: str, *, shared: bool = False
 ) -> bool:
+    # Shared asset types belong to no organization: every organization's run owns them.
     return (
         data.get("source_system") == "itglue"
-        and str(data.get("organization_id") or "") == target_org_id
+        and (shared or str(data.get("organization_id") or "") == target_org_id)
         and str(data.get("source_id") or "") == source_id
     )
 
@@ -2878,7 +2879,7 @@ async def _flexible_asset_type_source_ids(target_org_id: str) -> list[str]:
     while True:
         page = await tables.query(
             "docs-flexible-asset-types",
-            where={"organization_id": target_org_id, "source_system": "itglue"},
+            where={"source_system": "itglue"},
             limit=1000,
             offset=offset,
         )

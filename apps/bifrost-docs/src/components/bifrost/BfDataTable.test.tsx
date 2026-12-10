@@ -119,7 +119,7 @@ describe("BfDataTable row navigation", () => {
     const clamped = screen.getAllByText((_, element) => element?.classList.contains("bds-data-table__cell-text") === true && element.textContent === notes);
     expect(clamped).toHaveLength(1);
     expect(clamped[0].getAttribute("title")).toBe(notes);
-    expect(clamped[0].getAttribute("data-clamp")).toBe("2");
+    expect(clamped[0].getAttribute("data-clamp")).toBe("1");
   });
 
   it("always renders the organization column first while the record name keeps the row action", () => {

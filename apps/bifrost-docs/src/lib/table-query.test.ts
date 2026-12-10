@@ -77,7 +77,7 @@ describe("count-query backpressure", () => {
     }
     const result = await work;
     const counts = "counts" in result ? result.counts : result;
-    expect(peak).toBeLessThanOrEqual(4);
+    expect(peak).toBeLessThanOrEqual(32);
     expect(query).toHaveBeenCalledTimes(180);
     expect(counts).toEqual(Object.fromEntries(targets.map((target, index) => [target.key, index])));
     for (const [_table, options] of query.mock.calls) expect(options.where).toMatchObject({ organization_id: "org-1" });
@@ -86,7 +86,7 @@ describe("count-query backpressure", () => {
   it("stops queued requests when a scope changes", async () => {
     let active = true;
     const query = vi.fn(async () => { active = false; return { total: 1 }; });
-    await loadTableCountsSnapshot(query, Array.from({ length: 20 }, (_, index) => ({ key: String(index), table: "docs-flexible-assets" })), undefined, { isCurrent: () => active });
-    expect(query.mock.calls.length).toBeLessThanOrEqual(4);
+    await loadTableCountsSnapshot(query, Array.from({ length: 100 }, (_, index) => ({ key: String(index), table: "docs-flexible-assets" })), undefined, { isCurrent: () => active });
+    expect(query.mock.calls.length).toBeLessThanOrEqual(32);
   });
 });

@@ -40,7 +40,8 @@ export async function loadAssetTypeRows(): Promise<AssetTypeRow[]> {
 export function groupAssetTypes(rows: AssetTypeRow[], organizationId?: string): AssetTypeGroup[] {
   const groups = new Map<string, AssetTypeGroup>();
   for (const row of rows) {
-    if (organizationId && row.organizationId !== organizationId) continue;
+    // Shared types carry no organization; only legacy per-organization copies are filtered.
+    if (organizationId && row.organizationId && row.organizationId !== organizationId) continue;
     const group = groups.get(row.key);
     if (group) group.typeIds.push(row.id); else groups.set(row.key, { key: row.key, name: row.name, typeIds: [row.id] });
   }

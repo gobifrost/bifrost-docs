@@ -43,12 +43,11 @@ export function folderPaths(folders: TableDocument[]) {
 export async function loadRunbookChoices(query: TableQuery, organizations: Array<{ id: string; name: string }>) {
   const folders: Array<{ key: string; label: string }> = [];
   const assetTypes: Array<{ key: string; label: string }> = [];
+  // Asset types are shared by every organization: load the library once.
+  const typeRows = await queryAllPages(query, "docs-flexible-asset-types", { order_by: "name", order_dir: "asc" }).catch(() => []);
   await Promise.all(organizations.map(async (organization) => {
     const prefix = organizations.length > 1 ? `${organization.name} · ` : "";
-    const [folderRows, typeRows] = await Promise.all([
-      queryAllPages(query, "docs-document-folders", { where: { organization_id: organization.id }, order_by: "name", order_dir: "asc" }).catch(() => []),
-      queryAllPages(query, "docs-flexible-asset-types", { where: { organization_id: organization.id }, order_by: "name", order_dir: "asc" }).catch(() => []),
-    ]);
+    const folderRows = await queryAllPages(query, "docs-document-folders", { where: { organization_id: organization.id }, order_by: "name", order_dir: "asc" }).catch(() => []);
     folders.push({ key: `${organization.id}:`, label: `${prefix}Unfiled documents` });
     for (const [id, path] of folderPaths(folderRows ?? [])) folders.push({ key: `${organization.id}:${id}`, label: `${prefix}${path}` });
     for (const row of typeRows ?? []) assetTypes.push({ key: `${organization.id}:${row.id}`, label: `${prefix}${text(data(row).name) || "Untitled type"}` });

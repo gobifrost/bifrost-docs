@@ -6,6 +6,7 @@ import pytest
 
 from functions import migration
 from modules.migration_core import (
+    shared_asset_type_id,
     RESOURCE_SPECS,
     flexible_asset_cursor_key,
     flexible_asset_secret_refs,
@@ -150,9 +151,8 @@ async def test_flexible_asset_processing_redacts_password_kinds_and_ambiguous_ri
     assert result == "succeeded"
     row = next(data for table, _, data in upserts if table == "docs-flexible-assets")
 
-    assert row["flexible_asset_type_id"] == stable_id(
-        "org-a", "flexible_asset_types", "type-9"
-    )
+    # Assets point at the one shared row for their IT Glue type, not a per-organization copy.
+    assert row["flexible_asset_type_id"] == shared_asset_type_id("type-9")
     assert row["secret_fields"] == ["admin-password", "unmapped-rich-value"]
     assert row["secret_ciphertext"] is None
     assert row["traits"]["admin-password"] == "[REDACTED]"
