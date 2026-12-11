@@ -9,7 +9,9 @@ import "./RecordSheet.css";
 
 export type PropertyRow = { label: string; value: unknown; copy?: boolean; href?: string | null; mono?: boolean; wide?: boolean; /** Long-form value: label above, content full width below. Implies wide. */ stacked?: boolean };
 
-const isBlank = (value: unknown) => value === null || value === undefined || (typeof value === "string" && !value.trim()) || (Array.isArray(value) && !value.length);
+const isBlank = (value: unknown): boolean => value === null || value === undefined || (typeof value === "string" && !value.trim()) || (Array.isArray(value) && !value.length)
+  // IT Glue tag traits with nothing linked: `{type, values: []}`.
+  || (typeof value === "object" && !Array.isArray(value) && !("$$typeof" in (value as object)) && "values" in (value as object) && isBlank((value as { values?: unknown }).values));
 
 export function CopyButton({ value, label }: { value: string; label: string }) {
   const [copied, setCopied] = useState(false);
@@ -37,15 +39,16 @@ function renderValue(row: PropertyRow): ReactNode {
   return <span className={row.mono ? "record-prop__mono" : undefined}>{text}</span>;
 }
 
-export function PropertySection({ title, icon: Icon, rows, hideEmpty = false, children }: { title: string; icon?: LucideIcon; rows?: PropertyRow[]; hideEmpty?: boolean; children?: ReactNode }) {
-  const visible = (rows ?? []).filter(row => !hideEmpty || !isBlank(row.value));
+/** Empty fields are hidden, as in IT Glue; a section with nothing to show is omitted. */
+export function PropertySection({ title, icon: Icon, rows, children }: { title: string; icon?: LucideIcon; rows?: PropertyRow[]; children?: ReactNode }) {
+  const visible = (rows ?? []).filter(row => !isBlank(row.value));
+  if (!visible.length && !children) return null;
   return <section className="record-section" aria-label={title}>
     <h2 className="record-section__title">{Icon && <Icon size={15} aria-hidden={true} />}{title}</h2>
     {visible.length > 0 && <dl className="record-props">{visible.map(row => <div key={row.label} className={`record-prop${row.wide || row.stacked ? " is-wide" : ""}${row.stacked ? " is-stacked" : ""}`}>
       <dt>{row.label}{row.copy && !isBlank(row.value) && typeof row.value !== "object" ? <CopyButton value={String(row.value)} label={lowerLabel(row.label)} /> : null}</dt>
       <dd>{renderValue(row)}</dd>
     </div>)}</dl>}
-    {rows && !visible.length && !children && <p className="record-section__empty">Nothing recorded yet.</p>}
     {children}
   </section>;
 }

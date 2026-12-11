@@ -16,7 +16,6 @@
 .record-section { padding: 18px 20px; border: 1px solid var(--bf-line); border-radius: var(--bf-radius-surface); background: var(--bf-paper); }
 .record-section__title { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; color: var(--bf-ink); font-family: var(--bf-font-sans); font-size: 13px; font-weight: 600; }
 .record-section__title svg { color: var(--bf-primary); }
-.record-section__empty { margin: 0; color: var(--bf-muted); font-size: 13px; }
 /* Label above value in a responsive grid: no gap between a short label and its value, and long values get the whole cell. */
 .record-props { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 18px 32px; margin: 0; }
 .record-prop { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
