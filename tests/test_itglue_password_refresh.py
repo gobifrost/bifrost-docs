@@ -4,7 +4,7 @@ import pytest
 
 from functions import migration, secrets
 from modules import docs_secrets
-from modules.migration_core import RESOURCE_SPECS, stable_id
+from modules.migration_core import stable_id
 
 ORG = "org-a"
 SOURCE_ID = "7"
@@ -31,25 +31,28 @@ async def test_itglue_refresh_keeps_only_omitted_seed(monkeypatch, password_jour
     unreadable = scenario in {"missing-key", "damaged-ciphertext"}
     detail = {"id": SOURCE_ID, "type": "passwords", "attributes": attrs}
     writes = []
-    item_updates = []
+    records = {}
 
     async def get(table, row_id, **kwargs):
         if table == TABLE and row_id == ROW_ID:
             return SimpleNamespace(id=ROW_ID, data=dict(row))
-        if table == migration.MAP_TABLE:
-            return SimpleNamespace(data={"source_updated_at": "2026-01-01T00:00:00Z"})
-        return None
+        data = records.get((table, row_id))
+        if data is None and table == migration.MAP_TABLE:
+            data = {"source_updated_at": "2026-01-01T00:00:00Z"}
+        return SimpleNamespace(id=row_id, data=dict(data)) if data is not None else None
 
     async def write(table, row_id, data, **kwargs):
         if table == TABLE:
             assert password_journal.locks
             writes.append(dict(data))
             row.update(data)
-        if table == migration.ITEMS_TABLE:
-            item_updates.append(dict(data))
+        else:
+            records.setdefault((table, row_id), {}).update(data)
+        return await get(table, row_id)
 
     async def query(table, **kwargs):
-        return SimpleNamespace(documents=[await get(table, ROW_ID)])
+        rows = [await get(table, ROW_ID)] if table == TABLE else []
+        return SimpleNamespace(documents=rows)
 
     async def fake_detail():
         # Another writer finished after sync/backfill captured its first snapshot.
@@ -66,36 +69,63 @@ async def test_itglue_refresh_keeps_only_omitted_seed(monkeypatch, password_jour
     async def noop(*args, **kwargs):
         pass
 
-    store = SimpleNamespace(get=get, update=write, upsert=write, query=query)
+    async def count(table, where):
+        return sum(
+            kind == table and all(data.get(k) == v for k, v in where.items())
+            for (kind, _), data in records.items()
+        )
+
+    class Client:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        __aexit__ = noop
+
+        async def iter_pages(self, endpoint, *, params, start_page):
+            assert endpoint == "/organizations/source-org/relationships/passwords"
+            source = {"id": SOURCE_ID, "attributes": {"updated-at": "2026-01-02T00:00:00Z"}}
+            yield SimpleNamespace(records=[source], number=1)
+
+        async def get_document(self, endpoint, *, params):
+            assert endpoint == f"/passwords/{SOURCE_ID}"
+            assert params["show_password"] == "true"
+            return {"data": await fake_detail()}
+
+    async def connection(*args, **kwargs):
+        return SimpleNamespace(entity_id="source-org", config={"api_key": "dummy"})
+
+    async def mappings(*args, **kwargs):
+        return [SimpleNamespace(organization_id=ORG, entity_id="source-org", entity_name="Dummy IT Glue org")]
+
+    store = SimpleNamespace(get=get, update=write, upsert=write, query=query, count=count, insert=noop)
     if path == "delta":
-        async def hydrate(*args, **kwargs):
-            return await fake_detail(), [], []
+        dispatches = []
+
+        async def dispatch(ref, *, input_data):
+            dispatches.append((ref, input_data))
+            return "test-execution"
 
         monkeypatch.setattr(migration, "tables", store)
+        monkeypatch.setattr(migration, "integrations", SimpleNamespace(get=connection, list_mappings=mappings))
+        monkeypatch.setattr(migration, "workflows", SimpleNamespace(execute=dispatch))
+        monkeypatch.setattr(migration, "context", SimpleNamespace(is_platform_admin=True))
+        monkeypatch.setattr(migration, "ITGlueClient", Client)
         monkeypatch.setattr(migration, "_KEYRING", KEYRING)
-        monkeypatch.setattr(migration, "_hydrate_resource", hydrate)
         monkeypatch.setattr(migration, "_sync_resource_children", noop)
+        monkeypatch.setattr(migration, "_reconcile_resource", noop)
         monkeypatch.setattr(migration, "_record_unclassified_restriction", noop)
-        spec = next(spec for spec in RESOURCE_SPECS if spec.name == "passwords")
-        source = {"id": SOURCE_ID, "attributes": {"updated-at": "2026-01-02T00:00:00Z"}}
-        result = await migration._process_resource(None, "run-1", "source-org", ORG, spec, source, "delta")
+        started = await migration.docs_migration_start([ORG], resource_types=["passwords"], mode="delta")
+        assert dispatches == [(migration.RUN_REF, {"run_id": started["run_id"]})]
+        result = await migration.docs_migration_run(started["run_id"])
         if unreadable:
-            assert result == "failed" and item_updates[-1]["status"] == "failed"
+            assert result["status"] == "completed_with_errors" and result["counts"]["failed"] == 1
         else:
-            assert result == "succeeded" and row["name"] == "Source name"
+            assert result["status"] == "completed" and result["counts"]["succeeded"] == 1
+            assert row["name"] == "Source name"
     else:
-        class Client:
-            def __init__(self, *args, **kwargs):
-                pass
-
-            async def get_document(self, *args, **kwargs):
-                return {"data": await fake_detail()}
-
-            __aexit__ = noop
-
-        async def connection(*args, **kwargs):
-            return SimpleNamespace(config={"api_key": "dummy"})
-
         async def load_keyring():
             return KEYRING
 
