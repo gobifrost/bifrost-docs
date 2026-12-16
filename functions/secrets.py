@@ -17,9 +17,11 @@ from typing import Any
 from bifrost import UserError, context, integrations, tables, workflow
 
 from functions.export_recovery import _open_archive, _source_api
-from modules import assets, docs_access, revisions
+from modules import assets, docs_access, record_journal, revisions
 from modules.docs_access import caller_is_provider, require_docs_admin, require_editor, require_type, require_unrestricted_or_admin
-from modules.docs_secrets import decrypt_with, encrypt_with, initialize_keyring, load_keyring, totp_code
+from modules.docs_secrets import (
+    decrypt_with, encrypt_with, initialize_keyring, load_keyring, source_password_columns, totp_code,
+)
 from modules.itglue_api import ITGlueClient, ITGlueError, attributes
 from modules.migration_core import flexible_asset_secret_refs
 
@@ -30,6 +32,14 @@ AUDIT_TABLE = "docs-audit-events"
 def _data(row: Any) -> dict[str, Any]:
     value = getattr(row, "data", None)
     return value if isinstance(value, dict) else {}
+
+
+def _source_password_matches(data: dict[str, Any], org: str, source_id: str) -> bool:
+    return (
+        data.get("organization_id") == org
+        and data.get("source_system") == "itglue"
+        and str(data.get("source_id") or "") == str(source_id)
+    )
 
 
 def _caller_org_id() -> str:
@@ -100,19 +110,23 @@ async def docs_set_password_secret(password_id: str, password: str | None = None
     await require_editor("Changing a password")
     row_id, data = await _authorized_password(password_id)
     organization_id = str(data["organization_id"])
-    keyring = await load_keyring()
-    current = decrypt_with(keyring, organization_id, PASSWORDS_TABLE, row_id, data)
-    for key, value in (("password", password), ("notes", notes), ("otp_secret", otp_secret)):
-        if value is not None:
-            current[key] = value.strip() if key == "otp_secret" else value
-    if current.get("otp_secret"):
-        totp_code(current["otp_secret"])  # validate the seed before storing it
-    sealed = encrypt_with(keyring, organization_id, PASSWORDS_TABLE, row_id, current)
-    # Keep the previous sealed value so an overwritten password can be restored (never shown).
-    await revisions.record("passwords", row_id, organization_id, data)
-    await tables.update(PASSWORDS_TABLE, row_id, {**sealed, "has_password": bool(current.get("password")), "has_totp": bool(current.get("otp_secret")), "has_notes": bool(current.get("notes"))}, scope=organization_id)
-    await _audit(organization_id, "secret.updated", row_id, f"Updated secret for {data.get('name') or 'password'}", {"fields": [k for k, v in (("password", password), ("notes", notes), ("otp_secret", otp_secret)) if v is not None]})
-    return {"password_id": row_id, "has_password": bool(current.get("password")), "has_totp": bool(current.get("otp_secret"))}
+    async with record_journal.exclusive(organization_id, "passwords", row_id):
+        _, data = await _authorized_password(row_id)
+        if data["organization_id"] != organization_id:
+            raise UserError("Password changed during the edit. Retry this record.")
+        keyring = await load_keyring()
+        current = decrypt_with(keyring, organization_id, PASSWORDS_TABLE, row_id, data)
+        for key, value in (("password", password), ("notes", notes), ("otp_secret", otp_secret)):
+            if value is not None:
+                current[key] = value.strip() if key == "otp_secret" else value
+        if current.get("otp_secret"):
+            totp_code(current["otp_secret"])  # validate the seed before storing it
+        sealed = encrypt_with(keyring, organization_id, PASSWORDS_TABLE, row_id, current)
+        # Keep the previous sealed value so an overwritten password can be restored (never shown).
+        await revisions.record("passwords", row_id, organization_id, data)
+        await tables.update(PASSWORDS_TABLE, row_id, {**sealed, "has_password": bool(current.get("password")), "has_totp": bool(current.get("otp_secret")), "has_notes": bool(current.get("notes"))}, scope=organization_id)
+        await _audit(organization_id, "secret.updated", row_id, f"Updated secret for {data.get('name') or 'password'}", {"fields": [k for k, v in (("password", password), ("notes", notes), ("otp_secret", otp_secret)) if v is not None]})
+        return {"password_id": row_id, "has_password": bool(current.get("password")), "has_totp": bool(current.get("otp_secret"))}
 
 
 @workflow(name="docs_secrets_backfill", description="Encrypt IT Glue password values for rows imported before secrets were stored.", category="Bifrost Docs Migration")
@@ -153,13 +167,25 @@ async def docs_secrets_backfill(after_id: str = "", budget_seconds: int = 240, f
                 except ITGlueError as exc:
                     stats["missing_source" if exc.status_code == 404 else "errors"] += 1
                     continue
-                attrs = attributes(detail.get("data") or {})
-                payload = {"password": attrs.get("password"), "notes": attrs.get("notes"), "otp_secret": attrs.get("otp-secret") or attrs.get("otp_secret")}
-                otp_enabled = bool(attrs.get("otp-enabled") or attrs.get("otp_enabled"))
-                stats["with_otp"] += int(bool(payload["otp_secret"]))
-                stats["otp_enabled_without_seed"] += int(otp_enabled and not payload["otp_secret"])
-                sealed = encrypt_with(keyring, organization_id, PASSWORDS_TABLE, str(row.id), payload)
-                await tables.update(PASSWORDS_TABLE, str(row.id), {**sealed, "has_password": bool(payload["password"]), "has_totp": bool(payload["otp_secret"]), "itglue_otp_enabled": otp_enabled, "has_notes": bool(payload["notes"])}, scope=organization_id)
+                row_id = str(row.id)
+                try:
+                    async with record_journal.exclusive(organization_id, "passwords", row_id):
+                        current = _data(await tables.get(PASSWORDS_TABLE, row_id, scope=organization_id))
+                        if not _source_password_matches(current, organization_id, data["source_id"]):
+                            raise UserError("Password changed during backfill. Retry this record.")
+                        if current.get("secret_ciphertext") and not force:
+                            stats["already"] += 1
+                            continue
+                        columns = source_password_columns(
+                            keyring, organization_id, PASSWORDS_TABLE, row_id,
+                            attributes(detail.get("data") or {}), current,
+                        )
+                        await tables.update(PASSWORDS_TABLE, row_id, columns, scope=organization_id)
+                except UserError:
+                    stats["errors"] += 1
+                    continue
+                stats["with_otp"] += int(columns["has_totp"])
+                stats["otp_enabled_without_seed"] += int(columns["itglue_otp_enabled"] and not columns["has_totp"])
                 stats["encrypted"] += 1
             if len(rows) < 100:
                 return {"done": True, "next_after_id": None, **stats}
@@ -326,11 +352,17 @@ async def docs_import_otp_seeds(organization_id: str, force: bool = False) -> di
         if not seed:
             stats["not_in_export"] += 1
             continue
-        data = _data(row)
-        payload = decrypt_with(keyring, org, PASSWORDS_TABLE, str(row.id), data)
-        payload["otp_secret"] = seed
-        sealed = encrypt_with(keyring, org, PASSWORDS_TABLE, str(row.id), payload)
-        await tables.update(PASSWORDS_TABLE, str(row.id), {**sealed, "has_totp": True, "itglue_otp_enabled": True}, scope=org)
-        await _audit(org, "secret.otp_imported", str(row.id), f"Imported the one-time password seed for {data.get('name') or 'a password'} from an IT Glue export")
-        stats["imported"] += 1
+        row_id = str(row.id)
+        async with record_journal.exclusive(org, "passwords", row_id):
+            data = _data(await tables.get(PASSWORDS_TABLE, row_id, scope=org))
+            if not _source_password_matches(data, org, source_id):
+                raise UserError("Password changed during OTP import. Retry this record.")
+            if not force and (not data.get("itglue_otp_enabled") or data.get("has_totp")):
+                continue
+            payload = decrypt_with(keyring, org, PASSWORDS_TABLE, row_id, data)
+            payload["otp_secret"] = seed
+            sealed = encrypt_with(keyring, org, PASSWORDS_TABLE, row_id, payload)
+            await tables.update(PASSWORDS_TABLE, row_id, {**sealed, "has_totp": True, "itglue_otp_enabled": True}, scope=org)
+            await _audit(org, "secret.otp_imported", row_id, f"Imported the one-time password seed for {data.get('name') or 'a password'} from an IT Glue export")
+            stats["imported"] += 1
     return stats

@@ -149,7 +149,7 @@ def test_other_organizations_records_are_not_found(env) -> None:
         asyncio.run(revision_workflows.docs_update_record("configurations", "cfg-b", {"name": "Mine"}))
 
 
-def test_password_revisions_hide_secrets_but_restore_them(env) -> None:
+def test_password_revisions_hide_secrets_but_restore_them(env, password_journal) -> None:
     before = env.store.rows[("docs-passwords", "pw-1")]
     asyncio.run(revisions.record("passwords", "pw-1", "org-a", dict(before)))
     env.store.rows[("docs-passwords", "pw-1")].update(secret_ciphertext="NEW", secret_nonce="N2")

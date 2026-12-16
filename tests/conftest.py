@@ -106,3 +106,29 @@ def completed_asset_upgrade(request, monkeypatch):
             return SimpleNamespace(data={"state": "complete", "upgrade": assets.VERSION})
 
     monkeypatch.setattr(assets, "tables", Complete())
+
+
+@pytest.fixture
+def password_journal(monkeypatch):
+    """Use the real per-row lock with an in-memory, create-only table."""
+    from modules import record_journal
+
+    class Journal:
+        def __init__(self):
+            self.locks = {}
+
+        async def insert(self, table, data, *, id, scope):
+            assert table == record_journal.JOURNAL and data["organization_id"] == scope
+            if id in self.locks:
+                raise ValueError("Lock already exists")
+            self.locks[id] = dict(data)
+
+        async def get(self, table, id, *, scope):
+            return self.locks.get(id)
+
+        async def delete_document(self, table, id, *, scope):
+            self.locks.pop(id)
+
+    journal = Journal()
+    monkeypatch.setattr(record_journal, "tables", journal)
+    return journal

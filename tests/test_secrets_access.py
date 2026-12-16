@@ -74,7 +74,7 @@ def test_reveal_is_denied_without_password_grant_or_for_restricted_or_foreign_ro
         asyncio.run(secrets.docs_reveal_secret("pw-1"))
 
 
-def test_editor_sets_secret_and_reader_cannot(monkeypatch, keyring, docs_roles):
+def test_editor_sets_secret_and_reader_cannot(monkeypatch, keyring, docs_roles, password_journal):
     store = _Store({"pw-1": _password_row()})
     monkeypatch.setattr(secrets, "tables", store)
     _customer(monkeypatch, secrets)
@@ -158,7 +158,7 @@ def test_export_reader_returns_only_wanted_valid_seeds():
     assert secrets.read_export_otp_seeds(archive, b"pw", {"1", "3", "4"}) == {"1": "GEZDGNBVGY3TQOJQ"}
 
 
-def test_import_seals_seeds_audits_and_always_deletes_export(monkeypatch, keyring, docs_roles):
+def test_import_seals_seeds_audits_and_always_deletes_export(monkeypatch, keyring, docs_roles, password_journal):
     _customer(monkeypatch, secrets)
     monkeypatch.setattr(secrets, "caller_is_provider", lambda: True)
     async def admin():

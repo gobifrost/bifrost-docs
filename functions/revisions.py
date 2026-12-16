@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from typing import Any
 
 from bifrost import UserError, context, tables, workflow
 
-from modules import assets, docs_access, revisions
+from modules import assets, docs_access, record_journal, revisions
 from functions import record_writes
 from modules.record_references import validate_document_references
 from modules.asset_traits import public_trait_keys
@@ -185,12 +186,18 @@ async def docs_restore_revision(revision_id: str) -> dict[str, Any]:
         folder = await tables.get("docs-document-folders", str(restored["folder_id"]))
         if folder is None or (not docs_access.is_unrestricted(_data(folder)) and not await docs_access.caller_is_docs_admin()):
             restored.pop("folder_id")  # the old folder is gone or now restricted; keep the current one
-    changed = revisions.changed_fields(kind, data, {**data, **restored})
-    if not changed:
-        return {"record_id": row_id, "changed": []}
-    table, _ = revisions.tracked(kind)
-    await revisions.record(kind, row_id, org_id, data, action="restore")
-    await tables.update(table, row_id, restored, scope=org_id)
+    lock = record_journal.exclusive(org_id, kind, row_id) if kind == "passwords" else nullcontext()
+    async with lock:
+        if kind == "passwords":
+            _, data, current_org = await _authorized_record(kind, row_id, write=True)
+            if current_org != org_id:
+                raise UserError("Revision not found")
+        changed = revisions.changed_fields(kind, data, {**data, **restored})
+        if not changed:
+            return {"record_id": row_id, "changed": []}
+        table, _ = revisions.tracked(kind)
+        await revisions.record(kind, row_id, org_id, data, action="restore")
+        await tables.update(table, row_id, restored, scope=org_id)
     if kind == "documents":
         from functions.indexing import sync_document_index
         try:
