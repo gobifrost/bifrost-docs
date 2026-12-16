@@ -50,6 +50,8 @@ import { richImageError } from "@/lib/rich-image";
 import { createAuthoredHtml } from "@/lib/authored-html";
 import { AuthoredHtmlControls } from "./AuthoredHtmlControls";
 import { BfActionMenu } from "./bifrost/BfActionMenu";
+import { dismissRecordSuggestions, insertRecordReference, recordSuggestions } from "./RecordSuggestions";
+import { normalizeLegacyEditorColors } from "@/lib/document-styles";
 
 const MANAGED_IMAGE_REFERENCE = /^bifrost-(?:attachment|pending):[^\s"'<>]+$/;
 const MANAGED_ATTACHMENT_REFERENCE = /^bifrost-attachment:([^\s"'<>]+)$/;
@@ -298,7 +300,7 @@ function Toolbar({ organizationId, documentId, openHtml, editor, onImageUpload, 
     {choosing && organizationId && <SearchDialog container={toolbar.current?.closest("dialog")} open onOpenChange={setChoosing} organizationScope={organizationId}
       excludedRecord={documentId ? { kind: "documents", id: documentId } : undefined} title="Insert record"
       onSelect={result => {
-        editor.chain().focus().insertContent({ type: "recordReference", attrs: { reference: `${result.kind}:${result.id}` } }).run();
+        insertRecordReference(editor, result);
         setChoosing(false);
       }} />}
     {videoError && <p className="rich-image-error" role="alert">{videoError}</p>}
@@ -336,6 +338,8 @@ export function RichEditor({
   const objectUrls = useRef(new Set<string>());
   const hydrationVersion = useRef(0);
   const previousOrganizationId = useRef(organizationId);
+  const mentionScope = useRef({ organizationId, documentId });
+  mentionScope.current = { organizationId, documentId };
   const suppressUpdate = useRef(false);
   const uploadRef = useRef(onImageUpload);
   const editorRef = useRef<Editor | null>(null);
@@ -372,7 +376,11 @@ export function RichEditor({
     return preview;
   }
   function parseHtml(activeEditor: Editor, html: string) {
-    return htmlTools ? htmlTools.parse(activeEditor, html, imageSource) : editorHtmlForManagedImages(html, previewMap.current);
+    return htmlTools ? htmlTools.parse(activeEditor, html, imageSource) : legacyEditorHtml(html);
+  }
+
+  function legacyEditorHtml(html: string) {
+    return editorHtmlForManagedImages(normalizeLegacyEditorColors(html), previewMap.current);
   }
   const insertImageFiles = async (view: Editor["view"], files: File[]) => {
     const upload = uploadRef.current;
@@ -456,6 +464,7 @@ export function RichEditor({
         ...(htmlTools?.extensions ?? []),
         VideoEmbed,
         recordNode(),
+        recordSuggestions(() => mentionScope.current),
         TiptapLink.configure({ openOnClick: false }),
         Image.configure({ inline: false }),
         Table.configure({ resizable: true }),
@@ -464,7 +473,7 @@ export function RichEditor({
         TableCell,
         Placeholder.configure({ placeholder }),
       ],
-      content: htmlTools ? "" : editorHtmlForManagedImages(value, previewMap.current),
+      content: htmlTools ? "" : legacyEditorHtml(value),
       onBeforeCreate: ({ editor: active }) => {
         if (!htmlTools) return;
         const content = htmlTools.parse(active, value, imageSource);
@@ -480,7 +489,7 @@ export function RichEditor({
         if (updated.isEditable && !suppressUpdate.current) onChange(serializedManagedImageHtml(updated.getHTML(), previewMap.current, transientPasteSources.current));
       },
       editorProps: {
-        attributes: { "aria-label": label },
+        attributes: { "aria-label": label, role: "textbox", "aria-multiline": "true", "aria-autocomplete": "list" },
         handlePaste: (view, event) => {
           if (!uploadRef.current) return false;
           const clipboard = event.clipboardData;
@@ -501,6 +510,10 @@ export function RichEditor({
     [],
   );
   editorRef.current = editor;
+
+  useEffect(() => {
+    if (editor) dismissRecordSuggestions(editor);
+  }, [editor, organizationId, documentId]);
 
   useEffect(() => {
     if (!editor) return;
