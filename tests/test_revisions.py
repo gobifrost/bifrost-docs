@@ -161,6 +161,56 @@ def test_password_revisions_hide_secrets_but_restore_them(env) -> None:
     assert env.store.rows[("docs-passwords", "pw-1")]["secret_ciphertext"] == "OLD"
 
 
+def test_password_archive_preserves_encrypted_state_history_and_audit(env, docs_roles) -> None:
+    from functions import secrets
+    from modules import docs_secrets
+
+    docs_roles.members["role-admin"].clear()
+    keyring = (1, {1: b"k" * 32})
+    password = env.store.rows["docs-passwords", "pw-1"]
+    encrypted = docs_secrets.encrypt_with(keyring, "org-a", secrets.PASSWORDS_TABLE, "pw-1", {"password": "fixture"})
+    password.update(encrypted)
+    asyncio.run(revision_workflows.docs_update_record("passwords", "pw-1", {"name": "Updated name"}))
+    history = dict(env.revisions.rows)
+    audit = env.store.audits
+
+    assert asyncio.run(revision_workflows.docs_set_password_archived("pw-1", True))["archived"] is True
+    assert password["archived"] is True
+    assert asyncio.run(revision_workflows.docs_set_password_archived("pw-1", False))["archived"] is False
+    assert password["archived"] is False
+    assert {key: password[key] for key in encrypted} == encrypted
+    [previous] = history.values()
+    assert {key: previous["values"][key] for key in encrypted} == encrypted
+    assert docs_secrets.decrypt_with(keyring, "org-a", secrets.PASSWORDS_TABLE, "pw-1", password) == {"password": "fixture"}
+    assert env.revisions.rows == history and env.store.audits == audit
+
+
+@pytest.mark.parametrize("denial", ["reader", "restricted", "another_org", "no_grant", "limited_staff"])
+def test_password_archive_respects_existing_record_permissions(env, docs_roles, docs_grants, monkeypatch, denial) -> None:
+    docs_roles.members["role-admin"].clear()
+    password = env.store.rows["docs-passwords", "pw-1"]
+    if denial == "reader":
+        docs_roles.members["role-editor"].clear()
+        docs_roles.members["role-reader"].add("user-1")
+    elif denial == "restricted":
+        password["restricted"] = True
+    elif denial == "another_org":
+        env.ctx.org_id = "org-b"
+    elif denial == "no_grant":
+        docs_grants.type_keys.remove("passwords")
+    elif denial == "limited_staff":
+        env.ctx.organization.is_provider = True
+
+        async def staff_scope():
+            return None, {"org-b"}
+
+        monkeypatch.setattr(docs_access, "staff_scope", staff_scope)
+
+    with pytest.raises(docs_access.UserError):
+        asyncio.run(revision_workflows.docs_set_password_archived("pw-1", True))
+    assert env.store.writes == 0
+
+
 def test_document_metadata_is_visible_in_history_and_restored(env) -> None:
     before = dict(env.store.rows[("docs-documents", "doc-1")])
     asyncio.run(revisions.record("documents", "doc-1", "org-a", before))

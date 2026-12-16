@@ -103,6 +103,20 @@ async def docs_update_record(kind: str, record_id: str, values: dict[str, Any]) 
     return {"record_id": row_id, "changed": changed}
 
 
+@workflow(
+    name="docs_set_password_archived",
+    description="Archive or unarchive a password record.",
+    category="Bifrost Docs",
+)
+async def docs_set_password_archived(password_id: str, archived: bool) -> dict[str, Any]:
+    row_id, data, org_id = await _authorized_record("passwords", password_id, write=True)
+    if bool(data.get("archived")) != archived:
+        table, _ = revisions.tracked("passwords")
+        if await tables.update(table, row_id, {"archived": archived}, scope=org_id) is None:
+            raise UserError("Record not found")
+    return {"record_id": row_id, "archived": archived}
+
+
 @workflow(name="docs_list_revisions", description="Earlier revisions of a document or record, newest first, without secret values.", category="Bifrost Docs")
 async def docs_list_revisions(kind: str, record_id: str) -> dict[str, Any]:
     if kind in record_writes.KINDS:

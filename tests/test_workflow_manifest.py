@@ -64,6 +64,20 @@ def test_audit_and_document_state_are_written_only_by_guarded_workflows() -> Non
     assert [policy["name"] for policy in attachments_table["policies"]] == ["platform_admin_bypass", "docs_tenant_read_unrestricted_by_type"]
 
 
+def test_password_table_grants_only_reads_to_docs_roles() -> None:
+    tables = yaml.safe_load((ROOT / ".bifrost/tables.yaml").read_text())["tables"]
+    passwords = next(table for table in tables.values() if table["name"] == "docs-passwords")
+    recovery, tenant = passwords["policies"]
+    assert recovery["when"] == {"user": "is_platform_admin"}
+    assert set(recovery["actions"]) == {"read", "create", "update", "delete"}
+    assert tenant["actions"] == ["read"]
+
+    workflows = yaml.safe_load((ROOT / ".bifrost/workflows.yaml").read_text())["workflows"]
+    archive = next(entry for entry in workflows.values() if entry["name"] == "docs_set_password_archived")
+    assert archive["access_level"] == "role_based"
+    assert set(archive["role_names"]) == {"Bifrost Docs Editor", "Bifrost Docs Administrator"}
+
+
 def test_customer_reads_of_typed_records_require_an_asset_type_grant() -> None:
     tables = yaml.safe_load((ROOT / ".bifrost/tables.yaml").read_text())["tables"]
     gated = {"docs-documents", "docs-document-folders", "docs-passwords", "docs-password-folders", "docs-assets", "docs-locations", "docs-attachments"}

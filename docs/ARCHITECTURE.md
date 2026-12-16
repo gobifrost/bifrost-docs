@@ -142,8 +142,9 @@ organization, starting at offset zero and following `next_offset` until it is nu
 
 The app contract is role-aware full CRUD for supported documentation
 records, with source links, attachment and relationship handling, and an
-Administrator-only migration area. Password values are never edited through table
-writes; they change only through `docs_set_password_secret`.
+Administrator-only migration area. Password records are read-only through the
+browser table API. Authorized workflows handle secret edits, revision restores
+and archive changes. Platform administrators retain their recovery policy.
 
 ### Native authoring
 

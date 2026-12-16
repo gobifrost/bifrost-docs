@@ -551,6 +551,7 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId, withi
   const [bulkMoving, setBulkMoving] = useState(false);
   const bulkUpdateRecord = useWorkflowMutation(REVISION_WORKFLOWS.update);
   const bulkArchive = useWorkflowMutation<BulkArchiveResult>(documentMutationRefs.bulkArchive);
+  const setPasswordArchived = useWorkflowMutation("functions/revisions.py::docs_set_password_archived");
   const updateDocument = useWorkflowMutation(documentMutationRefs.update);
   const updateDraft = useWorkflowMutation("functions/authoring.py::docs_update_draft");
 
@@ -647,8 +648,11 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId, withi
     setBulkArchiving(true); setBulkArchiveError("");
     try {
       if (kind !== "documents") {
-        // Passwords, domains and certificates have no index to clean up: archive is a plain field change.
-        const results = await Promise.allSettled(selectedDocumentIds.map((id) => tables.update(entry.table, id, { archived: target })));
+        const results = await Promise.allSettled(selectedDocumentIds.map((id) =>
+          kind === "passwords"
+            ? setPasswordArchived.mutate({ password_id: id, archived: target })
+            : tables.update(entry.table, id, { archived: target }),
+        ));
         const changed = results.filter((result) => result.status === "fulfilled").length;
         const failed = results.length - changed;
         setBulkArchiveNotice(`${changed} ${lowerLabel(changed === 1 ? entry.singular : entry.label)} ${target ? "archived" : "restored"}.`);
