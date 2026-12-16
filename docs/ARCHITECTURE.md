@@ -135,7 +135,12 @@ restricted managed-file location rather than the general content location.
 Knowledge indexing is deliberately a safe subset: it accepts only non-restricted,
 non-archived document content with a stable citation and rejects a row with
 secret-shaped data. Restricted or otherwise ineligible rows remove any existing
-knowledge entry. The app contract is role-aware full CRUD for supported documentation
+knowledge entry. The index uses text from document HTML, including headings,
+list items, link labels and table cells. To refresh existing entries after an
+upgrade, run `docs_sync_knowledge_index` as a Docs Administrator for each
+organization, starting at offset zero and following `next_offset` until it is null.
+
+The app contract is role-aware full CRUD for supported documentation
 records, with source links, attachment and relationship handling, and an
 Administrator-only migration area. Password values are never edited through table
 writes; they change only through `docs_set_password_secret`.

@@ -11,7 +11,10 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from html.parser import HTMLParser
 from typing import Any
+
+from modules.runbook_html import looks_like_html
 
 
 DOCUMENT_NAMESPACE = "bifrost-docs-documents"
@@ -56,6 +59,56 @@ _SENSITIVE_CONTENT = re.compile(
     r")",
     re.IGNORECASE,
 )
+
+_HIDDEN_HTML = frozenset({"head", "script", "style", "template", "noscript", "iframe", "object", "svg"})
+_HTML_BLOCKS = frozenset({
+    "address", "article", "aside", "blockquote", "br", "caption", "dd", "div", "dl", "dt",
+    "figcaption", "figure", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr",
+    "li", "main", "ol", "p", "pre", "section", "table", "tr", "ul",
+})
+
+
+class _KnowledgeHTMLParser(HTMLParser):
+    """Extract body text without copying HTML attributes or fetching resources."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.parts: list[str] = []
+        self.hidden: list[str] = []
+        self.in_cell = False
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag in _HIDDEN_HTML:
+            self.hidden.append(tag)
+        elif not self.hidden:
+            if tag in {"td", "th"}:
+                self.in_cell = True
+            elif tag in _HTML_BLOCKS:
+                self.parts.append(" " if self.in_cell else "\n")
+
+    def handle_endtag(self, tag: str) -> None:
+        if self.hidden:
+            if tag == self.hidden[-1]:
+                self.hidden.pop()
+        elif tag in _HTML_BLOCKS:
+            self.parts.append(" " if self.in_cell else "\n")
+        elif tag in {"td", "th"}:
+            self.in_cell = False
+            self.parts.append("\t")
+
+    def handle_data(self, data: str) -> None:
+        if not self.hidden:
+            self.parts.append(re.sub(r"\s+", " ", data))
+
+    def text(self) -> str:
+        lines = []
+        for line in "".join(self.parts).splitlines():
+            columns = line.rstrip(" ").removesuffix("\t").split("\t")
+            cells = [" ".join(column.split()) for column in columns]
+            if any(cells):
+                lines.append(" | ".join(cells))
+        return "\n".join(lines)
+
 
 
 @dataclass(frozen=True)
@@ -191,6 +244,20 @@ def project_document(
     title = str(data.get("name") or "Untitled document").strip() or "Untitled document"
     if contains_secret_like_text(content) or contains_secret_like_text(title):
         return IndexDecision(None, "sensitive_content")
+    if looks_like_html(content):
+        parser = _KnowledgeHTMLParser()
+        try:
+            parser.feed(content)
+            parser.close()
+        except AssertionError:
+            # HTMLParser raises for malformed marked sections. Fail closed so a
+            # bad row cannot block an index repair page or retain its old entry.
+            return IndexDecision(None, "invalid_html")
+        content = parser.text()
+        if not content:
+            return IndexDecision(None, "missing_content")
+        if contains_secret_like_text(content.replace(" | ", " ")):
+            return IndexDecision(None, "sensitive_content")
     citation = f"{_display_source_system(source_system)} document {source_id}: {title}"
     if source_system.casefold() == "bifrost":
         ticket_citation = _native_ticket_citation(data.get("source_refs"))
