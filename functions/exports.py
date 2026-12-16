@@ -29,6 +29,7 @@ import hashlib
 import csv
 import io
 import json
+import logging
 import re
 import time
 import uuid
@@ -43,6 +44,8 @@ from modules.document_metadata import METADATA_FIELDS
 from modules import runbook_html as rb
 from modules.docs_secrets import decrypt_with, load_keyring
 from modules.managed_files import complete_signed_upload
+
+logger = logging.getLogger(__name__)
 
 EXPORTS_TABLE = "docs-exports"
 AUDIT_TABLE = "docs-audit-events"
@@ -951,6 +954,8 @@ async def _advance(export_id: str, generation: str, fmt: str) -> dict[str, Any]:
         await _save(export_id, {"status": "completed", "phase": "complete", "state": state, "file_path": file_path, "file_name": file_name,
                                 "size_bytes": len(content), "completed_at": when.isoformat(),
                                 "expires_at": _expiry(int(export.get("retention_days") or RETENTION_DEFAULT_DAYS), when), **extra})
+        if state["parts"]:
+            logger.warning("Export job %s retained %d staging files for cleanup", export_id, len(state["parts"]))
         for org, summary in zip(plan, summaries):
             if fmt == FORMAT_RUNBOOK:
                 await _audit(org["id"], "runbook.completed", export_id, f"Generated a runbook of {org['name']}", {"counts": summary["counts"]}, entity_type="runbook")
@@ -1029,7 +1034,8 @@ async def docs_export_download(export_id: str) -> dict[str, Any]:
         raise UserError("This export is not ready to download")
     url = await _signed_download(export_id, data)
     for org_id in data.get("organization_ids") or []:
-        await _audit(org_id, "export.downloaded", str(export_id), "Downloaded an organization export", {"secrets_included": bool(data.get("include_passwords"))})
+        await _audit(org_id, "export.download_link_issued", str(export_id), "Export download link issued",
+                     {"secrets_included": bool(data.get("include_passwords"))})
     return {"url": url, "file_name": data.get("file_name")}
 
 
@@ -1070,8 +1076,9 @@ async def _delete(export_id: str, data: dict[str, Any]) -> None:
         else:
             file_path = None
     if state["parts"] or file_path:
-        await _save(export_id, {"state": state, "file_path": file_path})
-        raise UserError("Some files could not be deleted. Try again.")
+        message = "Some files could not be deleted. Try again."
+        await _save(export_id, {"state": state, "file_path": file_path, "error": message})
+        raise UserError(message)
     await tables.delete_document(EXPORTS_TABLE, str(export_id))
 
 
@@ -1084,6 +1091,7 @@ async def _purge(export_id: str, data: dict[str, Any]) -> bool:
     try:
         await _delete(export_id, data)
     except Exception:
+        logger.warning("Cleanup failed for expired export job %s", export_id)
         return False
     runbook = export_format(data) == FORMAT_RUNBOOK
     for org_id in data.get("organization_ids") or []:
@@ -1117,11 +1125,16 @@ async def docs_exports_purge_expired(dry_run: bool = False) -> dict[str, Any]:
             break
         cursor = str(rows[-1].id)
     purged = 0
+    failed_ids: list[str] = []
     if not dry_run:
         for export_id, data in expired:
-            purged += int(await _purge(export_id, data))
+            if await _purge(export_id, data):
+                purged += 1
+            else:
+                failed_ids.append(export_id)
     return {"scanned": scanned, "expired": len(expired), "purged": purged, "dry_run": dry_run,
-            "ids": [export_id for export_id, _ in expired][:200]}
+            "ids": [export_id for export_id, _ in expired][:200],
+            "failed": len(failed_ids), "failed_ids": failed_ids[:200]}
 
 
 @workflow(name="docs_export_delete", description="Cancel or delete an organization export and its stored files.", category="Bifrost Docs")
@@ -1246,7 +1259,7 @@ async def docs_runbook_download(export_id: str) -> dict[str, Any]:
         raise UserError("This runbook is not ready to download")
     url = await _signed_download(export_id, data)
     for org_id in data.get("organization_ids") or []:
-        await _audit(org_id, "runbook.downloaded", str(export_id), "Downloaded a runbook", entity_type="runbook")
+        await _audit(org_id, "runbook.download_link_issued", str(export_id), "Runbook download link issued", entity_type="runbook")
     return {"url": url, "file_name": data.get("file_name")}
 
 

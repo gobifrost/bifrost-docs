@@ -244,7 +244,10 @@ def test_customer_admin_exports_only_their_own_organization(env, monkeypatch):
     started = asyncio.run(exports.docs_export_start(["org-a"], ["documents"]))
     _run_to_completion(env, started["id"])
     assert asyncio.run(exports.docs_export_download(started["id"]))["url"].startswith("https://")
-    assert env.tables.audit("export.downloaded")[0]["organization_id"] == "org-a"
+    [event] = env.tables.audit("export.download_link_issued")
+    assert event["organization_id"] == "org-a"
+    assert event["metadata"] == {"secrets_included": False}
+    assert not env.tables.audit("export.downloaded")
 
 
 def test_non_admins_cannot_export_list_or_download(env, monkeypatch, docs_roles):
@@ -371,14 +374,19 @@ def test_unremoved_export_parts_stay_tracked_for_expiry_cleanup(env, monkeypatch
 
     row["expires_at"] = (datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()
     for _ in range(2):
-        assert asyncio.run(exports.docs_exports_purge_expired())["purged"] == 0
+        result = asyncio.run(exports.docs_exports_purge_expired())
+        assert result["purged"] == 0
+        assert result["failed"] == 1
+        assert result["failed_ids"] == [started["id"]]
         assert row["status"] == "cancelled"
         assert row["state"]["parts"] == remaining
         assert row["file_path"] is None
         assert all((exports.EXPORT_LOCATION, part["path"]) in env.files.stored for part in remaining)
         assert not env.tables.audit("export.expired")
 
-    assert asyncio.run(exports.docs_exports_purge_expired())["purged"] == 1
+    result = asyncio.run(exports.docs_exports_purge_expired())
+    assert result["purged"] == 1
+    assert result["failed"] == 0 and result["failed_ids"] == []
     assert started["id"] not in env.tables.rows["docs-exports"]
     assert all((exports.EXPORT_LOCATION, part["path"]) not in env.files.stored for part in remaining)
     assert (exports.EXPORT_LOCATION, finished) not in env.files.stored
@@ -401,6 +409,7 @@ def test_manual_export_delete_keeps_unremoved_final_file_for_retry(env, monkeypa
         asyncio.run(exports.docs_export_delete(started["id"]))
     assert row["status"] == "cancelled"
     assert row["file_path"] == path
+    assert "could not be deleted" in asyncio.run(exports.docs_export_list())["exports"][0]["error"]
     assert (exports.EXPORT_LOCATION, path) in env.files.stored
     assert not env.tables.audit("export.deleted")
     with pytest.raises(exports.UserError, match="not ready to download"):

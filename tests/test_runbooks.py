@@ -261,6 +261,9 @@ def test_non_admins_see_only_their_own_runbooks(env, monkeypatch, docs_roles):
     with pytest.raises(exports.UserError, match="Runbook not found"):
         asyncio.run(exports.docs_runbook_delete(mine_admin))
     assert asyncio.run(exports.docs_runbook_download(theirs))["file_name"].startswith("Runbook - Beta LLC")
+    [event] = env.tables.audit("runbook.download_link_issued")
+    assert event["organization_id"] == "org-b" and event["entity_type"] == "runbook"
+    assert not env.tables.audit("runbook.downloaded")
     # A Docs administrator sees every runbook.
     docs_roles.members["role-admin"] = {"user-1"}
     _caller(monkeypatch, org="provider", provider=True, user="user-1")
