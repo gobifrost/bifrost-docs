@@ -85,8 +85,9 @@ Table policies enforce grants through the `docs_allowed_types` claim; workflows 
 prefixes its type unlocks (`<org>/itglue/<type>` and `<org>/bifrost/<type>`), which
 the `docs_type_*_file_paths` claims give the file policies, so customer users reach
 only files belonging to granted record types. Manage customer grants in Settings → Customer
-access; `docs_seed_access_defaults` gives organizations without a default documents,
-configurations and locations.
+access. `docs_seed_access_defaults` applies the customer default to organizations that
+follow it. The built-in default omits Passwords. A provider administrator can save a
+different default or grant Passwords to an organization or a person.
 
 Roles are not organization-scoped: a customer-organization user can hold any Docs
 role. Workflows therefore treat the provider organization (or a platform

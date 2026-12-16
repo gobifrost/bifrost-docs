@@ -124,8 +124,8 @@ async def require_unrestricted_or_admin(data: dict[str, Any] | None, noun: str =
 GRANTS_TABLE = "docs-type-grants"
 CORE_TYPES = ("documents", "passwords", "locations", "domains", "ssl-certificates")
 ALL_ASSETS = "flexible-assets:*"
-# The customer default when an administrator has not chosen one: everything.
-DEFAULT_CUSTOMER_TYPES = (*CORE_TYPES, ALL_ASSETS)
+# The built-in customer default requires an explicit grant for Passwords.
+DEFAULT_CUSTOMER_TYPES = tuple(key for key in (*CORE_TYPES, ALL_ASSETS) if key != "passwords")
 # Non-grant rows in docs-type-grants. Claims and allowed_types select only the
 # "organization" and "user" principal kinds, so these never grant anything:
 # - "default" rows (in the provider organization) hold the customer default types;

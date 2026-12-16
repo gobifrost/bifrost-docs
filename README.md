@@ -55,7 +55,7 @@ syncing until you cut over.
 - **Revision history.** Every edit to a document or record keeps the previous version. Anyone
   who can read the record can view its history, and Editors can restore a version. Password
   history never shows old values, but restoring brings an overwritten password back.
-- **Access control and audit.** One customer default (every record type, until you narrow it),
+- **Access control and audit.** One customer default (all record types except Passwords until an administrator changes it),
   per-organization overrides and per-user grants, modelled on IT Glue's asset-type permissions. Internal staff can be limited by record type
   and organization in Settings → Staff access; Administrators are never limited. Reveals, edits, exports and access changes go to the
   audit trail.
@@ -98,10 +98,11 @@ Bifrost creates these roles if they are missing. Assign users after installation
 
 Customer users see the record types their organization gets (Settings → Customer access).
 Each organization follows the **customer default** unless an administrator customizes it, and
-individual people can be granted more. The default starts as every record type, including
-Passwords; narrow it before inviting customer users if that is too broad. "Reset all
+individual people can be granted more. The built-in default includes all record types except
+Passwords. Provider administrators can grant Passwords in Settings → Customer access. "Reset all
 organizations" puts every organization back on the default. New organizations pick up the
-default daily (`docs_seed_access_defaults`).
+default daily (`docs_seed_access_defaults`). See [Customer Passwords upgrade notes](docs/CUSTOMER_PASSWORDS_UPGRADE.md)
+for the access changes on upgrade and how to restore intended access.
 
 Enforcement happens in three places:
 
