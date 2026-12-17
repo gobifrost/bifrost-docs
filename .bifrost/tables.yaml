@@ -2473,11 +2473,14 @@ tables:
       when:
         user: is_platform_admin
     - name: docs_assets_read
-      description: Assets in the caller’s organization and type scope.
+      description: Only verified assets in the caller’s organization and type scope.
       actions:
       - read
       when: &asset002
         and:
+        - in:
+          - assets-v1
+          - claims: docs_completed_upgrades
         - or:
           - call: has_role
             args:
@@ -2580,6 +2583,30 @@ tables:
         type: int
     policies:
     - *asset003
+  c7aa4f0d-0d97-45ec-a117-4c6fd0a1b50d:
+    id: c7aa4f0d-0d97-45ec-a117-4c6fd0a1b50d
+    name: docs-upgrade-completions
+    description: Verified upgrade versions without migration details.
+    schema:
+      columns:
+      - name: upgrade
+        type: string
+    policies:
+    - *asset003
+    - name: docs_upgrade_completions_read
+      actions:
+      - read
+      when:
+        or:
+        - call: has_role
+          args:
+          - Bifrost Docs Reader
+        - call: has_role
+          args:
+          - Bifrost Docs Editor
+        - call: has_role
+          args:
+          - Bifrost Docs Administrator
   0da03840-81ef-4d64-b2a3-0f0d507a0249:
     id: 0da03840-81ef-4d64-b2a3-0f0d507a0249
     name: docs-navigation

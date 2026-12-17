@@ -92,20 +92,27 @@ def test_customer_reads_of_typed_records_require_an_asset_type_grant() -> None:
     assert any(claim["name"] == "docs_allowed_types" for claim in claims.values())
 
 
-def test_asset_upgrade_is_private_and_browser_access_does_not_depend_on_it() -> None:
+def test_private_upgrade_progress_and_role_readable_marker_gate_assets() -> None:
     tables = {t["name"]: t for t in yaml.safe_load((ROOT / ".bifrost/tables.yaml").read_text())["tables"].values()}
     for name in ("docs-upgrades", "docs-configurations", "docs-flexible-assets"):
         assert [p["name"] for p in tables[name]["policies"]] == ["platform_admin_bypass"]
-    policies = [p for p in tables["docs-assets"]["policies"] if p["name"] != "platform_admin_bypass"]
-    assert {action for policy in policies for action in policy["actions"]} == {"read", "delete"}
-    # Claims resolve with the caller's own read access to their source table. docs-upgrades
-    # is admin-only, so a claim over it is always empty for non-admins: gating docs-assets on
-    # it denied every Reader and Editor. Workflows enforce the cutover with is_ready() instead.
-    for policy in policies:
-        assert "docs-upgrades" not in yaml.safe_dump(policy)
-        assert "docs_completed_upgrades" not in yaml.safe_dump(policy)
+    marker = tables["docs-upgrade-completions"]
+    assert marker["schema"]["columns"] == [{"name": "upgrade", "type": "string"}]
+    assert len(marker["policies"]) == 2
+    bypass, read = marker["policies"]
+    assert bypass["when"] == {"user": "is_platform_admin"}
+    assert read["actions"] == ["read"]
+    assert {tuple(rule["args"]) for rule in read["when"]["or"] if rule["call"] == "has_role"} == {
+        ("Bifrost Docs Reader",), ("Bifrost Docs Editor",), ("Bifrost Docs Administrator",),
+    }
+    policies = {p["name"]: p for p in tables["docs-assets"]["policies"]}
+    read_gate = policies["docs_assets_read"]["when"]
+    assert {"in": ["assets-v1", {"claims": "docs_completed_upgrades"}]} in read_gate["and"]
+    assert read_gate in policies["docs_assets_delete"]["when"]["and"]
     claims = yaml.safe_load((ROOT / ".bifrost/claims.yaml").read_text())["claims"]
     assert all(claim["query"]["table"] != "docs-upgrades" for claim in claims.values())
+    claim = next(claim for claim in claims.values() if claim["name"] == "docs_completed_upgrades")
+    assert claim["query"] == {"table": "docs-upgrade-completions", "select": "upgrade"}
     workflows = {w["name"]: w for w in yaml.safe_load((ROOT / ".bifrost/workflows.yaml").read_text())["workflows"].values()}
     assert workflows["docs_run_upgrade"]["role_names"] == ["Bifrost Docs Administrator"]
     assert set(workflows["docs_upgrade_status"]["role_names"]) == {

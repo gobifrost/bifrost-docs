@@ -154,6 +154,11 @@ links, history and grants, and retains the private source tables for recovery.
 If verification fails, resolve the conflict and use **Retry upgrade**.
 Matching rows are reused. A conflicting row is never overwritten.
 
+On an installation that already completed the asset upgrade, the first Docs
+visit publishes the verified version for table access. API-only clients can
+call `docs_upgrade_status` once as a Docs user to do the same. No data is copied
+again.
+
 Configurations and other assets share `docs-assets`, with the type in
 `flexible_asset_type_id` and field values in `traits`. The seeded type ID is
 `07c81ea7-d387-5ea2-a7e8-11e74fe59ad9`. Existing integration payloads and
