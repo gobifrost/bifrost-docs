@@ -2473,14 +2473,11 @@ tables:
       when:
         user: is_platform_admin
     - name: docs_assets_read
-      description: Only verified assets in the caller’s organization and type scope.
+      description: Assets in the caller’s organization and type scope.
       actions:
       - read
       when: &asset002
         and:
-        - in:
-          - assets-v1
-          - claims: docs_completed_upgrades
         - or:
           - call: has_role
             args:

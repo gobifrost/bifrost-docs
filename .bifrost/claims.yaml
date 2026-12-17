@@ -213,18 +213,6 @@ claims:
           - row: kind
           - path
       select: value
-  961bc46a-9b2c-4890-894e-2a594a79333f:
-    id: 961bc46a-9b2c-4890-894e-2a594a79333f
-    name: docs_completed_upgrades
-    description: Verified data versions available to the Docs app.
-    type: list
-    query:
-      table: docs-upgrades
-      where:
-        eq:
-        - row: state
-        - complete
-      select: upgrade
   38db2686-6178-4d29-a7d5-4e24f36e259f:
     id: 38db2686-6178-4d29-a7d5-4e24f36e259f
     name: docs_legacy_itglue_file_paths

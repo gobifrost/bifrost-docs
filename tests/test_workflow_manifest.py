@@ -92,14 +92,20 @@ def test_customer_reads_of_typed_records_require_an_asset_type_grant() -> None:
     assert any(claim["name"] == "docs_allowed_types" for claim in claims.values())
 
 
-def test_asset_upgrade_is_private_and_gates_browser_access() -> None:
+def test_asset_upgrade_is_private_and_browser_access_does_not_depend_on_it() -> None:
     tables = {t["name"]: t for t in yaml.safe_load((ROOT / ".bifrost/tables.yaml").read_text())["tables"].values()}
     for name in ("docs-upgrades", "docs-configurations", "docs-flexible-assets"):
         assert [p["name"] for p in tables[name]["policies"]] == ["platform_admin_bypass"]
     policies = [p for p in tables["docs-assets"]["policies"] if p["name"] != "platform_admin_bypass"]
     assert {action for policy in policies for action in policy["actions"]} == {"read", "delete"}
+    # Claims resolve with the caller's own read access to their source table. docs-upgrades
+    # is admin-only, so a claim over it is always empty for non-admins: gating docs-assets on
+    # it denied every Reader and Editor. Workflows enforce the cutover with is_ready() instead.
     for policy in policies:
-        assert "docs_completed_upgrades" in yaml.safe_dump(policy)
+        assert "docs-upgrades" not in yaml.safe_dump(policy)
+        assert "docs_completed_upgrades" not in yaml.safe_dump(policy)
+    claims = yaml.safe_load((ROOT / ".bifrost/claims.yaml").read_text())["claims"]
+    assert all(claim["query"]["table"] != "docs-upgrades" for claim in claims.values())
     workflows = {w["name"]: w for w in yaml.safe_load((ROOT / ".bifrost/workflows.yaml").read_text())["workflows"].values()}
     assert workflows["docs_run_upgrade"]["role_names"] == ["Bifrost Docs Administrator"]
     assert set(workflows["docs_upgrade_status"]["role_names"]) == {
