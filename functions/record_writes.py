@@ -505,7 +505,8 @@ async def docs_upsert_records(source_system: str, records: list[dict[str, Any]])
 
 
 async def sync_location(source_system: str, source_id: str, organization_id: str,
-                        values: dict[str, str], record_id: str | None = None) -> dict:
+                        values: dict[str, str], record_id: str | None = None, *,
+                        require_existing_link: bool = False) -> dict:
     """Reserve a stable location identity and journal changes without moving existing records."""
     await docs_access.require_editor("Syncing locations")
     if not docs_access.caller_is_provider():
@@ -520,6 +521,8 @@ async def sync_location(source_system: str, source_id: str, organization_id: str
     patch = {k: _text(v, k, 1000) for k, v in values.items()}
     if record_id is not None:
         record_id = _text(record_id, "record_id")
+    if type(require_existing_link) is not bool or (require_existing_link and not record_id):
+        raise UserError("require_existing_link must be a boolean and requires record_id when true")
     link_id = journal.key("location-link", source, sid)
     generated = journal.key("location", source, sid)
     link = await tables.get(SOURCE_LINKS, link_id)
@@ -528,6 +531,12 @@ async def sync_location(source_system: str, source_id: str, organization_id: str
     if (record_id and record_id != rid) or (link and link.data != binding):
         raise UserError("Location identity conflict")
     async with journal.exclusive(org, "locations", rid):
+        if require_existing_link:
+            # A site event may have waited behind a migration. Never reserve a
+            # missing link or follow a different target after that wait.
+            link = await tables.get(SOURCE_LINKS, link_id)
+            if not link or link.data != binding:
+                raise UserError("Location link missing or changed")
         row = await tables.get(table, rid)
         before = row.data if row else {}
         if row:

@@ -941,3 +941,50 @@ def test_location_adoption_is_explicit_unique_and_preserves_provenance(env):
     for sid, rid in (("site:1", "other"), ("site:2", "existing")):
         with pytest.raises(docs_access.UserError):
             adopt(sid, rid)
+
+
+@pytest.mark.parametrize("case", ["missing", "removed", "rebound", "wrong_org", "deleted", "no_target", "invalid", "stable"])
+def test_location_event_requires_current_link_under_lock(env, monkeypatch, case):
+    from contextlib import asynccontextmanager
+    from modules.api import records
+
+    provider(env)
+    row = dict(organization_id="org-a", name="Branch", source_system="legacy", source_id="998",
+               notes="Keep", phone="123", restricted=False, archived=False)
+    key = ("docs-locations", "existing")
+    env.store.rows[key] = row
+    link_key = (writes.SOURCE_LINKS, journal.key("location-link", "service", "site:1"))
+
+    def send(phone, **kwargs):
+        return asyncio.run(records.sync_location("service", "site:1", "org-a", {"phone": phone}, **kwargs))
+
+    if case != "missing":
+        assert send("123", record_id="existing")["outcome"] == "unchanged"
+    original_lock = journal.exclusive
+
+    @asynccontextmanager
+    async def acquire(*args):
+        async with original_lock(*args):
+            if case == "removed":
+                del env.store.rows[link_key]
+            elif case == "rebound":
+                env.store.rows[link_key]["record_id"] = "other"
+            elif case == "wrong_org":
+                env.store.rows[link_key]["organization_id"] = "org-b"
+            elif case == "deleted":
+                del env.store.rows[key]
+            yield
+
+    monkeypatch.setattr(journal, "exclusive", acquire)
+    args = dict(record_id=None if case == "no_target" else "existing",
+                require_existing_link="false" if case == "invalid" else True)
+    if case == "stable":
+        assert send("456", **args)["outcome"] == "updated"
+        assert send("456", **args)["outcome"] == "unchanged"
+        assert row["phone"] == "456" and row["notes"] == "Keep"
+    else:
+        with pytest.raises(docs_access.UserError):
+            send("456", **args)
+        assert row["phone"] == "123"
+        assert (link_key in env.store.rows) == (case not in {"missing", "removed"})
+        assert (key in env.store.rows) == (case != "deleted")
