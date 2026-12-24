@@ -225,3 +225,27 @@ def test_sdk_location_link_is_scoped_and_distinct_from_provenance(env, docs_role
     binding["organization_id"] = "org-b"
     with pytest.raises(agent_tools.UserError):
         find("service")
+
+
+@pytest.mark.parametrize("endpoint,live_date,verified", [
+    ("MAIL.example.com:8443", "2027-02-01", True),
+    ("mail.example.com", "2027-02-01", False),
+    ("new.example.com:8443", "2027-02-01", False),
+    ("mail.example.com:8443", None, False),
+])
+def test_certificate_expiry_requires_current_endpoint_and_live_date(env, docs_roles, monkeypatch, endpoint, live_date, verified):
+    from modules.api import assets as api
+    import bifrost
+
+    monkeypatch.setattr(bifrost, "tables", env.store)
+    docs_roles.members["role-admin"] = set()
+    env.store.rows["docs-ssl-certificates", "cert"] = dict(
+        organization_id="org-a", name="Mail", host=endpoint, archived=False, restricted=False)
+    env.store.rows["docs-site-checks", "cert"] = dict(
+        organization_id="org-a", type_key="ssl-certificates", target_id="cert", target_name="Mail",
+        host="mail.example.com", port=8443, checked_at="2027-01-01", cert_live=True, restricted=False,
+        cert_hostname_match=True, cert_expires_at="2027-02-01", tls={"not_after": live_date})
+    page = asyncio.run(api.expirations("ssl-certificates", organization_id="org-a"))
+    cert = next(item for item in page["items"] if item["id"] == "cert")
+    assert ("verified_at" in cert) is verified
+    assert ("live_expires_at" in cert) is verified

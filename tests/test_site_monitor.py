@@ -373,3 +373,19 @@ def test_schedule_cannot_be_used_as_an_interactive_override(env, monkeypatch, ch
     with pytest.raises(sm.UserError):
         asyncio.run(sm.docs_site_checks_run(**args))
     assert not env.calls["tls"]
+
+
+@pytest.mark.parametrize("change", [
+    {"name": "new.example.com"}, {"organization_id": "org-b"}, {"restricted": True},
+])
+def test_changed_target_discards_registration_and_dns_history(env, change):
+    asyncio.run(sm.docs_site_checks_run())
+    env.tables.rows["docs-domains"]["d-1"].update(change)
+    env.state.update(mx="10 mx.two.com", reg_days=10)
+    env.calls["registration"].clear()
+    result = asyncio.run(sm.docs_site_checks_run())
+    assert result["failed"] == 0
+    assert env.calls["registration"] == [change.get("name", "example.com")]
+    check = env.tables.rows["docs-site-checks"]["d-1"]
+    assert check["registration_expires_at"] == (NOW + timedelta(days=10)).isoformat()
+    assert not any(row["domain_id"] == "d-1" for row in env.tables.rows["docs-dns-changes"].values())

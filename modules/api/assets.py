@@ -47,12 +47,18 @@ async def expirations(kind: str, organization_id: str | None = None, offset: int
                 or check.get("target_name") != target.get("name")
                 or bool(check.get("restricted")) != target["restricted"]):
             continue
+        if kind == "ssl-certificates":
+            endpoint = site_monitor.target_host(kind, target)
+            if endpoint is None or endpoint != (check.get("host"), check.get("port")):
+                continue
         target["checked_at"] = check.get("checked_at")
         if kind == "domains":
             if (check.get("registration") or {}).get("verified") is True:
                 target["live_expires_at"] = check.get("registration_expires_at")
                 target["verified_at"] = check.get("registration_checked_at")
-        elif check.get("cert_live") is True and check.get("cert_hostname_match") is True:
+        elif (check.get("cert_live") is True and check.get("cert_hostname_match") is True
+              and check.get("cert_expires_at")
+              and check["cert_expires_at"] == (check.get("tls") or {}).get("not_after")):
             target["live_expires_at"] = check.get("cert_expires_at")
             target["verified_at"] = check.get("checked_at")
     return page

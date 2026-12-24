@@ -132,7 +132,12 @@ async def check_target(run: Run, type_key: str, target_id: str, data: dict[str, 
     tls = registration = web = None
     changes: list[dict[str, Any]] = []
     dns_fields: dict[str, Any] = {}
-    previous = previous or {}
+    # The same record ID can be reused after a rename, move or visibility change.
+    # Never carry a prior tenant's DNS snapshot or registration into that check.
+    if not previous or any(previous.get(key) != base[key] for key in (
+        "organization_id", "type_key", "target_id", "target_name", "restricted"
+    )) or (previous.get("host"), previous.get("port")) != parsed:
+        previous = {}
     async with run.limit:
         if type_key == "domains":
             snapshot = await sc.dns_snapshot(host)
