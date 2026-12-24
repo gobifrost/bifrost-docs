@@ -873,3 +873,71 @@ def test_escrow_replay_after_rotation_preserves_new_value(env, escrow, monkeypat
     }
     assert "fixture-" not in repr((env.store.rows, env.revisions.rows))
     assert asyncio.run(escrow(organization_id="org-b"))["password_id"] != row_id
+
+
+def test_scoped_sync_pins_organization_type_and_restriction(env, docs_roles):
+    provider(env)
+    def submit(org="org-a", **flags):
+        record = {**item({"name": "New"}, org=org), "scope_locked": True, **flags}
+        return submit_record("example", record)
+
+    assert submit(require_restricted="false")["outcome"] == "failed"
+    created = submit(require_restricted=True)
+    assert created["outcome"] == "created"
+    row = env.store.rows[assets.ASSETS_TABLE, created["record_id"]]
+    assert row["restricted"] is True
+    assert submit(require_restricted=True)["outcome"] == "unchanged"
+    assert submit("org-b")["outcome"] == "failed"
+    assert row["organization_id"] == "org-a"
+    assert submit(kind="flexible-assets", values={"flexible_asset_type_id": "other"})["outcome"] == "failed"
+    row["restricted"] = False
+    assert submit(require_restricted=True)["outcome"] == "failed"
+    assert row["restricted"] is False
+    docs_roles.members["role-admin"] = set()
+    assert submit(source_id="new", require_restricted=True)["outcome"] == "failed"
+
+
+def test_scoped_sync_cannot_follow_a_binding_across_clients(env):
+    provider(env)
+    record = {**linked_item("123", "cfg-1"), "scope_locked": True}
+    assert submit_record("example", record)["outcome"] == "updated"
+    assert submit_record("example", {**record, "organization_id": "org-b"})["outcome"] == "failed"
+
+
+def test_location_sync_has_stable_ids_and_rejects_moves(env):
+    from modules.api import records
+
+    def send(org="org-a", **kwargs):
+        return asyncio.run(records.sync_location("service", "site:1", org, kwargs))
+    with pytest.raises(docs_access.UserError):
+        send(name="Office")
+    provider(env)
+    created = send(name="Office", phone="123")
+    assert created["outcome"] == "created"
+    assert send(name="Office")["outcome"] == "unchanged"
+    assert send(name="HQ")["outcome"] == "updated"
+    row = env.store.rows["docs-locations", created["record_id"]]
+    assert row["phone"] == "123" and row["name"] == "HQ"
+    with pytest.raises(docs_access.UserError):
+        send(org="org-b", name="Moved")
+    with pytest.raises(docs_access.UserError):
+        send(notes="Do not overwrite")
+    row["archived"] = True
+    with pytest.raises(docs_access.UserError):
+        send(name="Archived")
+
+
+def test_location_adoption_is_explicit_unique_and_preserves_provenance(env):
+    from modules.api import records
+    provider(env)
+    row = dict(organization_id="org-a", name="Branch", source_system="legacy", source_id="998", notes="Keep")
+    env.store.rows["docs-locations", "existing"] = row
+
+    def adopt(sid, rid=None):
+        return asyncio.run(records.sync_location("service", sid, "org-a", {"phone": "123"}, record_id=rid))
+    assert adopt("site:1", "existing")["outcome"] == "updated"
+    assert adopt("site:1")["record_id"] == "existing"
+    assert row["source_id"] == "998" and row["notes"] == "Keep"
+    for sid, rid in (("site:1", "other"), ("site:2", "existing")):
+        with pytest.raises(docs_access.UserError):
+            adopt(sid, rid)

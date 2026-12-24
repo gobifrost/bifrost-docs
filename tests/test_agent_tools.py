@@ -157,3 +157,39 @@ def test_sdk_bulk_read_preserves_order_and_enforces_restrictions(env, docs_roles
         asyncio.run(records.get_many("passwords", ["pw-1", "pw-3"]))
     with pytest.raises(docs_access.UserError, match="25"):
         asyncio.run(records.get_many("passwords", ["pw-1"] * 26))
+
+
+def test_asset_index_only_includes_visible_sync_identifiers(env, docs_roles):
+    docs_roles.members["role-admin"] = set()
+    data = env.store.rows[assets.ASSETS_TABLE, "cfg-1"]
+    data.update(source_id="123", source_system="legacy", restricted=False,
+                integration_cards={"inventory": {"fields": {"asset_id": {"value": "42"}}}})
+    env.store.rows[assets.ASSETS_TABLE, "private"] = {**data, "restricted": True, "source_id": "hidden"}
+    from modules.api import records
+    regular = asyncio.run(records.find("configurations", organization_id="org-a"))
+    assert "integration_cards" not in regular["items"][0]
+    page = asyncio.run(records.find("configurations", organization_id="org-a", integration_source="inventory"))
+    assert [row["source_id"] for row in page["items"]] == ["123"]
+    assert page["items"][0]["integration_cards"] == data["integration_cards"]
+    assert "hidden" not in str(page)
+
+
+def test_expirations_drops_stale_wrong_client_and_unverified_checks(env, docs_roles, monkeypatch):
+    from modules.api import assets as api
+    import bifrost
+
+    monkeypatch.setattr(bifrost, "tables", env.store)
+    docs_roles.members["role-admin"] = set()
+    for key in ("valid", "wrong", "unverified", "hidden", "renamed"):
+        env.store.rows["docs-domains", key] = dict(organization_id="org-a", name=key, archived=False,
+                                                   restricted=key == "hidden", expires_on="2027-02-01")
+        env.store.rows["docs-site-checks", key] = dict(
+            organization_id="org-b" if key == "wrong" else "org-a", type_key="domains", target_id=key,
+            target_name="old" if key == "renamed" else key, registration={"verified": key != "unverified"},
+            registration_expires_at="2028-01-01", registration_checked_at="2027-01-01", restricted=False,
+        )
+    page = asyncio.run(api.expirations("domains", organization_id="org-a"))
+    found = {item["id"]: item for item in page["items"]}
+    assert set(found) == {"valid", "wrong", "unverified", "renamed"}
+    assert found["valid"]["live_expires_at"] == "2028-01-01"
+    assert all("live_expires_at" not in found[key] for key in ("wrong", "unverified", "renamed"))

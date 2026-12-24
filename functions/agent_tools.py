@@ -97,6 +97,11 @@ async def docs_agent_list_organizations() -> dict[str, Any]:
     "times (never password values), paged by offset. Use it to audit, find duplicates or naming inconsistencies, and spot legacy items."))
 async def docs_agent_find_records(kind: str, organization_id: str | None = None, name_contains: str | None = None, archived: bool | None = False,
                                   flexible_asset_type_id: str | None = None, limit: int = 100, offset: int = 0) -> dict[str, Any]:
+    return await find_records(kind, organization_id, name_contains, archived, flexible_asset_type_id, limit, offset)
+
+
+async def find_records(kind, organization_id, name_contains, archived, flexible_asset_type_id, limit, offset,
+                       *, integration_source=None):
     await _require_provider_staff()
     table, summary_fields = _kind(kind)
     if kind in assets.KINDS:
@@ -146,6 +151,10 @@ async def docs_agent_find_records(kind: str, organization_id: str | None = None,
                 "source_updated_at": data.get("source_updated_at"), "updated_at": str(getattr(row, "updated_at", "") or "") or None,
                 "url": _url(kind, org_id, str(row.id))}
         item.update({("website" if field == "url" else field): _asset_value(kind, data, field) for field in summary_fields})
+        if integration_source and (kind in assets.KINDS or kind in {"locations", "domains", "ssl-certificates"}):
+            item["source_id"] = data.get("source_id")
+            card = (data.get("integration_cards") or {}).get(integration_source)
+            item["integration_cards"] = {integration_source: card} if card else {}
         if kind == "documents":
             text = _plain(str(data.get("content") or ""))
             item.update(excerpt=text[:240], content_chars=len(text))

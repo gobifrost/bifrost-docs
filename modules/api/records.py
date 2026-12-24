@@ -14,9 +14,11 @@ async def find(
     flexible_asset_type_id: str | None = None,
     limit: int = 100,
     offset: int = 0,
+    integration_source: str | None = None,
 ) -> dict[str, Any]:
-    """Find visible records as provider staff. Follow next_offset even when a page has no visible rows."""
-    return await agent_tools.docs_agent_find_records(
+    """Find visible records as provider staff. Follow next_offset even on empty pages. Supply integration_source for source IDs and that integration’s display card on assets, locations, domains and certificates."""
+    return await agent_tools.find_records(
+        integration_source=record_writes._source(integration_source) if integration_source is not None else None,
         kind=kind,
         organization_id=organization_id,
         name_contains=name_contains,
@@ -65,7 +67,7 @@ async def create(kind: str, organization_id: str, request_id: str, values: dict[
 
 @export
 async def upsert(source_system: str, records: list[dict[str, Any]]) -> dict[str, Any]:
-    """Sync 1–100 configurations or custom assets by source ID. Inspect results for per-record failures."""
+    """Sync 1–100 configurations or custom assets by source ID. Set scope_locked on a row to reject organization and asset type moves. Set require_restricted to create restricted or reject an unrestricted match. Inspect results for per-record failures."""
     return await record_writes.docs_upsert_records(source_system=source_system, records=records)
 
 
@@ -85,3 +87,12 @@ async def history(kind: str, record_id: str) -> dict[str, Any]:
 async def restore(revision_id: str) -> dict[str, Any]:
     """Restore a document or record to an earlier revision (the current state is kept as a new revision)."""
     return await revisions.docs_restore_revision(revision_id=revision_id)
+
+
+@export
+async def sync_location(
+    source_system: str, source_id: str, organization_id: str, values: dict[str, str],
+    record_id: str | None = None,
+) -> dict[str, Any]:
+    """Sync one provider-managed location. Supply record_id to link an imported location. Omitted fields, notes and provenance are preserved. Moves and archived targets are rejected."""
+    return await record_writes.sync_location(source_system, source_id, organization_id, values, record_id)

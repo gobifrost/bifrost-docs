@@ -344,6 +344,14 @@ async def _sync_one(source, item, matches, binding, targets, pending_ids, orgs, 
         await docs_access.require_unrestricted_or_admin(data, "This record")
 
     async def prepare(before):
+        if item.get("require_restricted"):
+            await docs_access.require_unrestricted_or_admin({"restricted": True}, "This record")
+            if before and before.get("restricted") is not True:
+                raise UserError("Record unavailable")
+        if before and item.get("scope_locked"):
+            if (before.get("organization_id") != org or not assets.matches_kind(kind, before)
+                    or values.get("flexible_asset_type_id", before.get("flexible_asset_type_id")) != before.get("flexible_asset_type_id")):
+                raise UserError("Record unavailable")
         previous_kind = "flexible-assets" if before else kind
         if before:
             await authorize(previous_kind, before)
@@ -418,7 +426,7 @@ async def _sync_one(source, item, matches, binding, targets, pending_ids, orgs, 
         if not changed:
             return unchanged
         if not before or previous_kind != kind:
-            patch.update(identity, archived=False, restricted=before.get("restricted", False))
+            patch.update(identity, archived=False, restricted=before.get("restricted", item.get("require_restricted", False)))
             patch.setdefault("is_enabled", True)
         if not linked:
             patch.update(organization_id=org, source_updated_at=revisions._now())
@@ -443,8 +451,10 @@ async def docs_upsert_records(source_system: str, records: list[dict[str, Any]])
     items, results = {}, [{} for _ in records]
     for index, item in enumerate(records):
         try:
-            if not isinstance(item, dict) or set(item) - {"card", "record_id"} != {"kind", "organization_id", "source_id", "values"}:
+            if not isinstance(item, dict) or set(item) - {"card", "record_id", "scope_locked", "require_restricted"} != {"kind", "organization_id", "source_id", "values"}:
                 raise UserError("Supply kind, organization_id, source_id and values")
+            if any(not isinstance(item.get(flag, False), bool) for flag in ("scope_locked", "require_restricted")):
+                raise UserError("Scope and restriction flags must be booleans")
             sid = _text(item["source_id"], "source_id")
             results[index] = {"source_id": sid}
             if _text(item["organization_id"], "organization_id") not in orgs:
@@ -492,3 +502,61 @@ async def docs_upsert_records(source_system: str, records: list[dict[str, Any]])
     outcomes = Counter(row["outcome"] for row in results)
     return {"processed": len(records), **{k: outcomes[k] for k in ("created", "updated", "unchanged", "failed")},
             "results": results}
+
+
+async def sync_location(source_system: str, source_id: str, organization_id: str,
+                        values: dict[str, str], record_id: str | None = None) -> dict:
+    """Reserve a stable location identity and journal changes without moving existing records."""
+    await docs_access.require_editor("Syncing locations")
+    if not docs_access.caller_is_provider():
+        raise UserError("Location sync requires a provider caller")
+    org = await _organization(organization_id)
+    await docs_access.require_type(org, "locations")
+    source = _source(source_system)
+    sid = _text(source_id, "source_id")
+    table, fields = revisions.tracked("locations")
+    if not isinstance(values, dict) or not values or set(values) - (set(fields) - {"notes"}):
+        raise UserError("Supply location details only")
+    patch = {k: _text(v, k, 1000) for k, v in values.items()}
+    if record_id is not None:
+        record_id = _text(record_id, "record_id")
+    link_id = journal.key("location-link", source, sid)
+    generated = journal.key("location", source, sid)
+    link = await tables.get(SOURCE_LINKS, link_id)
+    rid = link.data["record_id"] if link else record_id or generated
+    binding = {"source_system": source, "source_id": sid, "organization_id": org, "record_id": rid}
+    if (record_id and record_id != rid) or (link and link.data != binding):
+        raise UserError("Location identity conflict")
+    async with journal.exclusive(org, "locations", rid):
+        row = await tables.get(table, rid)
+        before = row.data if row else {}
+        if row:
+            if before.get("organization_id") != org or before.get("archived"):
+                raise UserError("Location unavailable")
+            await docs_access.require_unrestricted_or_admin(before, "This location")
+            if before.get("source_system") == source and before.get("source_id") != sid:
+                raise UserError("Location identity conflict")
+        elif rid != generated or "name" not in patch or record_id:
+            raise UserError("A name is required for a new location and linked locations must exist")
+        if not link:
+            other = await tables.query(SOURCE_LINKS, where={"source_system": source, "record_id": rid},
+                                       limit=1, skip_count=True)
+            if other.documents:
+                raise UserError("Location already linked. Refresh and retry.")
+            # The global link ID also excludes concurrent first writes to different organizations.
+            await tables.insert(SOURCE_LINKS, binding, id=link_id)
+        pending = await journal.pending(org, "locations", rid)
+        if pending:
+            await journal.finish(org, "locations", rid, pending, before)
+        changed = revisions.changed_fields("locations", before, {**before, **patch})
+        outcome = "unchanged"
+        if changed:
+            if not before:
+                patch.update(organization_id=org, source_system=source, source_id=sid,
+                             archived=False, is_enabled=True)
+            if not before or before.get("source_system") == source:
+                patch["source_updated_at"] = revisions._now()
+            await journal.commit("locations", org, rid, before, patch, changed,
+                                 "edit" if before else "create", source)
+            outcome = "updated" if before else "created"
+        return {"record_id": rid, "outcome": outcome, "changed": changed}

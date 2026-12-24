@@ -24,6 +24,7 @@ async def sync_switch(install_id, org_id, halo_id, name, serial, existing_record
         "kind": "configurations",
         "organization_id": org_id,
         "source_id": f"asset:{halo_id}",
+        "scope_locked": True,
         "values": values,
         "card": {"fields": {"asset_id": {"display": "Halo asset ID", "value": str(halo_id)}}},
     }
@@ -43,6 +44,29 @@ For bulk work, accumulate up to 100 records before each call. Check every
 An interruption can follow a committed write. Replay with the same IDs.
 A provider Docs Editor or Administrator needs access to the affected organizations
 and types. The SDK and queued workflow share validation, history and source links.
+
+Use `scope_locked=True` on each sync item to reject customer moves and changes
+to the flexible asset type. To store confidential assets, also supply
+`require_restricted=True`. This requires administrator access and rejects an
+existing unrestricted target. Neither flag changes access to an existing record.
+
+## Match locations and check renewals
+
+Pass `integration_source="halopsa"` to `records.find` for source IDs and the
+selected integration card on inventory rows. Only the visible records in each
+page are returned. A filtered page cannot establish uniqueness.
+
+Use `records.sync_location("halopsa", site_id, org_id, values, record_id=existing_id)`
+to adopt a verified imported location. Use a stable string such as `site:42` for
+`site_id`. For a verified new location omit `record_id` and supply a name.
+Subsequent calls can omit the target ID. Pass only nonempty address, phone and
+name fields owned by the source. Notes and imported identities remain intact.
+An archived target or a client move requires review.
+
+Use `assets.expirations("domains")` or `assets.expirations("ssl-certificates")`
+for authorized active inventory. Follow `next_offset`. A live expiry is
+accompanied by `verified_at` when available. Check its freshness before opening
+a ticket. Missing verification warrants review even if an imported date exists.
 
 ## Discover and read records
 
