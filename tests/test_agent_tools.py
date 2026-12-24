@@ -144,3 +144,16 @@ def test_staff_metadata_edits_use_the_document_workflow_and_exclude_status(env, 
     ]))
     assert result["updated"] == 1 and result["failed"] == 1
     assert calls == [("doc-1", {"metadata": {"owner": "Ops", "next_review_at": "2027-04-01"}})]
+
+
+def test_sdk_bulk_read_preserves_order_and_enforces_restrictions(env, docs_roles):
+    from modules.api import records
+
+    docs_roles.members["role-admin"] = set()
+    result = asyncio.run(records.get_many("passwords", ["pw-2", "pw-1"]))
+    assert [row["id"] for row in result] == ["pw-2", "pw-1"]
+    assert all("secret_ciphertext" not in row["record"] for row in result)
+    with pytest.raises(docs_access.UserError):
+        asyncio.run(records.get_many("passwords", ["pw-1", "pw-3"]))
+    with pytest.raises(docs_access.UserError, match="25"):
+        asyncio.run(records.get_many("passwords", ["pw-1"] * 26))

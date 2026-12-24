@@ -957,10 +957,12 @@ tables:
   a31c16e5-6757-4ab4-8af3-e58f0e9d62d4:
     id: a31c16e5-6757-4ab4-8af3-e58f0e9d62d4
     name: docs-passwords
-    description: IT Glue password metadata and a source link; protected values are not imported.
+    description: Password metadata, encrypted secrets and source identities.
     schema:
       columns:
       - name: organization_id
+        type: string
+      - name: docs_write_id
         type: string
       - name: source_system
         type: string

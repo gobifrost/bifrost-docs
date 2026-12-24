@@ -36,7 +36,7 @@ syncing until you cut over.
 - **Assets.** Provider administrators define types once in Settings → Asset
   types. Start blank, use a Firewall or Network switch template, or import a
   [JSON definition](docs/ASSET_TYPE_TEMPLATES_SCOPE.md). Each organization keeps its own records and access grants.
-- **Record sync.** A provider workflow can [sync batches of up to 100 records](docs/RECORD_UPSERT_SCOPE.md)
+- **Record sync.** A provider can use the [Python SDK](docs/PYTHON_SDK.md) or a workflow to [sync batches of up to 100 records](docs/RECORD_UPSERT_SCOPE.md)
   by source system and external ID. Configuration and custom asset edits keep the previous version in History.
   The audit trail shows who changed which fields and the source of the change.
 - **Organization home pages.** Each organization has a dashboard of tiles. Other Solutions,

@@ -766,3 +766,110 @@ def test_create_racing_with_link_cannot_establish_two_matches(env):
                and row.get("source_system") == "edr" and row.get("source_id") == "1"]
     [(rid, data)] = matches
     assert submit_record("edr", linked_item("1"))["record_id"] == data.get("record_id", rid)
+
+
+def test_sdk_and_workflow_share_sync_identity_and_permissions(env):
+    from modules.api import records
+
+    batch = [item({"name": f"Switch {i}"}, sid=f"asset:{i}") for i in range(100)]
+    with pytest.raises(docs_access.UserError, match="provider"):
+        asyncio.run(records.upsert("halopsa", batch))
+
+    provider(env)
+    created = asyncio.run(records.upsert("halopsa", batch))
+    assert created["created"] == 100
+    writes_before = env.store.writes
+    replay = asyncio.run(writes.docs_upsert_records("halopsa", batch))
+    assert replay["unchanged"] == 100
+    assert env.store.writes == writes_before
+    assert [row["record_id"] for row in replay["results"]] == [
+        row["record_id"] for row in created["results"]
+    ]
+
+
+@pytest.fixture
+def escrow(env, monkeypatch):
+    from modules.api import passwords
+
+    async def keyring():
+        return 1, {1: b"k" * 32}
+
+    monkeypatch.setattr(passwords, "tables", env.store)
+    monkeypatch.setattr(passwords.docs_secrets, "load_keyring", keyring)
+
+    def create(**changes):
+        args = dict(
+            organization_id="org-a",
+            source_system="m365",
+            external_id="account-1",
+            name="Automation",
+            username="agent",
+            password="fixture-password",
+            notes="fixture-notes",
+        )
+        return passwords.escrow(**{**args, **changes})
+
+    return create
+
+
+def test_escrow_is_scoped_and_rejects_conflicting_replays(env, escrow, docs_roles):
+    with pytest.raises(docs_access.UserError, match="provider"):
+        asyncio.run(escrow())
+    provider(env)
+    docs_roles.members["role-admin"] = set()
+    with pytest.raises(docs_access.UserError, match="restricted"):
+        asyncio.run(escrow())
+    with pytest.raises(docs_access.UserError, match="unavailable"):
+        asyncio.run(escrow(organization_id="missing", restricted=False))
+    with pytest.raises(docs_access.UserError, match="public fields"):
+        asyncio.run(escrow(name="fixture-password", restricted=False))
+    created = asyncio.run(escrow(restricted=False))
+    assert created["outcome"] == "created"
+    assert "fixture-" not in repr((created, env.store.rows, env.revisions.rows))
+    with pytest.raises(docs_access.UserError, match="differs"):
+        asyncio.run(escrow(password="changed", restricted=False))
+    with pytest.raises(docs_access.UserError, match="conflict"):
+        asyncio.run(escrow(username="other", restricted=False))
+    assert asyncio.run(escrow(restricted=False)) == {**created, "outcome": "unchanged"}
+    assert len(env.store.audits) == len(env.revisions.rows) == 1
+
+
+def test_escrow_recovers_audit_failure_and_serializes_retries(env, escrow):
+    provider(env)
+    env.store.fail_audit = True
+    with pytest.raises(RuntimeError, match="audit offline"):
+        asyncio.run(escrow())
+    env.store.fail_audit = False
+
+    async def retry():
+        return await asyncio.gather(escrow(), escrow())
+
+    first, second = asyncio.run(retry())
+    assert first == second and first["outcome"] == "unchanged"
+    assert len(env.store.audits) == len(env.revisions.rows) == 1
+    assert env.store.rows["docs-passwords", first["password_id"]]["restricted"] is True
+    assert not any(table == journal.JOURNAL for table, _ in env.store.rows)
+
+
+def test_escrow_replay_after_rotation_preserves_new_value(env, escrow, monkeypatch):
+    from modules.api import passwords
+
+    provider(env)
+    monkeypatch.setattr(passwords.secrets, "tables", env.store)
+    monkeypatch.setattr(passwords.secrets, "context", env.ctx)
+    monkeypatch.setattr(
+        passwords.secrets, "load_keyring", passwords.docs_secrets.load_keyring
+    )
+    receipt = asyncio.run(escrow())
+    row_id = receipt["password_id"]
+    assert asyncio.run(passwords.set_secret(row_id, password="fixture-rotated"))[
+        "has_password"
+    ]
+    with pytest.raises(docs_access.UserError, match="differs"):
+        asyncio.run(escrow())
+    assert asyncio.run(escrow(password="fixture-rotated")) == {
+        **receipt,
+        "outcome": "unchanged",
+    }
+    assert "fixture-" not in repr((env.store.rows, env.revisions.rows))
+    assert asyncio.run(escrow(organization_id="org-b"))["password_id"] != row_id
