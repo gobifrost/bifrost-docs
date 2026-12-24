@@ -988,3 +988,47 @@ def test_location_event_requires_current_link_under_lock(env, monkeypatch, case)
         assert row["phone"] == "123"
         assert (link_key in env.store.rows) == (case not in {"missing", "removed"})
         assert (key in env.store.rows) == (case != "deleted")
+
+
+@pytest.mark.parametrize("case", ["phone", "address_1", "source_id", "source_system", "restricted",
+                                  "archived", "missing", "partial", "extra", "no_target", "stable"])
+def test_reviewed_location_refuses_stale_adoption(env, monkeypatch, case):
+    from contextlib import asynccontextmanager
+    from modules.api import records
+
+    provider(env)
+    row = dict(organization_id="org-a", name="Local", source_system="legacy", source_id="998",
+               notes="Keep", phone="123", restricted=False, archived=False)
+    key = ("docs-locations", "existing")
+    env.store.rows[key] = row
+    link_key = (writes.SOURCE_LINKS, journal.key("location-link", "service", "site:1"))
+    reviewed = dict(phone="123", address_1=None, source_system="legacy", source_id="998")
+    if case == "partial":
+        reviewed.pop("address_1")
+    elif case == "extra":
+        reviewed["notes"] = "Keep"
+    original_lock = journal.exclusive
+
+    @asynccontextmanager
+    async def acquire(*args):
+        async with original_lock(*args):
+            if case in ("phone", "address_1", "source_id", "source_system"):
+                row[case] = "changed"
+            elif case in ("restricted", "archived"):
+                row[case] = True
+            elif case == "missing":
+                del env.store.rows[key]
+            yield
+
+    monkeypatch.setattr(journal, "exclusive", acquire)
+    call = records.sync_location("service", "site:1", "org-a", dict(phone="123", address_1="Street"),
+                                 record_id=None if case == "no_target" else "existing", expected_record=reviewed)
+    if case == "stable":
+        assert asyncio.run(call)["outcome"] == "updated"
+        assert row["address_1"] == "Street" and row["notes"] == "Keep"
+        assert env.store.rows[link_key]["record_id"] == "existing"
+    else:
+        with pytest.raises(docs_access.UserError):
+            asyncio.run(call)
+        assert link_key not in env.store.rows
+        assert row.get("address_1") != "Street"

@@ -93,7 +93,8 @@ async def restore(revision_id: str) -> dict[str, Any]:
 async def sync_location(
     source_system: str, source_id: str, organization_id: str, values: dict[str, str],
     record_id: str | None = None, require_existing_link: bool = False,
+    expected_record: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Sync one provider-managed location. Supply record_id to link an imported location. For events, also set require_existing_link to reject first adoption. Omitted fields, notes and provenance are preserved. Moves and archived targets are rejected."""
+    """Sync one provider-managed location. Supply record_id to link an imported location. For events, also set require_existing_link to reject first adoption. For reviewed unrestricted records, pass expected_record with source_system, source_id and the prior value of each supplied field. Omitted fields, notes and provenance are preserved. Moves and archived targets are rejected."""
     return await record_writes.sync_location(source_system, source_id, organization_id, values, record_id,
-                                             require_existing_link=require_existing_link)
+                                             require_existing_link=require_existing_link, expected_record=expected_record)

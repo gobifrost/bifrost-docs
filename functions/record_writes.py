@@ -506,7 +506,7 @@ async def docs_upsert_records(source_system: str, records: list[dict[str, Any]])
 
 async def sync_location(source_system: str, source_id: str, organization_id: str,
                         values: dict[str, str], record_id: str | None = None, *,
-                        require_existing_link: bool = False) -> dict:
+                        require_existing_link: bool = False, expected_record: dict | None = None) -> dict:
     """Reserve a stable location identity and journal changes without moving existing records."""
     await docs_access.require_editor("Syncing locations")
     if not docs_access.caller_is_provider():
@@ -523,6 +523,11 @@ async def sync_location(source_system: str, source_id: str, organization_id: str
         record_id = _text(record_id, "record_id")
     if type(require_existing_link) is not bool or (require_existing_link and not record_id):
         raise UserError("require_existing_link must be a boolean and requires record_id when true")
+    if expected_record is not None and (
+        not record_id or not isinstance(expected_record, dict)
+        or set(expected_record) != set(patch) | {"source_system", "source_id"}
+    ):
+        raise UserError("Supply a location ID, source identity and all reviewed fields")
     link_id = journal.key("location-link", source, sid)
     generated = journal.key("location", source, sid)
     link = await tables.get(SOURCE_LINKS, link_id)
@@ -547,6 +552,11 @@ async def sync_location(source_system: str, source_id: str, organization_id: str
                 raise UserError("Location identity conflict")
         elif rid != generated or "name" not in patch or record_id:
             raise UserError("A name is required for a new location and linked locations must exist")
+        if expected_record is not None and (
+            not row or before.get("restricted", False) is not False or before.get("archived") is not False
+            or any(before.get(k) != value for k, value in expected_record.items())
+        ):
+            raise UserError("Location changed since review")
         if not link:
             other = await tables.query(SOURCE_LINKS, where={"source_system": source, "record_id": rid},
                                        limit=1, skip_count=True)
