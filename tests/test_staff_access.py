@@ -149,3 +149,13 @@ def test_every_provider_record_branch_applies_staff_limits() -> None:
             assert "bare" not in provider_branches(policy["when"], []), (table["name"], policy["name"])
     files = (ROOT / ".bifrost/file-policies.yaml").read_text()
     assert files.count("docs_staff_file_paths") == 2 and files.count("docs_staff_limited") == 2
+
+
+def test_customer_claims_cannot_restore_provider_access_after_staff_limits():
+    """Legacy installs can have customer grants for the provider's own org."""
+    claims = yaml.safe_load((ROOT / ".bifrost/claims.yaml").read_text())["claims"]
+    by_name = {item["name"]: item["query"] for item in claims.values()}
+    for name in ("docs_allowed_types", "docs_allowed_file_paths", "docs_writable_file_paths"):
+        conditions = by_name[name]["where"]["and"]
+        assert {"not": {"user": "is_provider_org"}} in conditions
+        assert {"eq": [{"row": "organization_id"}, {"user": "organization_id"}]} in conditions

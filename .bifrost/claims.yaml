@@ -7,9 +7,11 @@ claims:
     query:
       table: docs-file-org-grants
       where:
-        eq:
-        - row: organization_id
-        - user: organization_id
+        and:
+        - not: {user: is_provider_org}
+        - eq:
+          - row: organization_id
+          - user: organization_id
       select: path_prefix
   7c1f4e2a-9b3d-4a6e-8f50-1e2d3c4b5a69:
     id: 7c1f4e2a-9b3d-4a6e-8f50-1e2d3c4b5a69
@@ -19,9 +21,11 @@ claims:
     query:
       table: docs-file-org-grants
       where:
-        eq:
-        - row: organization_id
-        - user: organization_id
+        and:
+        - not: {user: is_provider_org}
+        - eq:
+          - row: organization_id
+          - user: organization_id
       select: write_prefix
   9d2e4f6a-7b8c-4d1e-a3f5-6c7b8a9d0e12:
     id: 9d2e4f6a-7b8c-4d1e-a3f5-6c7b8a9d0e12
@@ -32,6 +36,7 @@ claims:
       table: docs-type-grants
       where:
         and:
+        - not: {user: is_provider_org}
         - eq:
           - row: organization_id
           - user: organization_id
