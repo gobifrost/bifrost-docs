@@ -158,11 +158,24 @@ async def docs_agent_find_records(kind: str, organization_id: str | None = None,
 
 @tool(name="docs_agent_get_record", description="Read one Docs record in full (document content as HTML, record fields, custom asset fields); password values are never included.")
 async def docs_agent_get_record(kind: str, record_id: str) -> dict[str, Any]:
+    return (await read_records(kind, [record_id]))[0]
+
+
+async def read_records(kind: str, record_ids: list[str]) -> list[dict[str, Any]]:
+    """Share organization lookup across the batch and authorize each record individually."""
     await _require_provider_staff()
     _kind(kind)
     if kind in assets.KINDS:
         await assets.require_ready()
-    row_id, data, org_id = await _authorized_record(kind, record_id, write=False)
+    names = await _organization_names()
+    results = []
+    for record_id in record_ids:
+        row_id, data, org_id = await _authorized_record(kind, record_id, write=False)
+        results.append(_record_details(kind, row_id, data, org_id, names))
+    return results
+
+
+def _record_details(kind: str, row_id: str, data: dict[str, Any], org_id: str, names: dict[str, str]) -> dict[str, Any]:
     record = {key: value for key, value in data.items() if key not in _HIDDEN}
     if kind == "configurations" and isinstance(data.get("traits"), dict):
         record.update({key: data["traits"].get(key) for key in assets.CONFIGURATION_FIELDS if key in data["traits"]})
@@ -170,7 +183,6 @@ async def docs_agent_get_record(kind: str, record_id: str) -> dict[str, Any]:
         content = str(record.get("content") or "")
         record["content"] = content[:_MAX_CONTENT]
         record["content_truncated"] = len(content) > _MAX_CONTENT
-    names = await _organization_names()
     return {"kind": kind, "id": row_id, "organization_name": names.get(org_id, org_id), "url": _url(kind, org_id, row_id), "record": record,
             "editable_fields": [f for f in revisions.tracked(kind)[1] if f not in revisions.SECRET_FIELDS]}
 

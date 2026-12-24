@@ -1,7 +1,7 @@
 # Sync configurations and custom assets
 
-A provider workflow owns the RMM connection, client mapping and schedule. Call
-`functions/record_writes.py::docs_upsert_records` once per batch of 1–100 records.
+A provider workflow owns the RMM connection, client mapping and schedule. With the [Docs SDK](PYTHON_SDK.md), await `records.upsert` once per batch of 1–100 records.
+For independent execution, dispatch `functions/record_writes.py::docs_upsert_records`.
 A batch can span multiple clients and both supported kinds. Docs processes up to
 four items concurrently inside the same execution.
 
@@ -53,7 +53,7 @@ async def send_batch(acme_id, branch_id, switch_type_id):
     )
 ```
 
-The SDK returns an execution ID. Check completion with `await workflows.get(execution_id)`
+The queued workflow call returns an execution ID. Check completion with `await workflows.get(execution_id)`
 before submitting the next batch. Inspect the completed result even when the workflow
 succeeded. It includes `processed`, `created`, `updated`, `unchanged` and `failed`
 counts plus `results` in input order. Each result has an outcome and, when valid,

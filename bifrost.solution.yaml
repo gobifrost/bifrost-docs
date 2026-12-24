@@ -1,6 +1,15 @@
 slug: bifrost-docs
 name: Bifrost Docs
 logo: apps/bifrost-docs/public/bifrost-logo.svg
-version: 0.4.9
+version: 0.5.0
 allow_outbound_access: false
 allow_inbound_access: true
+module_name: bifrost_docs
+exports:
+  records: modules/api/records.py
+  catalog: modules/api/catalog.py
+  documents: modules/api/documents.py
+  attachments: modules/api/attachments.py
+  passwords: modules/api/passwords.py
+  integrations: modules/api/integrations.py
+  assets: modules/api/assets.py
