@@ -252,6 +252,14 @@ async def allowed_types(organization_id: str) -> set[str] | None:
         principal = str(data.get("principal_id") or "")
         if kind == "organization" or (kind == "user" and principal == user_id):
             granted.add(str(data.get("type_key") or ""))
+    if (organization_id and organization_id == str(getattr(context, "org_id", "") or "")
+            and not any(row.data.get("principal_kind") in {"organization", MODE_PRINCIPAL} for row in rows)):
+        page = await tables.query(GRANTS_TABLE, where={"organization_id": "global-catalog", "principal_kind": "selection"}, limit=2)
+        selections = list(page.documents or [])
+        if len(selections) == 1:
+            keys = selections[0].data.get("types")
+            if isinstance(keys, list) and all(isinstance(key, str) for key in keys):
+                granted.update(keys)
     granted.discard("")
     return granted
 

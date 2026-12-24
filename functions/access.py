@@ -7,8 +7,7 @@ claim; workflows use ``modules.docs_access.allowed_types``.
 
 A customer default applies to every organization that follows it. The built-in
 default omits Passwords. An organization either follows the default
-or keeps custom organization-wide types; the organization-wide rows are always
-materialized, because claims cannot inherit. Organizations configured before
+or keeps custom organization-wide types; new customers inherit through a published selection. Organizations configured before
 defaults existed count as custom until reset.
 """
 
@@ -18,6 +17,8 @@ import asyncio
 from typing import Any
 
 from bifrost import UserError, context, organizations, tables, users, workflow
+
+from bifrost.client import get_client, raise_for_status_with_detail
 
 from modules import assets
 from modules.docs_access import (ALL_ASSETS, CORE_TYPES, DEFAULT_CUSTOMER_TYPES, DEFAULT_PRINCIPAL, GRANTS_TABLE, MODE_PRINCIPAL, allowed_types,
@@ -104,6 +105,9 @@ async def docs_access_overview(organization_id: str) -> dict[str, Any]:
 @workflow(name="docs_set_access", description="Replace the record types granted to an organization (which then stops following the customer default) or a user.", category="Bifrost Docs")
 async def docs_set_access(organization_id: str, principal_kind: str, principal_id: str, type_keys: list[str], principal_label: str | None = None) -> dict[str, Any]:
     await _require_access_admin()
+    if principal_kind.strip() == "organization" and organization_id.strip() and not _clean_keys(type_keys):
+        # Protect a custom-empty selection before deleting the final grant.
+        await _set_mode(organization_id.strip(), "custom")
     result = await _replace_grants(organization_id, principal_kind, principal_id, type_keys, principal_label)
     if result["principal_kind"] == "organization":
         await _set_mode(result["organization_id"], "custom")
@@ -265,7 +269,12 @@ async def docs_set_customer_default(type_keys: list[str]) -> dict[str, Any]:
             await tables.delete_document(GRANTS_TABLE, str(row.id))
     modes, types = await _modes_by_org()
     following = _following([org_id for org_id, _ in await _customer_organizations()], modes, types)
-    await _apply_default(following, keys)
+    if await _all_rows({"principal_kind": "selection"}):
+        await _publish_selection(keys)
+        # Previously explicit followers retain their existing mode semantics.
+        await _apply_default([org for org in following if org in modes], keys)
+    else:
+        await _apply_default(following, keys)
     return {"default_types": keys, "applied_to": len(following)}
 
 
@@ -292,21 +301,42 @@ async def docs_reset_customer_access(remove_personal_grants: bool = False, dry_r
     return {"organizations": len(org_ids), "personal_grants_removed": len(personal), "dry_run": dry_run}
 
 
-@workflow(name="docs_seed_access_defaults", description="Apply the customer default to organizations that follow it, including ones added since. Runs daily.", category="Bifrost Docs")
-async def docs_seed_access_defaults(dry_run: bool = False) -> dict[str, Any]:
-    await assets.require_ready()
-    if not caller_is_provider():
-        raise UserError("Customer access is managed in the provider organization")
-    saved = await _saved_default_types()
-    default_types = sorted(DEFAULT_CUSTOMER_TYPES) if saved is None else saved
+async def _publish_selection(keys: list[str]) -> None:
+    # A single row makes the full default visible atomically. Never expose
+    # provider grant rows or customer identifiers in this shared selection.
+    await tables.upsert(GRANTS_TABLE, "customer-selection", {
+        "organization_id": "global-catalog", "principal_kind": "selection", "types": sorted(keys),
+    })
+
+
+async def _upgrade_directory() -> list[dict[str, Any]]:
+    # organizations.list() omits disabled tenants. Their grants must also be
+    # preserved if they are ever reactivated.
+    response = await get_client().engine_request("GET", "/api/organizations", params={"include_inactive": True})
+    raise_for_status_with_detail(response)
+    return response.json()
+
+
+@workflow(name="docs_enable_access_inheritance", description="Preserve existing customer access before enabling defaults for new organizations.", category="Bifrost Docs")
+async def docs_enable_access_inheritance(dry_run: bool = True) -> dict[str, Any]:
+    await _require_access_admin()
+    if await _all_rows({"principal_kind": "selection"}):
+        return {"enabled": True, "preserved_empty": 0}
+    provider = _provider_org_id()
+    directory = await _upgrade_directory()
+    ids = {str(_field(row, "id") or "") for row in directory or []}
+    providers = {str(_field(row, "id")) for row in directory or [] if _field(row, "is_provider") is True}
+    if not directory or providers != {provider} or "" in ids or len(ids) != len(directory):
+        raise UserError("Cannot verify the complete organization directory")
     modes, types = await _modes_by_org()
-    following = _following([org_id for org_id, _ in await _customer_organizations()], modes, types)
-    stale = [org_id for org_id in following
-             if not _passwords_review_reason(modes.get(org_id), types.get(org_id, []), saved is None)
-             and (sorted(types.get(org_id, [])) != default_types or modes.get(org_id) != "default")]
+    # Include inactive customers and personal-only grants. An absent
+    # organization grant on upgrade must never silently become a grant.
+    empty = ids - {provider} - set(modes) - set(types)
     if not dry_run:
-        await _apply_default(stale, default_types)
-    return {"seeded": len(stale), "following": len(following), "dry_run": dry_run, "default_types": default_types}
+        for org in sorted(empty):
+            await _set_mode(org, "custom")
+        await _publish_selection(await _default_types())
+    return {"enabled": not dry_run, "preserved_empty": len(empty)}
 
 
 @workflow(name="docs_backfill_grant_file_prefixes", description="Add the per-type managed-file prefixes to existing record-type grants.", category="Bifrost Docs")

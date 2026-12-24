@@ -318,9 +318,9 @@ tables:
             - eq:
               - row: organization_id
               - user: organization_id
-            - in:
-              - documents
-              - claims: docs_allowed_types
+            - or:
+              - in: ["documents", {claims: docs_allowed_types}]
+              - in: ["documents", {claims: docs_inherited_types}]
         - or:
           - eq:
             - row: restricted
@@ -408,9 +408,9 @@ tables:
             - eq:
               - row: organization_id
               - user: organization_id
-            - in:
-              - documents
-              - claims: docs_allowed_types
+            - or:
+              - in: ["documents", {claims: docs_allowed_types}]
+              - in: ["documents", {claims: docs_inherited_types}]
         - or:
           - eq:
             - row: restricted
@@ -452,9 +452,9 @@ tables:
             - eq:
               - row: organization_id
               - user: organization_id
-            - in:
-              - documents
-              - claims: docs_allowed_types
+            - or:
+              - in: ["documents", {claims: docs_allowed_types}]
+              - in: ["documents", {claims: docs_inherited_types}]
         - or:
           - call: has_role
             args:
@@ -586,18 +586,18 @@ tables:
               - row: organization_id
               - user: organization_id
             - or:
-              - in:
-                - row: parent_type
-                - claims: docs_allowed_types
+              - or:
+                - in: [{row: parent_type}, {claims: docs_allowed_types}]
+                - in: [{row: parent_type}, {claims: docs_inherited_types}]
               - and:
                 - *id002
                 - or:
-                  - in:
-                    - row: flexible_asset_type_id
-                    - claims: docs_allowed_types
-                  - in:
-                    - flexible-assets:*
-                    - claims: docs_allowed_types
+                  - or:
+                    - in: [{row: flexible_asset_type_id}, {claims: docs_allowed_types}]
+                    - in: [{row: flexible_asset_type_id}, {claims: docs_inherited_types}]
+                  - or:
+                    - in: ["flexible-assets:*", {claims: docs_allowed_types}]
+                    - in: ["flexible-assets:*", {claims: docs_inherited_types}]
         - or:
           - eq:
             - row: restricted
@@ -907,9 +907,9 @@ tables:
             - eq:
               - row: organization_id
               - user: organization_id
-            - in:
-              - locations
-              - claims: docs_allowed_types
+            - or:
+              - in: ["locations", {claims: docs_allowed_types}]
+              - in: ["locations", {claims: docs_inherited_types}]
     - name: docs_tenant_editor_write_by_type
       description: Docs editors may author and edit records for their organization; provider editors may work across organizations. Customer users also need an asset-type grant.
       actions:
@@ -951,9 +951,9 @@ tables:
             - eq:
               - row: organization_id
               - user: organization_id
-            - in:
-              - locations
-              - claims: docs_allowed_types
+            - or:
+              - in: ["locations", {claims: docs_allowed_types}]
+              - in: ["locations", {claims: docs_inherited_types}]
   a31c16e5-6757-4ab4-8af3-e58f0e9d62d4:
     id: a31c16e5-6757-4ab4-8af3-e58f0e9d62d4
     name: docs-passwords
@@ -1066,9 +1066,9 @@ tables:
             - eq:
               - row: organization_id
               - user: organization_id
-            - in:
-              - passwords
-              - claims: docs_allowed_types
+            - or:
+              - in: ["passwords", {claims: docs_allowed_types}]
+              - in: ["passwords", {claims: docs_inherited_types}]
         - or:
           - eq:
             - row: restricted
@@ -1154,9 +1154,9 @@ tables:
             - eq:
               - row: organization_id
               - user: organization_id
-            - in:
-              - passwords
-              - claims: docs_allowed_types
+            - or:
+              - in: ["passwords", {claims: docs_allowed_types}]
+              - in: ["passwords", {claims: docs_inherited_types}]
         - or:
           - eq:
             - row: restricted
@@ -1198,9 +1198,9 @@ tables:
             - eq:
               - row: organization_id
               - user: organization_id
-            - in:
-              - passwords
-              - claims: docs_allowed_types
+            - or:
+              - in: ["passwords", {claims: docs_allowed_types}]
+              - in: ["passwords", {claims: docs_inherited_types}]
         - or:
           - call: has_role
             args:
@@ -1534,6 +1534,8 @@ tables:
         type: string
       - name: bifrost_path_prefix
         type: string
+      - name: types
+        type: json
     policies:
     - name: platform_admin_bypass
       description: Platform administrators may recover and administer Bifrost Docs data.
@@ -1565,6 +1567,18 @@ tables:
           - eq:
             - row: organization_id
             - user: organization_id
+    - name: docs_customer_selection_read
+      actions: [read]
+      when:
+        and:
+        - not: {user: is_provider_org}
+        - neq: [{user: organization_id}, ""]
+        - eq: [{row: organization_id}, global-catalog]
+        - eq: [{row: principal_kind}, selection]
+        - or:
+          - {call: has_role, args: ["Bifrost Docs Reader"]}
+          - {call: has_role, args: ["Bifrost Docs Editor"]}
+          - {call: has_role, args: ["Bifrost Docs Administrator"]}
     - name: docs_type_grants_admin
       description: Only provider Docs administrators manage access.
       actions:
@@ -1710,9 +1724,9 @@ tables:
             - eq:
               - row: organization_id
               - user: organization_id
-            - in:
-              - domains
-              - claims: docs_allowed_types
+            - or:
+              - in: ["domains", {claims: docs_allowed_types}]
+              - in: ["domains", {claims: docs_inherited_types}]
         - or:
           - eq:
             - row: restricted
@@ -1754,9 +1768,9 @@ tables:
             - eq:
               - row: organization_id
               - user: organization_id
-            - in:
-              - domains
-              - claims: docs_allowed_types
+            - or:
+              - in: ["domains", {claims: docs_allowed_types}]
+              - in: ["domains", {claims: docs_inherited_types}]
         - or:
           - args:
             - Bifrost Docs Administrator
@@ -1858,9 +1872,9 @@ tables:
             - eq:
               - row: organization_id
               - user: organization_id
-            - in:
-              - ssl-certificates
-              - claims: docs_allowed_types
+            - or:
+              - in: ["ssl-certificates", {claims: docs_allowed_types}]
+              - in: ["ssl-certificates", {claims: docs_inherited_types}]
         - or:
           - eq:
             - row: restricted
@@ -1902,9 +1916,9 @@ tables:
             - eq:
               - row: organization_id
               - user: organization_id
-            - in:
-              - ssl-certificates
-              - claims: docs_allowed_types
+            - or:
+              - in: ["ssl-certificates", {claims: docs_allowed_types}]
+              - in: ["ssl-certificates", {claims: docs_inherited_types}]
         - or:
           - args:
             - Bifrost Docs Administrator
@@ -2114,9 +2128,9 @@ tables:
             - eq:
               - row: organization_id
               - user: organization_id
-            - in:
-              - row: type_key
-              - claims: docs_allowed_types
+            - or:
+              - in: [{row: type_key}, {claims: docs_allowed_types}]
+              - in: [{row: type_key}, {claims: docs_inherited_types}]
         - or:
           - eq:
             - row: restricted
@@ -2196,9 +2210,9 @@ tables:
             - eq:
               - row: organization_id
               - user: organization_id
-            - in:
-              - row: type_key
-              - claims: docs_allowed_types
+            - or:
+              - in: [{row: type_key}, {claims: docs_allowed_types}]
+              - in: [{row: type_key}, {claims: docs_inherited_types}]
         - or:
           - eq:
             - row: restricted
@@ -2292,9 +2306,9 @@ tables:
             - eq:
               - row: organization_id
               - user: organization_id
-            - in:
-              - row: type_key
-              - claims: docs_allowed_types
+            - or:
+              - in: [{row: type_key}, {claims: docs_allowed_types}]
+              - in: [{row: type_key}, {claims: docs_inherited_types}]
         - or:
           - eq:
             - row: restricted
@@ -2531,12 +2545,12 @@ tables:
               - row: organization_id
               - user: organization_id
             - or:
-              - in:
-                - row: flexible_asset_type_id
-                - claims: docs_allowed_types
-              - in:
-                - flexible-assets:*
-                - claims: docs_allowed_types
+              - or:
+                - in: [{row: flexible_asset_type_id}, {claims: docs_allowed_types}]
+                - in: [{row: flexible_asset_type_id}, {claims: docs_inherited_types}]
+              - or:
+                - in: ["flexible-assets:*", {claims: docs_allowed_types}]
+                - in: ["flexible-assets:*", {claims: docs_inherited_types}]
     - name: docs_assets_delete
       description: Editors may delete visible assets. Creation and edits go through the record workflows.
       actions:

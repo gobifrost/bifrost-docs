@@ -395,6 +395,11 @@ async def _initialize_empty() -> None:
     except Exception:
         if not await tables.get(navigation.TABLE, navigation.LAYOUT):
             raise
+    if not await _count(docs_access.GRANTS_TABLE):
+        await tables.upsert(docs_access.GRANTS_TABLE, "customer-selection", {
+            "organization_id": "global-catalog", "principal_kind": "selection",
+            "types": sorted(docs_access.DEFAULT_CUSTOMER_TYPES),
+        })
     try:
         await tables.insert(UPGRADES_TABLE, {"upgrade": VERSION, "state": "complete", "attempt": "000000000000"}, id=UPGRADE_ID)
     except Exception:

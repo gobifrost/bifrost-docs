@@ -172,6 +172,9 @@ def test_fresh_install_seeds_configuration_type_once(install):
         assert asyncio.run(upgrade.docs_upgrade_status())["state"] == "complete"
     assert list(install.rows[upgrade.TYPES]) == [assets.CONFIGURATION_TYPE_ID]
     assert not install.batches
+    selection = install.rows[docs_access.GRANTS_TABLE]["customer-selection"]
+    assert selection["types"] == sorted(docs_access.DEFAULT_CUSTOMER_TYPES)
+    assert "passwords" not in selection["types"]
 
 
 def test_interrupted_execution_is_retryable(install, monkeypatch):

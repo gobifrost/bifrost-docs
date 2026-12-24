@@ -4,7 +4,7 @@ import { RecordChip } from "./components/RecordChip";
 import { documentReferences } from "./lib/recordReferences";
 import { assetIcon } from "@/components/AssetIcon";
 import { FormEvent, useEffect, useMemo, useRef, useState, isValidElement, type ReactNode } from "react";
-import { FileAccessDeniedError, FilePolicyError, TableAccessDeniedError, files, useBifrostContext, useWorkflowQuery } from "bifrost";
+import { FileAccessDeniedError, FilePolicyError, TableAccessDeniedError, useBifrostContext, useWorkflowQuery } from "bifrost";
 import { tables, useFreshOnRefresh, useWorkflowMutation } from "@/lib/data";
 import { Archive, History, Globe, CalendarClock, ArchiveRestore, ArrowLeft, CheckCircle2, Clock3, Cloud, Copy, Download, ExternalLink, FileText, FolderOpen, KeyRound, Layers, Layers3, Link2, List, Loader2, Lock, MapPin, Network, Paperclip, PenLine, Pencil, Play, Plus, Printer, RefreshCw, RotateCcw, Server, ShieldCheck, Trash2, Upload, XCircle } from "lucide-react";
 import { Link, Navigate, NavLink, Outlet, Route, Routes, useHref, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -52,7 +52,8 @@ import { OrganizationsPage } from "./pages/OrganizationsPage";
 import { SettingsRoutes } from "./pages/SettingsPage";
 import { canPublishNativeDraft, documentMutationRefs, documentUpdatePayload, sourceSyncWarning } from "./lib/editing";
 import { looksLikeHtml } from "./lib/document-content";
-import { attachmentLocation, attachmentWorkflowRefs, nativeAttachmentPath, safeAttachmentFileName, type NativeAttachmentParentType } from "./lib/attachment-upload";
+import { attachmentWorkflowRefs, uploadNativeAttachment, type NativeAttachmentParentType, type UploadFinalization, type UploadTicket } from "./lib/attachment-upload";
+import { downloadSignedFile, fileDeliveryWorkflowRefs, signedFilesById, type SignedFileResponse } from "./lib/file-delivery";
 import { draftContentWithoutPendingImages, pendingAttachmentRef, resolvePendingImageRefs } from "./lib/pending-images";
 import { ExportRecoveryPanel } from "./components/ExportRecoveryPanel";
 import { AssetFields, assetFieldDefaults, protectedAssetFieldNames, safeAssetFields, safeAssetTraits, validateAssetTraits, displayAssetValue, assetTagLabels } from "./components/AssetFields";
@@ -269,7 +270,7 @@ function FlexibleAssetEditor({ values, organizationId, onChange, onValidationCha
   </>;
 }
 function EditorFields({ entry, values, organizationId, documentId, restricted, onChange, onAssetValidationChange }: { entry: CatalogEntry; values: EditValues; organizationId: string; documentId?: string; restricted?: boolean; onChange: (changes: Partial<EditValues>) => void; onAssetValidationChange?: (errors: Record<string, string>) => void }) {
-  const uploadImage = useImageUploader(organizationId, entry.kind === "documents" ? documentId : undefined, Boolean(restricted));
+  const uploadImage = useImageUploader(organizationId, entry.kind === "documents" ? documentId : undefined);
   const input = (label: string, key: keyof EditValues, hint?: string) => <BfTextField label={label} hint={hint} value={values[key]} onChange={(event) => onChange({ [key]: event.target.value })} />;
   const dateInput = (label: string, key: keyof EditValues) => <BfTextField type="date" label={label} value={values[key]} onChange={(event) => onChange({ [key]: event.target.value })} />;
   if (entry.kind === "documents") return <>{input("Title", "name")}<DocumentFolderField organizationId={organizationId} value={values.folderId} onValueChange={(folderId) => onChange({ folderId })} /><RichEditor label="Content" organizationId={organizationId} documentId={documentId} value={values.content} onChange={(content) => onChange({ content })} onImageUpload={documentId ? uploadImage : undefined} /></>;
@@ -288,7 +289,7 @@ function DocumentEditMode({ row, onClose, onSaved }: { row: Row; onClose: () => 
   const updateDocument = useWorkflowMutation(documentMutationRefs.update);
   const [imageBusy, setImageBusy] = useState(false);
   const [htmlOpen, setHtmlOpen] = useState(false);
-  const uploadImage = useImageUploader(organizationId, row.id, Boolean(row.restricted));
+  const uploadImage = useImageUploader(organizationId, row.id);
   const warning = sourceSyncWarning(row.source_system);
   const details = useDocumentDetails(row);
   const dirty = details.dirty || values.title !== initial.title || values.content !== initial.content || values.folderId !== initial.folderId;
@@ -357,8 +358,9 @@ function NewDocument() {
   const navigate = useNavigate();
   const create = useWorkflowMutation<{ document_id: string; restricted?: boolean }>("functions/authoring.py::docs_create_draft");
   const updateDraft = useWorkflowMutation("functions/authoring.py::docs_update_draft");
-  const ensureGrant = useWorkflowMutation(attachmentWorkflowRefs.ensureGrant);
-  const registerAttachment = useWorkflowMutation(attachmentWorkflowRefs.register);
+  const prepareAttachment = useWorkflowMutation<UploadTicket>(attachmentWorkflowRefs.prepare);
+  const finalizeAttachment = useWorkflowMutation<UploadFinalization>(attachmentWorkflowRefs.finalize);
+  const abortAttachment = useWorkflowMutation(attachmentWorkflowRefs.abort);
   const deleteAttachment = useWorkflowMutation(attachmentWorkflowRefs.delete);
   const [imageBusy, setImageBusy] = useState(false);
   const [htmlOpen, setHtmlOpen] = useState(false);
@@ -374,23 +376,19 @@ function NewDocument() {
     pendingImages.current.set(reference, file);
     return reference;
   }
-  async function uploadStagedImage(documentId: string, pendingReference: string, file: File, restricted: boolean) {
-    const attachmentId = pendingReference.slice("bifrost-pending:".length);
-    const fileName = safeAttachmentFileName(file.name);
-    // The server decides restriction (inherited from the folder); never guess it client-side.
-    const location = attachmentLocation(restricted);
-    const path = nativeAttachmentPath(draftOrganizationId, documentId, attachmentId, fileName);
-    let uploaded = false;
-    try {
-      await ensureGrant.mutate({ organization_id: draftOrganizationId });
-      await files.upload(path, file, { location, scope: draftOrganizationId, contentType: file.type || "application/octet-stream" });
-      uploaded = true;
-      await registerAttachment.mutate({ parent_document_id: documentId, storage_path: path, file_name: fileName, content_type: file.type || "application/octet-stream", size_bytes: file.size });
-    } catch (uploadError) {
-      if (uploaded) await files.delete(path, { location, scope: draftOrganizationId }).catch(() => undefined);
-      throw uploadError;
-    }
-    return { attachmentId, reference: `bifrost-attachment:${attachmentId}` };
+  async function uploadStagedImage(documentId: string, file: File) {
+    // Restriction is derived from the authoritative draft on the server.
+    const uploaded = await uploadNativeAttachment({
+      prepare: prepareAttachment.mutate,
+      finalize: finalizeAttachment.mutate,
+      abort: abortAttachment.mutate,
+      organizationId: draftOrganizationId,
+      parentId: documentId,
+      parentType: "documents",
+      file,
+      fileKind: "document_image",
+    });
+    return { attachmentId: uploaded.attachmentId, reference: `bifrost-attachment:${uploaded.attachmentId}` };
   }
   async function saveDraft() {
     if (!title.trim() || !content.trim()) { setError("A title and content are required."); return; }
@@ -403,7 +401,7 @@ function NewDocument() {
       documentId = result.document_id;
       const resolvedReferences = new Map<string, string>();
       for (const [pendingReference, file] of pendingImages.current) {
-        const upload = await uploadStagedImage(documentId, pendingReference, file, result.restricted !== false);
+        const upload = await uploadStagedImage(documentId, file);
         uploadedAttachmentIds.push(upload.attachmentId);
         resolvedReferences.set(pendingReference, upload.reference);
       }
@@ -415,7 +413,7 @@ function NewDocument() {
       setError(documentId ? "The draft was created without its staged images. Open it to continue editing, then try those images again." : errorText(createError));
     }
   }
-  const creating = create.loading || updateDraft.loading || ensureGrant.loading || registerAttachment.loading;
+  const creating = create.loading || updateDraft.loading || prepareAttachment.loading || finalizeAttachment.loading;
   const dirty = details.dirty || Boolean(title.trim() || content.replace(/<[^>]*>/g, "").trim() || /<img\b/i.test(content) || folderId !== (searchParams.get("folder") ?? ""));
   return <DocumentEditorShell htmlOpen={htmlOpen} imageBusy={imageBusy} heading="New draft" title={title} onTitleChange={setTitle} dirty={dirty} saving={creating} saveLabel="Create draft" onSave={() => void saveDraft()} onCancel={() => { const destination = catalogPath("documents", orgId ?? draftOrganizationId); navigate(folderId ? `${destination}${destination.includes("?") ? "&" : "?"}folder=${encodeURIComponent(folderId)}` : destination); }}
     notices={<>{!orgId && <CreationOrganizationField target={target} />}<p className="wiki-editor__note">Drafts stay inside {target.selected?.name || "the selected organization"} until a Bifrost Docs Administrator publishes them.</p>{error && <BfAlert tone="danger" title="Could not create draft">{error}</BfAlert>}</>}
@@ -730,30 +728,24 @@ function BrowseCatalog({ canWrite, isAdmin, forcedKind, forcedAssetTypeId, withi
   return <DocumentWorkspace isAdmin={isAdmin} canWrite={canWrite} enabled={kind === "documents"} selectedFolderId={folder} onSelect={(folderId) => change({ folder: folderId, page: 1 })}>{page_}</DocumentWorkspace>;
 }
 
-function useImageUploader(organizationId: string, documentId: string | undefined, restricted: boolean) {
-  const ensureGrant = useWorkflowMutation(attachmentWorkflowRefs.ensureGrant);
-  const registerAttachment = useWorkflowMutation(attachmentWorkflowRefs.register);
+function useImageUploader(organizationId: string, documentId: string | undefined) {
+  const prepareAttachment = useWorkflowMutation<UploadTicket>(attachmentWorkflowRefs.prepare);
+  const finalizeAttachment = useWorkflowMutation<UploadFinalization>(attachmentWorkflowRefs.finalize);
+  const abortAttachment = useWorkflowMutation(attachmentWorkflowRefs.abort);
   return async (file: File): Promise<string> => {
     if (!documentId) throw new Error("Save the document before inserting images.");
     if (!organizationId) throw new Error("This document has no Bifrost organization for image storage.");
-    const attachmentId = crypto.randomUUID();
-    const fileName = safeAttachmentFileName(file.name);
-    const location = attachmentLocation(restricted);
-    const path = nativeAttachmentPath(organizationId, documentId, attachmentId, fileName);
-    const contentType = file.type || "application/octet-stream";
-    let uploaded = false;
-    try {
-      await ensureGrant.mutate({ organization_id: organizationId });
-      uploaded = true;
-      await files.upload(path, file, { location, scope: organizationId, contentType });
-      await registerAttachment.mutate({ parent_document_id: documentId, storage_path: path, file_name: fileName, content_type: contentType, size_bytes: file.size });
-      return `bifrost-attachment:${attachmentId}`;
-    } catch (uploadError) {
-      if (uploaded) {
-        try { await files.delete(path, { location, scope: organizationId }); } catch { /* surface the primary failure */ }
-      }
-      throw uploadError instanceof Error ? uploadError : new Error(String(uploadError));
-    }
+    const uploaded = await uploadNativeAttachment({
+      prepare: prepareAttachment.mutate,
+      finalize: finalizeAttachment.mutate,
+      abort: abortAttachment.mutate,
+      organizationId,
+      parentId: documentId,
+      parentType: "documents",
+      file,
+      fileKind: "document_image",
+    });
+    return `bifrost-attachment:${uploaded.attachmentId}`;
   };
 }
 function useNamedRecordReference(entry: CatalogEntry | null, id: string | undefined, organizationId?: string) {
@@ -969,18 +961,18 @@ function Attachments({ record: parentRecord, parentType, canAttach, canManage, i
   const parentId = parentRecord?.id ?? "";
   const attachmentRows = useRelatedRows("docs-attachments", { parent_id: parentId, parent_type: parentType }, refreshKey, typeof parentRecord?.organization_id === "string" ? parentRecord.organization_id : undefined);
   const visibleAttachments = attachmentRows.rows.filter(file => file.file_kind !== "document_image");
-  const ensureFileGrant = useWorkflowMutation(attachmentWorkflowRefs.ensureGrant);
-  const registerAttachment = useWorkflowMutation(attachmentWorkflowRefs.register);
+  const prepareAttachment = useWorkflowMutation<UploadTicket>(attachmentWorkflowRefs.prepare);
+  const finalizeAttachment = useWorkflowMutation<UploadFinalization>(attachmentWorkflowRefs.finalize);
+  const abortAttachment = useWorkflowMutation(attachmentWorkflowRefs.abort);
   const deleteAttachment = useWorkflowMutation(attachmentWorkflowRefs.delete);
+  const downloadAttachments = useWorkflowMutation<SignedFileResponse>(fileDeliveryWorkflowRefs.downloads);
   const inputRef = useRef<HTMLInputElement>(null);
   const isRestricted = Boolean(parentRecord?.restricted);
   const mayManage = Boolean(parentRecord && canManage && (!isRestricted || isAdmin));
   async function download(file: Row) {
-    const path = typeof file.storage_path === "string" ? file.storage_path : ""; const location = typeof file.storage_location === "string" ? file.storage_location : "";
     if (file.quarantined) { setError(asText(file.integrity_error, "This attachment is quarantined because its stored content could not be verified.")); return; }
-    if (!path || !location) { setError("This attachment has no available managed-file path."); return; }
     setError(""); setDownloading(file.id);
-    try { const blob = await files.download(path, { location, scope: asText(parentRecord?.organization_id, "") }); const url = URL.createObjectURL(blob); const link = document.createElement("a"); link.href = url; link.download = asText(file.file_name, "attachment"); document.body.append(link); link.click(); link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
+    try { const signed = signedFilesById([file.id], await downloadAttachments.mutate({ attachment_ids: [file.id] })).get(file.id); if (!signed) throw new Error("This attachment is unavailable."); const blob = await downloadSignedFile(signed); const url = URL.createObjectURL(blob); const link = document.createElement("a"); link.href = url; link.download = asText(file.file_name, "attachment"); document.body.append(link); link.click(); link.remove(); window.setTimeout(() => URL.revokeObjectURL(url), 1000); }
     catch (downloadError) { setError(isDenied(downloadError) ? "You do not have permission to download this attachment." : "The attachment could not be downloaded. Try again or open the source record."); }
     finally { setDownloading(""); }
   }
@@ -988,22 +980,12 @@ function Attachments({ record: parentRecord, parentType, canAttach, canManage, i
     if (!parentRecord || !canAttach || !selectedFile || !mayManage) return;
     const organizationId = typeof parentRecord.organization_id === "string" ? parentRecord.organization_id.trim() : "";
     if (!organizationId) { setError("This record has no Bifrost organization for attachment storage."); return; }
-    const attachmentId = crypto.randomUUID(); const fileName = safeAttachmentFileName(selectedFile.name); const location = attachmentLocation(isRestricted); // Original file prefixes remain part of the file grant contract.
-    const segment = parentType === "flexible_assets" && parentRecord.flexible_asset_type_id === CONFIGURATION_ASSET_TYPE_ID ? "configurations" : parentType;
-    const path = nativeAttachmentPath(organizationId, parentRecord.id, attachmentId, fileName, segment); const contentType = selectedFile.type || "application/octet-stream";
-    let uploadStarted = false;
     setUploading(true); setError("");
     try {
-      await ensureFileGrant.mutate({ organization_id: organizationId });
-      uploadStarted = true;
-      await files.upload(path, selectedFile, { location, scope: organizationId, contentType });
-      await registerAttachment.mutate({ parent_document_id: parentRecord.id, parent_type: parentType, storage_path: path, file_name: fileName, content_type: contentType, size_bytes: selectedFile.size });
+      await uploadNativeAttachment({ prepare: prepareAttachment.mutate, finalize: finalizeAttachment.mutate, abort: abortAttachment.mutate, organizationId, parentId: parentRecord.id, parentType, file: selectedFile });
       setSelectedFile(null); if (inputRef.current) inputRef.current.value = "";
       setRefreshKey((value) => value + 1);
     } catch (uploadError) {
-      if (uploadStarted) {
-        try { await files.delete(path, { location, scope: organizationId }); } catch { /* The registration workflow remains the source of truth; surface the primary failure. */ }
-      }
       setError(isDenied(uploadError) ? "Your Bifrost role cannot upload attachments for this record." : `The attachment could not be uploaded: ${errorText(uploadError)}`);
     } finally { setUploading(false); }
   }

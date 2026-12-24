@@ -143,19 +143,13 @@ def test_draft_authoring_replaces_cid_image_placeholders_in_one_call(monkeypatch
             self.writes.append((path, bytes(content), kwargs))
 
     files = _Files()
-    grants: list[str] = []
     registrations: list[dict] = []
-
-    async def ensure_file_grant(organization_id: str) -> dict[str, str]:
-        grants.append(organization_id)
-        return {"organization_id": organization_id}
 
     async def register_attachment(**kwargs) -> dict[str, str]:
         registrations.append(kwargs)
         return {"attachment_id": kwargs["storage_path"].split("/")[-2]}
 
     monkeypatch.setattr(authoring, "files", files)
-    monkeypatch.setattr(authoring, "docs_ensure_file_grant", ensure_file_grant)
     monkeypatch.setattr(authoring, "docs_register_attachment", register_attachment)
     screenshot = {
         "key": "vpn-login",
@@ -185,10 +179,10 @@ def test_draft_authoring_replaces_cid_image_placeholders_in_one_call(monkeypatch
     second_attachment = "123e4567-e89b-12d3-a456-426614174001"
     assert created["inline_image_attachment_ids"] == [first_attachment]
     assert updated["inline_image_attachment_ids"] == [second_attachment]
-    assert grants == ["customer-a", "customer-a"]
+    assert all(item["file_kind"] == "document_image" for item in registrations)
     assert files.writes == [
-        (f"customer-a/bifrost/documents/native-doc-1/{first_attachment}/vpn-login.png", b"screenshot-bytes", {"location": "docs-attachments", "scope": "customer-a", "create_only": True}),
-        (f"customer-a/bifrost/documents/native-doc-1/{second_attachment}/connected.png", b"screenshot-bytes", {"location": "docs-attachments", "scope": "customer-a", "create_only": True}),
+        (f"customer-a/bifrost/documents/native-doc-1/{first_attachment}/vpn-login.png", b"screenshot-bytes", {"location": "docs-content", "scope": "customer-a", "create_only": True}),
+        (f"customer-a/bifrost/documents/native-doc-1/{second_attachment}/connected.png", b"screenshot-bytes", {"location": "docs-content", "scope": "customer-a", "create_only": True}),
     ]
     assert [item["parent_document_id"] for item in registrations] == ["native-doc-1", "native-doc-1"]
     assert tables.rows["native-doc-1"]["content"] == (

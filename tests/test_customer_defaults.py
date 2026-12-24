@@ -46,6 +46,7 @@ def store(monkeypatch):
                 SimpleNamespace(id="org-new", name="New Co", is_provider=False, is_active=True),
                 SimpleNamespace(id="org-legacy", name="Legacy Co", is_provider=False, is_active=True)]
     monkeypatch.setattr(access, "organizations", SimpleNamespace(list=list_orgs))
+    monkeypatch.setattr(access, "_upgrade_directory", list_orgs)
     # org-legacy was configured before defaults existed: it has organization-wide rows and no mode.
     asyncio.run(access._replace_grants("org-legacy", "organization", "org-legacy", ["documents"], "Everyone"))
     return grants
@@ -61,17 +62,17 @@ def test_fresh_default_excludes_passwords_and_preserves_legacy_configuration(sto
 
 
 def test_daily_sync_materializes_the_default_only_for_following_organizations(store) -> None:
-    result = asyncio.run(access.docs_seed_access_defaults())
+    result = asyncio.run(legacy_seed())
     assert result["seeded"] == 1
     assert store.org_types("org-new") == BUILT_IN_DEFAULT
     assert store.org_types("org-legacy") == ["documents"]
-    assert asyncio.run(access.docs_seed_access_defaults())["seeded"] == 0  # idempotent
+    assert asyncio.run(legacy_seed())["seeded"] == 0  # idempotent
 
 
 def test_upgrade_reconciles_inherited_passwords_and_keeps_explicit_grants(store, monkeypatch) -> None:
     with monkeypatch.context() as old:
         old.setattr(access, "DEFAULT_CUSTOMER_TYPES", LEGACY_DEFAULT)
-        asyncio.run(access.docs_seed_access_defaults())
+        asyncio.run(legacy_seed())
     assert store.org_types("org-new") == LEGACY_DEFAULT
     asyncio.run(access.docs_set_access("org-new", "user", "cust-1", ["passwords"]))
     asyncio.run(access.docs_set_access("org-legacy", "organization", "org-legacy", LEGACY_DEFAULT))
@@ -79,13 +80,13 @@ def test_upgrade_reconciles_inherited_passwords_and_keeps_explicit_grants(store,
     retained = {key: row for key, row in store.rows.items()
                 if row["organization_id"] != "org-new" or row["principal_kind"] != "organization"}
     before = dict(store.rows)
-    assert asyncio.run(access.docs_seed_access_defaults(dry_run=True))["seeded"] == 1
+    assert asyncio.run(legacy_seed(dry_run=True))["seeded"] == 1
     assert store.rows == before
-    assert asyncio.run(access.docs_seed_access_defaults())["seeded"] == 1
+    assert asyncio.run(legacy_seed())["seeded"] == 1
     assert store.org_types("org-new") == BUILT_IN_DEFAULT
     assert all(store.rows[key] == row for key, row in retained.items())
     after = dict(store.rows)
-    assert asyncio.run(access.docs_seed_access_defaults())["seeded"] == 0
+    assert asyncio.run(legacy_seed())["seeded"] == 0
     assert store.rows == after
 
     customer = SimpleNamespace(org_id="org-new", user_id="cust-1", is_platform_admin=False,
@@ -101,7 +102,7 @@ def test_upgrade_reconciles_inherited_passwords_and_keeps_explicit_grants(store,
 
 def test_reconciliation_keeps_empty_custom_selection(store) -> None:
     asyncio.run(access.docs_set_access("org-new", "organization", "org-new", []))
-    assert asyncio.run(access.docs_seed_access_defaults())["seeded"] == 0
+    assert asyncio.run(legacy_seed())["seeded"] == 0
     assert store.org_types("org-new") == []
 
 
@@ -118,7 +119,7 @@ def test_interrupted_legacy_seeding_and_unmarked_grants_leave_identical_rows(sto
         old.setattr(access, "DEFAULT_CUSTOMER_TYPES", LEGACY_DEFAULT)
         old.setattr(store, "upsert", fail_mode_write)
         with pytest.raises(RuntimeError, match="mode write interrupted"):
-            asyncio.run(access.docs_seed_access_defaults())
+            asyncio.run(legacy_seed())
     interrupted_rows = dict(store.rows)
     assert store.org_types("org-new") == LEGACY_DEFAULT
     assert all(row["principal_kind"] != docs_access.MODE_PRINCIPAL for row in store.rows.values())
@@ -131,14 +132,14 @@ def test_interrupted_legacy_seeding_and_unmarked_grants_leave_identical_rows(sto
     org = next(item for item in overview["organizations"] if item["id"] == "org-new")
     assert org["passwords_review_reason"] == "no_confirmed_access_mode"
     assert org["type_keys"] == LEGACY_DEFAULT
-    assert asyncio.run(access.docs_seed_access_defaults())["seeded"] == 0
+    assert asyncio.run(legacy_seed())["seeded"] == 0
     assert store.rows == interrupted_rows
 
 
 def test_divergent_marked_grants_remain_until_administrator_resolves_them(store, monkeypatch) -> None:
     with monkeypatch.context() as old:
         old.setattr(access, "DEFAULT_CUSTOMER_TYPES", LEGACY_DEFAULT)
-        asyncio.run(access.docs_seed_access_defaults())
+        asyncio.run(legacy_seed())
     # An interrupted older customization left the previous mode marker in place.
     selected = ["documents", "passwords"]
     asyncio.run(access._replace_grants("org-new", "organization", "org-new", selected))
@@ -147,7 +148,7 @@ def test_divergent_marked_grants_remain_until_administrator_resolves_them(store,
     org = next(item for item in overview["organizations"] if item["id"] == "org-new")
     assert org["passwords_review_reason"] == "grants_differ_from_previous_default"
     assert org["type_keys"] == selected
-    assert asyncio.run(access.docs_seed_access_defaults())["seeded"] == 0
+    assert asyncio.run(legacy_seed())["seeded"] == 0
     assert store.rows == before
 
     asyncio.run(access.docs_set_access("org-new", "organization", "org-new", selected))
@@ -155,13 +156,13 @@ def test_divergent_marked_grants_remain_until_administrator_resolves_them(store,
     org = next(item for item in overview["organizations"] if item["id"] == "org-new")
     assert org["mode"] == "custom"
     assert org["passwords_review_reason"] is None
-    assert asyncio.run(access.docs_seed_access_defaults())["seeded"] == 0
+    assert asyncio.run(legacy_seed())["seeded"] == 0
     assert store.org_types("org-new") == selected
 
     asyncio.run(access.docs_use_customer_default("org-new"))
     assert store.org_types("org-new") == BUILT_IN_DEFAULT
     asyncio.run(access.docs_set_access("org-new", "user", "allowed-user", ["passwords"]))
-    assert asyncio.run(access.docs_seed_access_defaults())["seeded"] == 0
+    assert asyncio.run(legacy_seed())["seeded"] == 0
     assert store.org_types("org-new") == BUILT_IN_DEFAULT
     assert any(row["principal_kind"] == "user" and row["principal_id"] == "allowed-user"
                and row["type_key"] == "passwords" for row in store.rows.values())
@@ -184,11 +185,11 @@ def test_passwords_review_requires_provider_administrator(store, monkeypatch, do
 
 def test_changing_the_default_applies_to_followers_and_an_empty_default_stays_empty(store) -> None:
     asyncio.run(access.docs_set_customer_default(["documents", "passwords"]))
-    asyncio.run(access.docs_seed_access_defaults())
+    asyncio.run(legacy_seed())
     assert store.org_types("org-new") == ["documents", "passwords"]
     assert store.org_types("org-legacy") == ["documents"]
     asyncio.run(access.docs_set_customer_default([]))
-    asyncio.run(access.docs_seed_access_defaults())
+    asyncio.run(legacy_seed())
     assert asyncio.run(access._default_types()) == []
     assert store.org_types("org-new") == []
     # The default rows live in the provider organization and grant nothing there.
@@ -196,7 +197,7 @@ def test_changing_the_default_applies_to_followers_and_an_empty_default_stays_em
 
 
 def test_customizing_and_returning_to_the_default(store) -> None:
-    asyncio.run(access.docs_seed_access_defaults())
+    asyncio.run(legacy_seed())
     asyncio.run(access.docs_set_access("org-new", "organization", "org-new", ["locations"]))
     asyncio.run(access.docs_set_customer_default(["documents"]))
     assert store.org_types("org-new") == ["locations"]  # custom organizations keep their types
@@ -218,7 +219,7 @@ def test_reset_puts_every_customer_on_the_default_and_can_clear_personal_grants(
 
 def test_mode_and_default_rows_never_grant_access(store, monkeypatch) -> None:
     asyncio.run(access.docs_set_customer_default(["documents"]))
-    asyncio.run(access.docs_seed_access_defaults())
+    asyncio.run(legacy_seed())
     customer = SimpleNamespace(org_id="org-new", user_id="cust-1", is_platform_admin=False, organization=SimpleNamespace(is_provider=False))
     monkeypatch.setattr(docs_access, "context", customer)
     monkeypatch.setattr(docs_access, "tables", store)
@@ -234,3 +235,64 @@ def test_provider_excluded_when_sdk_drops_provider_flag(store, monkeypatch):
     monkeypatch.setattr(access, "context", SimpleNamespace(org_id=None, organization=None, is_platform_admin=True))
     with pytest.raises(access.UserError):
         asyncio.run(access._customer_organizations())
+
+
+# Create historical upgrade fixtures using the former seeding behavior.
+async def legacy_seed(dry_run: bool = False) -> dict[str, Any]:
+    await access.assets.require_ready()
+    if not access.caller_is_provider():
+        raise access.UserError("Customer access is managed in the provider organization")
+    saved = await access._saved_default_types()
+    default_types = sorted(access.DEFAULT_CUSTOMER_TYPES) if saved is None else saved
+    modes, types = await access._modes_by_org()
+    following = access._following([org_id for org_id, _ in await access._customer_organizations()], modes, types)
+    stale = [org_id for org_id in following
+             if not access._passwords_review_reason(modes.get(org_id), types.get(org_id, []), saved is None)
+             and (sorted(types.get(org_id, [])) != default_types or modes.get(org_id) != "default")]
+    if not dry_run:
+        await access._apply_default(stale, default_types)
+    return {"seeded": len(stale), "following": len(following), "dry_run": dry_run, "default_types": default_types}
+
+
+def test_inheritance_upgrade_preserves_unconfigured_and_legacy_customers(store, monkeypatch):
+    monkeypatch.setattr(docs_access, "tables", store)
+    original = dict(store.rows)
+    assert asyncio.run(access.docs_enable_access_inheritance()) == {"enabled": False, "preserved_empty": 1}
+    assert store.rows == original
+    assert asyncio.run(access.docs_enable_access_inheritance(False)) == {"enabled": True, "preserved_empty": 1}
+    assert asyncio.run(access.docs_enable_access_inheritance(False)) == {"enabled": True, "preserved_empty": 0}
+
+    def visible(org):
+        with monkeypatch.context() as user:
+            user.setattr(docs_access, "context", SimpleNamespace(
+                org_id=org, user_id="person", is_platform_admin=False, organization=SimpleNamespace(is_provider=False)))
+            user.setattr(docs_access, "_identity", lambda: ("person", False))
+            return asyncio.run(docs_access.allowed_types(org))
+
+    assert visible("org-new") == set()
+    assert visible("org-legacy") == {"documents"}
+    assert visible("added-after-upgrade") == set(BUILT_IN_DEFAULT)
+    asyncio.run(access.docs_set_access("added-after-upgrade", "user", "person", ["passwords"]))
+    asyncio.run(access.docs_set_customer_default(["locations"]))
+    assert visible("added-after-upgrade") == {"locations", "passwords"}
+    assert visible("org-new") == set()
+    asyncio.run(access.docs_set_access("added-after-upgrade", "organization", "", []))
+    assert visible("added-after-upgrade") == {"passwords"}
+    asyncio.run(access.docs_set_customer_default([]))
+    assert visible("another-new-customer") == set()
+
+
+def test_inheritance_activation_fails_closed_on_missing_directory(store, monkeypatch):
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr(access, "_upgrade_directory", AsyncMock(return_value=[]))
+    with pytest.raises(access.UserError):
+        asyncio.run(access.docs_enable_access_inheritance(False))
+    assert not any(row["principal_kind"] == "selection" for row in store.rows.values())
+
+def test_upgrade_preserves_disabled_customers(store, monkeypatch):
+    from unittest.mock import AsyncMock
+    directory = asyncio.run(access.organizations.list())
+    directory.append(SimpleNamespace(id="disabled", is_provider=False, is_active=False))
+    monkeypatch.setattr(access, "_upgrade_directory", AsyncMock(return_value=directory))
+    assert asyncio.run(access.docs_enable_access_inheritance(False))["preserved_empty"] == 2
+    assert asyncio.run(access._org_mode("disabled")) == "custom"

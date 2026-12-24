@@ -1,25 +1,48 @@
-import { describe, expect, it } from "vitest";
-import { attachmentLocation, attachmentWorkflowRefs, nativeAttachmentPath, safeAttachmentFileName } from "./attachment-upload";
+import { describe, expect, it, vi } from "vitest";
+import { attachmentWorkflowRefs, safeAttachmentFileName, uploadNativeAttachment } from "./attachment-upload";
 
 describe("native document attachment uploads", () => {
-  it("uses the document's restriction level and a canonical organization path", () => {
-    expect(attachmentLocation(false)).toBe("docs-attachments");
-    expect(attachmentLocation(true)).toBe("docs-restricted-attachments");
+  it("normalizes a browser-provided attachment filename before requesting a ticket", () => {
     expect(safeAttachmentFileName(" ../../unsafe invoice?.pdf ")).toBe("unsafe_invoice_.pdf");
-    expect(nativeAttachmentPath("org-1", "doc-7", "cc1e9bc7-5f15-4c98-bb65-c1dc6a610b6f", "unsafe_invoice_.pdf")).toBe(
-      "org-1/bifrost/documents/doc-7/cc1e9bc7-5f15-4c98-bb65-c1dc6a610b6f/unsafe_invoice_.pdf",
-    );
   });
 
-  it("keeps native attachments within their supported parent-type paths", () => {
-    expect(nativeAttachmentPath("org-1", "config-7", "cc1e9bc7-5f15-4c98-bb65-c1dc6a610b6f", "guide.pdf", "configurations")).toBe(
-      "org-1/bifrost/configurations/config-7/cc1e9bc7-5f15-4c98-bb65-c1dc6a610b6f/guide.pdf",
-    );
-  });
-
-  it("uses cleanup-aware workflows to register and delete attachment metadata", () => {
-    expect(attachmentWorkflowRefs.ensureGrant).toBe("functions/file_grants.py::docs_ensure_file_grant");
-    expect(attachmentWorkflowRefs.register).toBe("functions/attachments.py::docs_register_attachment");
+  it("uses ticketed upload workflows and cleanup-aware attachment deletion", () => {
+    expect(attachmentWorkflowRefs.prepare).toBe("functions/file_uploads.py::docs_file_upload_prepare");
+    expect(attachmentWorkflowRefs.finalize).toBe("functions/file_uploads.py::docs_file_upload_finalize");
+    expect(attachmentWorkflowRefs.abort).toBe("functions/file_uploads.py::docs_file_upload_abort");
     expect(attachmentWorkflowRefs.delete).toBe("functions/attachments.py::docs_delete_attachment");
+  });
+
+  it("uploads through an opaque short-lived ticket and finalizes its digest", async () => {
+    const prepare = vi.fn().mockResolvedValue({
+      upload_id: "upload-1",
+      attachment_id: "attachment-1",
+      url: "https://storage.example.invalid/put",
+      headers: { "content-type": "application/pdf" },
+    });
+    const finalize = vi.fn().mockResolvedValue({ attachment_id: "attachment-1" });
+    const abort = vi.fn().mockResolvedValue({});
+    const put = vi.fn().mockResolvedValue({ ok: true });
+    vi.stubGlobal("fetch", put);
+    try {
+      await expect(uploadNativeAttachment({
+        prepare,
+        finalize,
+        abort,
+        organizationId: "org-1",
+        parentId: "doc-7",
+        parentType: "documents",
+        file: new File(["pdf bytes"], "guide.pdf", { type: "application/pdf" }),
+      })).resolves.toEqual({ attachmentId: "attachment-1" });
+
+      expect(prepare).toHaveBeenCalledWith(expect.objectContaining({
+        organization_id: "org-1", parent_id: "doc-7", parent_type: "documents", file_name: "guide.pdf", content_type: "application/pdf", size_bytes: 9,
+      }));
+      expect(put).toHaveBeenCalledWith("https://storage.example.invalid/put", expect.objectContaining({ method: "PUT", credentials: "omit", cache: "no-store", headers: { "content-type": "application/pdf" } }));
+      expect(finalize).toHaveBeenCalledWith({ upload_id: "upload-1", sha256: expect.stringMatching(/^[a-f0-9]{64}$/) });
+      expect(abort).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });

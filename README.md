@@ -100,25 +100,20 @@ Customer users see the record types their organization gets (Settings → Custom
 Each organization follows the **customer default** unless an administrator customizes it, and
 individual people can be granted more. The built-in default includes all record types except
 Passwords. Provider administrators can grant Passwords in Settings → Customer access. "Reset all
-organizations" puts every organization back on the default. The daily `docs_seed_access_defaults` job applies the default to new
-organizations when it has provider context. See [Customer Passwords upgrade notes](docs/CUSTOMER_PASSWORDS_UPGRADE.md)
-for the access changes on upgrade and how to restore intended access.
+organizations" puts every organization back on the default. New customers inherit the current default at request time.
+On existing installations, a provider administrator runs `docs_enable_access_inheritance`
+first with `dry_run=true`, then with `dry_run=false` after verifying the count of customers
+that should keep empty access. This includes disabled customers. See the
+[upgrade notes](docs/CUSTOMER_PASSWORDS_UPGRADE.md).
 
-**Daily jobs.** The installed site monitor reads the Solution's domain and
-certificate tables directly. The fixed global schedule needs no directory
-permissions. Manual checks still enforce the caller's organization.
-
-Staff path refresh and customer default seeding need a complete, authorized
-organization directory. A global identity without organization reach cannot
-enumerate it. Check execution history before relying on automatic access
-updates. Keep the global default identity unprivileged. A provider administrator
-can review the customer defaults with `docs_seed_access_defaults(dry_run=True)`.
+**Schedules.** Site checks run daily and export cleanup runs hourly. Neither
+customer defaults nor staff file access requires a scheduled job.
 
 Enforcement happens in three places:
 
 - **Table and file policies** in `.bifrost/` protect what the browser reads and writes
-  directly. They scope by organization, record type and restriction. Customer file access is
-  limited to the storage prefixes of the record types they are granted.
+  directly. Docs workflows check the parent record, organization, access and restriction
+  before issuing a 30-second signed URL. Anyone holding that URL can reuse it until expiry.
 - **Workflows** run with full access, so each one checks the caller itself: organization,
   role, provider membership for cross-organization or administrative actions, restriction
   and type grants. The checks are centralised in `modules/docs_access.py`.

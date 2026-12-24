@@ -80,13 +80,12 @@ types (`documents`, `passwords`, `configurations`, `locations`,
 `flexible-assets:*`, or a custom asset type ID) to everyone in an organization or to
 one user; grants are unioned. (Policy claims cannot compare a row to the caller's
 role list, so role-based grants would need materialized per-user rows.) Provider staff see every type unless limited (below).
-Table policies enforce grants through the `docs_allowed_types` claim; workflows use
-`modules/docs_access.allowed_types`. Each grant row also carries the managed-file
-prefixes its type unlocks (`<org>/itglue/<type>` and `<org>/bifrost/<type>`), which
-the `docs_type_*_file_paths` claims give the file policies, so customer users reach
-only files belonging to granted record types. Manage customer grants in Settings → Customer
-access. `docs_seed_access_defaults` applies the customer default to organizations that
-follow it. The built-in default omits Passwords. A provider administrator can save a
+Table policies combine explicit grants (`docs_allowed_types`) with
+`docs_inherited_types` for customers without an organization grant or mode.
+Personal grants remain additive. Workflows apply the same rule in
+`modules/docs_access.allowed_types`. A single shared selection holds the default.
+Existing custom and explicit default selections retain their previous semantics.
+The built-in default omits Passwords. A provider administrator can save a
 different default or grant Passwords to an organization or a person.
 
 Roles are not organization-scoped: a customer-organization user can hold any Docs
@@ -98,11 +97,16 @@ evaluated for the original caller rather than a Run As identity.
 Provider staff are unlimited by default. A provider Docs Administrator can limit a
 Reader or Editor to some record types and/or organizations (`functions/staff_access.py`,
 Settings → Staff access). Limits live in `docs-staff-access` as marker rows
-(`types_limited`, `orgs_limited`), allowed values, and generated managed-file prefixes;
-the `docs_staff_*` claims apply them in every record-table and file policy, and
-`docs_access.staff_scope` applies them in workflows. Docs Administrators are never
-limited. File prefixes are recomputed on change and daily so new organizations are
-covered.
+(`types_limited`, `orgs_limited`) and allowed values. Table claims and
+`docs_access.staff_scope` apply these limits. Docs Administrators are never limited.
+
+The browser requests downloads by attachment ID. The workflow validates the
+current parent, type, caller, active organization and storage path before
+signing each GET. A signed URL is a bearer credential for 30 seconds, including
+when visible in execution history. Revocation blocks the next issuance.
+Uploads use a signed PUT to a private staging path. Finalization rechecks
+access and moves verified bytes to a new path before registration. Existing
+path grants have no effect on file delivery.
 
 ### Revision history
 

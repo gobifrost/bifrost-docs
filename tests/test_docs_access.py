@@ -87,17 +87,15 @@ def test_grant_file_prefixes_match_the_managed_file_layout() -> None:
     assert grant_file_prefixes("org-a", "3f6d2c1a-8b4e-4f7a-9c2d-5e1b7a8c9d01")["itglue_path_prefix"] == "org-a/itglue/flexible_assets"
 
 
-def test_file_policies_require_type_prefixes_for_customer_users() -> None:
+def test_file_policies_do_not_grant_direct_browser_access() -> None:
     import pathlib
     import yaml
     root = pathlib.Path(__file__).resolve().parents[1] / ".bifrost"
     policies = yaml.safe_load((root / "file-policies.yaml").read_text())["file_policies"]
-    claims = {claim["name"] for claim in yaml.safe_load((root / "claims.yaml").read_text())["claims"].values()}
-    assert {"docs_type_itglue_file_paths", "docs_type_bifrost_file_paths"} <= claims
     for policy in policies.values():
-        text = yaml.safe_dump(policy["policies"])
-        if "docs_allowed_file_paths" in text:
-            assert "docs_type_itglue_file_paths" in text and "docs_type_bifrost_file_paths" in text, policy["location"]
+        assert len(policy["policies"]) == 1
+        assert policy["policies"][0]["when"] == {"user": "is_platform_admin"}
+
 
 def test_audit_actor_prefers_the_original_caller_identity() -> None:
     run_as = SimpleNamespace(

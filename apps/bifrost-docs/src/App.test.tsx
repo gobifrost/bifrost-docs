@@ -34,6 +34,12 @@ vi.mock("bifrost", async () => ({
       ? async () => ({ sections: [{ id: "core", name: "Core", items: ["passwords","locations","documents","domains","ssl-certificates"] }], unsectioned: [], can_edit: true })
     : reference === "functions/upgrade.py::docs_upgrade_status" || reference === "functions/upgrade.py::docs_run_upgrade"
       ? async () => ({ state: "complete", can_run: false, phase: "", processed: 0, total: 0 })
+    : reference === "functions/file_uploads.py::docs_file_upload_prepare"
+      ? async (values: unknown) => { await mocks.mutate(reference, values); return { upload_id: "upload-1", attachment_id: "attachment-1", url: "https://storage.example.invalid/put", headers: {} }; }
+    : reference === "functions/file_uploads.py::docs_file_upload_finalize"
+      ? async (values: unknown) => { await mocks.mutate(reference, values); return { attachment_id: "attachment-1" }; }
+    : reference === "functions/file_delivery.py::docs_file_downloads"
+      ? async (values: unknown) => { await mocks.mutate(reference, values); return { files: [] }; }
     : (values: unknown) => mocks.mutate(reference, values) }),
   useWorkflowQuery: (reference: string, params: unknown) => mocks.workflowQuery(reference, params),
 }));
@@ -107,6 +113,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     mocks.upload.mockReset().mockResolvedValue({});
     mocks.workflowQuery.mockReset().mockReturnValue({ data: undefined, loading: false, error: null, refresh: vi.fn() });
     mocks.index.mockReset().mockImplementation(async (values: { organization_id: string }) => ({ organization_id: values.organization_id, folders: [], documents: [] }));
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("uploaded", { status: 200 })));
   });
 
   it("resolves inline references under the document scope and deduplicates related items", async () => {
@@ -673,7 +680,7 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(screen.getByText("guide.pdf")).toBeInTheDocument();
     expect(mocks.mutate).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Upload attachment" }));
-    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith("functions/attachments.py::docs_register_attachment", expect.objectContaining({ file_name: "guide.pdf", parent_document_id: "document-1", parent_type: "documents" })));
+    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith("functions/file_uploads.py::docs_file_upload_prepare", expect.objectContaining({ file_name: "guide.pdf", parent_id: "document-1", parent_type: "documents", file_kind: "attachment" })));
   });
 
   it("offers copy link, source, print, and confirmed delete from the document actions menu", async () => {
@@ -701,6 +708,8 @@ describe("Bifrost Docs write access and confirmations", () => {
       fireEvent.click(menu);
       fireEvent.click(await screen.findByRole("menuitem", { name: "Delete document" }));
       const confirmation = screen.getByRole("dialog", { name: "Delete Document?" });
+      // An earlier attachment test may still be finalizing its opaque ticket.
+      mocks.mutate.mockClear();
       expect(mocks.mutate).not.toHaveBeenCalled();
       fireEvent.click(within(confirmation).getByRole("button", { name: "Delete record" }));
       await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith("functions/document_mutations.py::docs_delete_document", { document_id: "document-1" }));
@@ -724,11 +733,10 @@ describe("Bifrost Docs write access and confirmations", () => {
     expect(within(meta).getByText("Draft")).toBeInTheDocument();
   });
 
-  it("registers a configuration attachment with its normalized parent type and canonical path", async () => {
+  it("prepares a configuration attachment with its normalized parent type", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
     mocks.get.mockResolvedValue({ id: "config-1", data: { flexible_asset_type_id: CONFIGURATION_ASSET_TYPE_ID, name: "NETBIRD", source_system: "itglue", organization_id: "org-1", restricted: false } });
     mocks.query.mockResolvedValue({ documents: [], total: 0 });
-    const randomUUID = vi.spyOn(crypto, "randomUUID").mockReturnValue("cc1e9bc7-5f15-4c98-bb65-c1dc6a610b6f");
     renderApp("/configurations/config-1");
 
     await screen.findByRole("heading", { name: "NETBIRD" });
@@ -738,14 +746,14 @@ describe("Bifrost Docs write access and confirmations", () => {
     fireEvent.click(screen.getByRole("button", { name: "Upload attachment" }));
 
     await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith(
-      "functions/attachments.py::docs_register_attachment",
+      "functions/file_uploads.py::docs_file_upload_prepare",
       expect.objectContaining({
-        parent_document_id: "config-1",
+        parent_id: "config-1",
         parent_type: "flexible_assets",
-        storage_path: "org-1/bifrost/configurations/config-1/cc1e9bc7-5f15-4c98-bb65-c1dc6a610b6f/network_guide.pdf",
+        file_name: "network_guide.pdf",
+        file_kind: "attachment",
       }),
     ));
-    randomUUID.mockRestore();
   });
 
   it("provides a collapsible section jump on narrow layouts once a document has more than two headings", async () => {
@@ -1331,7 +1339,7 @@ describe("Bifrost Docs write access and confirmations", () => {
   it("keeps an upload busy across layout transitions and completes it once", async () => {
     mocks.viewer = { is_superuser: false, roles: ["Bifrost Docs Editor"] };
     let finishGrant!: () => void;
-    mocks.mutate.mockImplementation((reference: string) => reference.endsWith("::docs_ensure_file_grant")
+    mocks.mutate.mockImplementation((reference: string) => reference.endsWith("::docs_file_upload_prepare")
       ? new Promise<void>(resolve => { finishGrant = resolve; }) : Promise.resolve({}));
     const resize = readerResize();
     renderApp("/org/org-1/documents/document-1");
@@ -1344,11 +1352,11 @@ describe("Bifrost Docs write access and confirmations", () => {
     resize(800);
     expect(screen.getByRole("button", { name: "Uploading attachment" })).toBeDisabled();
     await act(async () => finishGrant());
-    await waitFor(() => expect(mocks.upload).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(mocks.mutate).toHaveBeenCalledWith("functions/file_uploads.py::docs_file_upload_finalize", expect.objectContaining({ upload_id: "upload-1" })));
     await waitFor(() => expect(screen.getByRole("button", { name: "Upload attachment" })).toBeDisabled());
     resize(1200);
     expect(screen.getByRole("button", { name: "Drop a file or browse" })).not.toHaveTextContent(file.name);
-    expect(mocks.upload).toHaveBeenCalledTimes(1);
+    expect(mocks.upload).not.toHaveBeenCalled();
   });
 
   // Regression (fixed): same remount; an open "Add related item" picker and its query are discarded.

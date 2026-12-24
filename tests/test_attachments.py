@@ -111,6 +111,29 @@ def test_registers_only_an_uploaded_attachment_at_the_parent_scoped_path(monkeyp
     assert tables.inserts[1][1]["event_type"] == "attachment.registered"
 
 
+def test_registers_native_inline_images_only_in_the_document_content_location(monkeypatch) -> None:
+    tables = _Tables()
+    tables.rows[(attachments.DOCUMENTS_TABLE, "doc-1")] = {
+        "organization_id": "customer-a", "restricted": False,
+    }
+    attachment_id = "123e4567-e89b-12d3-a456-426614174000"
+    path = f"customer-a/bifrost/documents/doc-1/{attachment_id}/diagram.png"
+    _set_context(monkeypatch, org_id="customer-a")
+    monkeypatch.setattr(attachments, "tables", tables)
+    monkeypatch.setattr(attachments, "files", _Files({(path, "docs-content", "customer-a"): {"exists": True, "size": 42}}))
+
+    result = asyncio.run(attachments.docs_register_attachment(
+        parent_document_id="doc-1", storage_path=path, file_name="diagram.png",
+        content_type="image/png", size_bytes=42, file_kind="document_image",
+    ))
+
+    assert result["storage_location"] == "docs-content"
+    metadata = tables.inserts[0][1]
+    assert metadata["file_kind"] == "document_image"
+    assert metadata["metadata_registered"] is True
+    assert metadata["storage_location"] == "docs-content"
+
+
 @pytest.mark.parametrize(
     ("parent_type", "parent_table", "parent_id"),
     [

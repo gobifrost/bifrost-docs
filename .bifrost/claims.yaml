@@ -280,3 +280,31 @@ claims:
           - row: type_key
           - flexible-assets:*
       select: legacy_bifrost_prefix
+  a42079de-891c-4c27-8c45-a70b5662e421:
+    id: a42079de-891c-4c27-8c45-a70b5662e421
+    name: docs_configured_orgs
+    type: list
+    query:
+      table: docs-type-grants
+      where:
+        and:
+        - not: {user: is_provider_org}
+        - eq: [{row: organization_id}, {user: organization_id}]
+        - or:
+          - eq: [{row: principal_kind}, organization]
+          - eq: [{row: principal_kind}, mode]
+      select: organization_id
+  fe65c12a-2239-4bc7-8dfc-1f0b4a3db527:
+    id: fe65c12a-2239-4bc7-8dfc-1f0b4a3db527
+    name: docs_inherited_types
+    type: scalar
+    query:
+      table: docs-type-grants
+      where:
+        and:
+        - not: {user: is_provider_org}
+        - neq: [{user: organization_id}, ""]
+        - not: {in: [{user: organization_id}, {claims: docs_configured_orgs}]}
+        - eq: [{row: organization_id}, global-catalog]
+        - eq: [{row: principal_kind}, selection]
+      select: types

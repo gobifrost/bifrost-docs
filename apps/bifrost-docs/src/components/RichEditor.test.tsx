@@ -14,11 +14,12 @@ const managedImageMocks = vi.hoisted(() => ({
   get: vi.fn(),
   query: vi.fn(),
   download: vi.fn(),
+  mutate: vi.fn(),
 }));
 
 vi.mock("bifrost", () => ({
   tables: { get: managedImageMocks.get, query: managedImageMocks.query },
-  files: { download: managedImageMocks.download },
+  useWorkflowMutation: () => ({ loading: false, mutate: managedImageMocks.mutate }),
 }));
 
 // ProseMirror measures the focused selection in an animation frame. jsdom has no layout.
@@ -36,6 +37,7 @@ describe("RichEditor", () => {
     managedImageMocks.get.mockReset();
     managedImageMocks.query.mockReset().mockResolvedValue({ documents: [] });
     managedImageMocks.download.mockReset();
+    managedImageMocks.mutate.mockReset().mockResolvedValue({ files: [] });
     clearDataCache();
   });
 
@@ -482,14 +484,16 @@ describe("RichEditor", () => {
 
   it("hydrates managed images through scoped metadata and serializes the attachment reference", async () => {
     managedImageMocks.get.mockResolvedValue({ id: "image-1", data: { organization_id: "org-1", storage_path: "org-1/itglue/documents/doc-1/image-1/network.png", storage_location: "docs-attachments" } });
-    managedImageMocks.download.mockResolvedValue(new Blob(["image-bytes"], { type: "image/png" }));
+    managedImageMocks.mutate.mockResolvedValue({ files: [{ id: "image-1", url: "https://storage.example.invalid/image-1", headers: {} }] });
     const onChange = vi.fn();
     const createObjectURL = vi.fn(() => "blob:hydrated-preview");
     const revokeObjectURL = vi.fn();
     const originalCreate = URL.createObjectURL;
     const originalRevoke = URL.revokeObjectURL;
+    const request = vi.fn().mockImplementation(async () => new Response("image-bytes", { status: 200 }));
     Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createObjectURL });
     Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: revokeObjectURL });
+    vi.stubGlobal("fetch", request);
     try {
       const { container, unmount } = render(<RichEditor label="Content" organizationId="org-1" value={'<p>Diagram</p><img src="bifrost-attachment:image-1" alt="Network map">'} onChange={onChange} />);
       await waitFor(() => expect(container.querySelector("img")).not.toBeNull());
@@ -498,7 +502,8 @@ describe("RichEditor", () => {
 
       await waitFor(() => expect(image).toHaveAttribute("src", "blob:hydrated-preview"));
       expect(managedImageMocks.get).toHaveBeenCalledWith("docs-attachments", "image-1", "org-1");
-      expect(managedImageMocks.download).toHaveBeenCalledWith("org-1/itglue/documents/doc-1/image-1/network.png", { location: "docs-attachments", scope: "org-1" });
+      expect(managedImageMocks.mutate).toHaveBeenCalledWith({ attachment_ids: ["image-1"] });
+      expect(request).toHaveBeenCalledWith("https://storage.example.invalid/image-1", { headers: {}, credentials: "omit", cache: "no-store" });
 
       fireEvent.click(screen.getByRole("button", { name: "Insert table" }));
       await waitFor(() => expect(onChange).toHaveBeenCalled());
@@ -512,6 +517,28 @@ describe("RichEditor", () => {
     } finally {
       Object.defineProperty(URL, "createObjectURL", { configurable: true, value: originalCreate });
       Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: originalRevoke });
+    }
+  });
+
+  it("batches reader inline-image delivery IDs and never reads managed file paths in the browser", async () => {
+    managedImageMocks.get.mockImplementation(async (_table, id) => ({ id, data: { organization_id: "org-1" } }));
+    managedImageMocks.mutate.mockResolvedValue({ files: [
+      { id: "image-1", url: "https://storage.example.invalid/image-1", headers: {} },
+      { id: "image-2", url: "https://storage.example.invalid/image-2", headers: {} },
+    ] });
+    const request = vi.fn().mockImplementation(async () => new Response("image-bytes", { status: 200 }));
+    const createObjectURL = vi.fn((blob: Blob) => `blob:${blob.size}`);
+    vi.stubGlobal("fetch", request);
+    const original = URL.createObjectURL;
+    Object.defineProperty(URL, "createObjectURL", { configurable: true, value: createObjectURL });
+    try {
+      const { container } = render(<RichContent organizationId="org-1" html={'<img alt="First" src="bifrost-attachment:image-1"><img alt="Second" src="bifrost-attachment:image-2">'} />);
+      await waitFor(() => expect(container.querySelectorAll('img[src^="blob:"]')).toHaveLength(2));
+      expect(managedImageMocks.mutate).toHaveBeenCalledWith({ attachment_ids: ["image-1", "image-2"] });
+      expect(request).toHaveBeenCalledTimes(2);
+      expect(managedImageMocks.download).not.toHaveBeenCalled();
+    } finally {
+      Object.defineProperty(URL, "createObjectURL", { configurable: true, value: original });
     }
   });
 

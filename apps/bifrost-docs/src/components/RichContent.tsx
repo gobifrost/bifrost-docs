@@ -2,12 +2,12 @@ import { createPortal } from "react-dom";
 import { RecordChip } from "./RecordChip";
 import { recordSelector } from "@/lib/recordReferences";
 import { memo, useEffect, useId, useRef, useState } from "react";
-import { files } from "bifrost";
 import { Loader2 } from "lucide-react";
-import { tables } from "@/lib/data";
+import { tables, useWorkflowMutation } from "@/lib/data";
 import { normalizeDocumentHtml, type ReaderHeading } from "@/lib/document-html";
 import { renderVideoEmbeds } from "@/lib/video-embed";
 import { splitDocumentContent, type DocumentHeading } from "@/lib/document-content";
+import { downloadSignedFile, fileDeliveryWorkflowRefs, signedFilesById, type SignedFileResponse } from "@/lib/file-delivery";
 
 /*
  * The one rendering path for stored document HTML: sanitized with DOMPurify,
@@ -58,6 +58,7 @@ export function RichContent({ html, organizationId, title = "", onHeadings, auth
   const [state, setState] = useState<{ clean: string; ready: boolean }>({ clean: "", ready: false });
   const ref = useRef<HTMLDivElement>(null);
   const [slots, setSlots] = useState<HTMLElement[]>([]);
+  const downloadAttachments = useWorkflowMutation<SignedFileResponse>(fileDeliveryWorkflowRefs.downloads);
   useEffect(() => {
     let active = true;
     setState({ clean: "", ready: false });
@@ -109,27 +110,42 @@ export function RichContent({ html, organizationId, title = "", onHeadings, auth
     let active = true;
     const images = root.querySelectorAll<HTMLImageElement>("img[data-bifrost-attachment]");
     const urls: string[] = [];
-    images.forEach((image) => {
+    const requested = Array.from(images).flatMap((image) => {
       const attachmentId = image.getAttribute("data-bifrost-attachment") ?? "";
-      if (!attachmentId) return;
-      const unavailable = () => {
-        if (!active) return;
-        image.removeAttribute("src");
-        image.alt = image.alt ? `${image.alt} — image unavailable` : "Image unavailable";
-      };
-      tables.get("docs-attachments", attachmentId).then((row) => {
+      return attachmentId ? [{ image, attachmentId }] : [];
+    });
+    const unavailable = (image: HTMLImageElement) => {
+      if (!active) return;
+      image.removeAttribute("src");
+      image.alt = image.alt ? `${image.alt} — image unavailable` : "Image unavailable";
+    };
+    void Promise.all(requested.map(async ({ image, attachmentId }) => {
+      try {
+        const row = await tables.get("docs-attachments", attachmentId);
         const data = row?.data ?? {};
-        const path = typeof data.storage_path === "string" ? data.storage_path : "";
-        const location = typeof data.storage_location === "string" ? data.storage_location : "";
-        if (data.quarantined === true || !path || !location || data.organization_id !== organizationId) { unavailable(); return; }
-        return files.download(path, { location, scope: organizationId }).then((blob) => {
-          if (!active) return;
+        if (data.quarantined === true || data.organization_id !== organizationId) { unavailable(image); return null; }
+        return { image, attachmentId };
+      } catch {
+        unavailable(image);
+        return null;
+      }
+    })).then(async (resolved) => {
+      const eligible = resolved.flatMap((value) => value ? [value] : []);
+      if (!eligible.length || !active) return;
+      const attachmentIds = [...new Set(eligible.map(({ attachmentId }) => attachmentId))];
+      const signed = signedFilesById(attachmentIds, await downloadAttachments.mutate({ attachment_ids: attachmentIds }));
+      await Promise.all(eligible.map(async ({ image, attachmentId }) => {
+        const file = signed.get(attachmentId);
+        if (!file) { unavailable(image); return; }
+        try {
+          const blob = await downloadSignedFile(file);
+          if (!active || !root.isConnected) return;
           const url = URL.createObjectURL(blob);
           urls.push(url);
-          if (root.isConnected) image.src = url;
-        });
-      }).catch(unavailable);
-    });
+          image.src = url;
+        } catch { unavailable(image); }
+      }));
+    }).catch(() => requested.forEach(({ image }) => unavailable(image)));
     return () => {
       active = false;
       urls.forEach((url) => URL.revokeObjectURL(url));

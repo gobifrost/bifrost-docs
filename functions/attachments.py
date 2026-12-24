@@ -25,6 +25,7 @@ _PARENT_TABLES = {
 _ATTACHMENT_LOCATIONS = frozenset({"docs-attachments", "docs-restricted-attachments"})
 _IMAGE_LOCATIONS = frozenset({"docs-content", "docs-restricted-content"})
 _MAX_CONTENT_TYPE_CHARS = 200
+_IMAGE_CONTENT_TYPES = frozenset({"image/avif", "image/gif", "image/jpeg", "image/png", "image/webp"})
 
 
 def _now() -> str:
@@ -103,6 +104,48 @@ def _validate_size(size_bytes: int) -> int:
     if isinstance(size_bytes, bool) or not isinstance(size_bytes, int) or size_bytes < 0:
         raise UserError("size_bytes must be a non-negative integer")
     return size_bytes
+
+
+def _validate_file_kind(parent_type: str, file_kind: str, content_type: str) -> str:
+    kind = str(file_kind or "").strip()
+    if kind == "attachment":
+        return kind
+    if kind != "document_image":
+        raise UserError("file_kind is not permitted")
+    if parent_type != "documents":
+        raise UserError("Inline images may be attached only to documents")
+    if content_type.casefold() not in _IMAGE_CONTENT_TYPES:
+        raise UserError("Inline image content_type must be PNG, JPEG, GIF, WebP, or AVIF")
+    return kind
+
+
+async def _require_parent_access(
+    parent_document_id: str, parent_type: str, action: str
+) -> tuple[str, str, dict[str, Any], str, bool]:
+    """Load the current parent and enforce its live Docs access requirements.
+
+    Signed uploads deliberately call this both before issuing a URL and before
+    promoting the staged bytes.  Workflows run with Full Access, so checking
+    the current row and caller roles here is the authorization boundary.
+    """
+    parent_id = str(parent_document_id or "").strip()
+    normalized_parent_type, parent_table = _parent_table(parent_type)
+    if _grant_type(normalized_parent_type) in assets.KINDS:
+        await assets.require_ready()
+    parent = await tables.get(parent_table, parent_id)
+    parent_kind = _grant_type(normalized_parent_type)
+    if parent is None or not assets.matches_kind(parent_kind, _data(parent)):
+        raise UserError("Parent record not found")
+    parent_data = _data(parent)
+    organization_id = _require_target_org(parent_data.get("organization_id"))
+    restricted = not docs_access.is_unrestricted(parent_data)
+    await docs_access.require_type(
+        organization_id, parent_kind, str(parent_data.get("flexible_asset_type_id") or "") or None
+    )
+    await require_editor(action)
+    if restricted:
+        await require_docs_admin(action)
+    return parent_id, normalized_parent_type, parent_data, organization_id, restricted
 
 
 def _parse_native_attachment_path(
@@ -204,30 +247,20 @@ async def docs_register_attachment(
     content_type: str,
     size_bytes: int,
     parent_type: str = "documents",
+    file_kind: str = "attachment",
 ) -> dict[str, Any]:
     """Register an existing managed file only after tenant and path verification."""
-    parent_id = str(parent_document_id or "").strip()
-    normalized_parent_type, parent_table = _parent_table(parent_type)
-    if _grant_type(normalized_parent_type) in assets.KINDS:
-        await assets.require_ready()
-    parent = await tables.get(parent_table, parent_id)
-    parent_kind = _grant_type(normalized_parent_type)
-    if parent is None or not assets.matches_kind(parent_kind, _data(parent)):
-        raise UserError("Parent record not found")
-    parent_data = _data(parent)
-    organization_id = _require_target_org(parent_data.get("organization_id"))
+    parent_id, normalized_parent_type, parent_data, organization_id, restricted = await _require_parent_access(
+        parent_document_id, parent_type, "Adding an attachment"
+    )
     stored_parent_type = _asset_parent_type(normalized_parent_type, parent_data)
     path_parent_type = (assets.file_segment(str(parent_data.get("flexible_asset_type_id") or ""))
                         if stored_parent_type == "flexible_assets" else stored_parent_type)
     attachment_id, path = _parse_native_attachment_path(organization_id, path_parent_type, parent_id, storage_path, file_name)
     safe_content_type = _validate_content_type(content_type)
     safe_size = _validate_size(size_bytes)
-    restricted = not docs_access.is_unrestricted(parent_data)
-    await docs_access.require_type(organization_id, _grant_type(normalized_parent_type), str(parent_data.get("flexible_asset_type_id") or "") or None)
-    await require_editor("Adding an attachment")
-    if restricted:
-        await require_docs_admin("Attaching files to a restricted record")
-    location = _attachment_location(restricted)
+    safe_file_kind = _validate_file_kind(normalized_parent_type, file_kind, safe_content_type)
+    location = _content_location(restricted) if safe_file_kind == "document_image" else _attachment_location(restricted)
     stat = await files.stat(path, location=location, scope=organization_id)
     if not isinstance(stat, dict) or not stat.get("exists"):
         raise UserError("Uploaded file was not found; retry the upload before registering it")
@@ -244,13 +277,14 @@ async def docs_register_attachment(
         "source_id": attachment_id,
         "parent_type": stored_parent_type,
         "parent_id": parent_id,
-        "file_kind": "attachment",
+        "file_kind": safe_file_kind,
         "restricted": restricted,
         "file_name": file_name,
         "content_type": safe_content_type,
         "size_bytes": safe_size,
         "storage_location": location,
         "storage_path": path,
+        **({"metadata_registered": True} if safe_file_kind == "document_image" else {}),
         **({"flexible_asset_type_id": str(parent_data.get("flexible_asset_type_id") or "")} if stored_parent_type == "flexible_assets" else {}),
     }
     existing = await tables.get(ATTACHMENTS_TABLE, attachment_id, scope=organization_id)

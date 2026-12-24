@@ -8,12 +8,9 @@ the provider organization):
 - ``types_limited`` / ``orgs_limited`` marker rows say a dimension is limited,
   so an empty selection means "none" rather than "everything";
 - ``type`` / ``org`` rows hold the allowed values;
-- ``path`` rows hold the managed-file prefixes those values unlock, for the
-  file policies (``docs_staff_file_paths``). They are recomputed when limits
-  change and daily, so organizations added later are covered.
 
-Table and file policies read these rows through the ``docs_staff_*`` claims;
-workflows use ``modules.docs_access.staff_scope``.
+File delivery checks the same scope on each request.
+Workflows use ``modules.docs_access.staff_scope``.
 """
 
 from __future__ import annotations
@@ -24,7 +21,7 @@ from typing import Any
 from bifrost import UserError, context, organizations, roles, tables, users, workflow
 
 from modules import assets, docs_access
-from modules.docs_access import ADMIN_ROLE, EDITOR_ROLE, READER_ROLE, STAFF_TABLE, grant_file_segment
+from modules.docs_access import ADMIN_ROLE, EDITOR_ROLE, READER_ROLE, STAFF_TABLE
 from modules.migration_core import stable_id
 
 _CONCURRENCY = 20
@@ -90,18 +87,7 @@ async def _active_organization_ids() -> list[str]:
                   if _field(org, "id") and _field(org, "is_active") is not False)
 
 
-def file_prefixes(type_keys: list[str] | None, organization_ids: list[str]) -> list[str]:
-    """Managed-file prefixes (``<org>/<itglue|bifrost>/<segment>``) for a staff member's limits."""
-    if type_keys is None:
-        return sorted(set(organization_ids))
-    segments = {grant_file_segment(key) for key in type_keys}
-    if docs_access.ALL_ASSETS in type_keys:
-        segments.add("configurations")
-    return sorted({f"{org}/{source}/{segment}" for org in organization_ids for source in ("itglue", "bifrost") for segment in segments})
-
-
-def _documents(org_id: str, user_id: str, type_keys: list[str] | None, organization_ids: list[str] | None,
-               all_organizations: list[str]) -> list[dict[str, Any]]:
+def _documents(org_id: str, user_id: str, type_keys: list[str] | None, organization_ids: list[str] | None) -> list[dict[str, Any]]:
     values: list[tuple[str, str]] = []
     if type_keys is not None:
         values.append((docs_access.TYPES_LIMITED, user_id))
@@ -109,16 +95,12 @@ def _documents(org_id: str, user_id: str, type_keys: list[str] | None, organizat
     if organization_ids is not None:
         values.append((docs_access.ORGS_LIMITED, user_id))
         values.extend(("org", org) for org in organization_ids)
-    if values:
-        orgs = organization_ids if organization_ids is not None else all_organizations
-        values.extend(("path", prefix) for prefix in file_prefixes(type_keys, orgs))
     return [{"id": stable_id(org_id, "staff-access", f"{user_id}:{kind}:{value}"),
              "data": {"organization_id": org_id, "user_id": user_id, "kind": kind, "value": value}} for kind, value in values]
 
 
-async def _write_user(org_id: str, user_id: str, type_keys: list[str] | None, organization_ids: list[str] | None,
-                      all_organizations: list[str]) -> None:
-    wanted = _documents(org_id, user_id, type_keys, organization_ids, all_organizations)
+async def _write_user(org_id: str, user_id: str, type_keys: list[str] | None, organization_ids: list[str] | None) -> None:
+    wanted = _documents(org_id, user_id, type_keys, organization_ids)
     wanted_ids = {doc["id"] for doc in wanted}
     stale = [str(row.id) for row in await _rows(org_id, user_id) if str(row.id) not in wanted_ids]
     # Write the new rows before removing old ones, so a failure never widens access.
@@ -174,24 +156,10 @@ async def docs_set_staff_access(user_id: str, type_keys: list[str] | None = None
         invalid = [key for key in keys if not _valid_type_key(key)]
         if invalid:
             raise UserError(f"Unknown record types: {', '.join(invalid)}")
-    all_orgs = await _active_organization_ids()
     orgs = None if organization_ids is None else sorted({str(org).strip() for org in organization_ids if str(org).strip()})
     if orgs is not None:
-        unknown = sorted(set(orgs) - set(all_orgs))
+        unknown = sorted(set(orgs) - set(await _active_organization_ids()))
         if unknown:
             raise UserError("Some selected organizations are not available")
-    await _write_user(org_id, target, keys, orgs, all_orgs)
+    await _write_user(org_id, target, keys, orgs)
     return {"user_id": target, "type_keys": keys, "organization_ids": orgs}
-
-
-@workflow(name="docs_refresh_staff_file_paths", description="Recompute limited staff members' managed-file prefixes (covers organizations added since). Runs daily.", category="Bifrost Docs")
-async def docs_refresh_staff_file_paths() -> dict[str, Any]:
-    await assets.require_ready()
-    if not docs_access.caller_is_provider(context):
-        raise UserError("Staff access is managed in the provider organization")
-    org_id = _provider_org_id()
-    all_orgs = await _active_organization_ids()
-    limits = _limits_from(await _rows(org_id))
-    for user_id, limit in limits.items():
-        await _write_user(org_id, user_id, limit["type_keys"], limit["organization_ids"], all_orgs)
-    return {"refreshed": len(limits)}

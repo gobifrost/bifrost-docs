@@ -17,7 +17,6 @@ from urllib.parse import parse_qs, urlparse
 from bifrost import UserError, context, files, tables, tool
 
 from functions.attachments import docs_delete_attachment, docs_register_attachment
-from functions.file_grants import docs_ensure_file_grant
 from functions.indexing import sync_document_index
 from modules import docs_access, revisions
 from modules.docs_access import caller_is_docs_admin, require_editor, require_unrestricted_or_admin
@@ -192,8 +191,7 @@ async def _store_inline_images(
     """Store native images then register them through the existing attachment guard."""
     if not images:
         return []
-    await docs_ensure_file_grant(organization_id)
-    location = "docs-restricted-attachments" if restricted else "docs-attachments"
+    location = "docs-restricted-content" if restricted else "docs-content"
     attachment_ids: list[str] = []
     unregistered_path = None
     try:
@@ -209,6 +207,7 @@ async def _store_inline_images(
                 file_name=str(image["file_name"]),
                 content_type=str(image["content_type"]),
                 size_bytes=len(content),
+                file_kind="document_image",
             )
             if str(registration.get("attachment_id") or "") != attachment_id:
                 raise UserError("Inline image registration did not confirm the expected attachment")

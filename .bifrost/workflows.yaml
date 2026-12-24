@@ -274,17 +274,6 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
     timeout_seconds: 120
-  3f47517e-89a2-505e-819e-ba17a07e8d43:
-    id: 3f47517e-89a2-505e-819e-ba17a07e8d43
-    name: docs_seed_access_defaults
-    path: functions/access.py
-    function_name: docs_seed_access_defaults
-    type: workflow
-    description: "Apply the customer default to organizations that follow it, including ones added since. Runs daily."
-    category: Bifrost Docs
-    access_level: role_based
-    role_names: ["Bifrost Docs Administrator"]
-    timeout_seconds: 600
   f0472d84-192b-51f1-90d2-75181d6e79f4:
     id: f0472d84-192b-51f1-90d2-75181d6e79f4
     name: docs_backfill_grant_file_prefixes
@@ -727,17 +716,6 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]
     timeout_seconds: 300
-  78bad7ef-bb34-5170-b265-9bc2f98141ce:
-    id: 78bad7ef-bb34-5170-b265-9bc2f98141ce
-    name: docs_refresh_staff_file_paths
-    path: functions/staff_access.py
-    function_name: docs_refresh_staff_file_paths
-    type: workflow
-    description: "Recompute limited staff members' managed-file prefixes (covers organizations added since). Runs daily."
-    category: Bifrost Docs
-    access_level: role_based
-    role_names: ["Bifrost Docs Administrator"]
-    timeout_seconds: 900
   0b347834-709d-5094-be6f-032426bcdeb9:
     id: 0b347834-709d-5094-be6f-032426bcdeb9
     name: docs_update_record
@@ -990,4 +968,59 @@ workflows:
     category: Bifrost Docs
     access_level: role_based
     role_names: ['Bifrost Docs Reader', 'Bifrost Docs Editor', 'Bifrost Docs Administrator']
+    timeout_seconds: 120
+  52655701-662d-4c25-a08b-1a774ba00673:
+    id: 52655701-662d-4c25-a08b-1a774ba00673
+    name: docs_enable_access_inheritance
+    path: functions/access.py
+    function_name: docs_enable_access_inheritance
+    type: workflow
+    description: "Preserve existing customer access before enabling defaults for new organizations."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Administrator"]
+    timeout_seconds: 600
+  9c9debd0-22f4-4357-a5be-bade3eca2f8c:
+    id: 9c9debd0-22f4-4357-a5be-bade3eca2f8c
+    name: docs_file_downloads
+    path: functions/file_delivery.py
+    function_name: docs_file_downloads
+    type: workflow
+    description: Return short-lived signed GET links for authorized Docs attachments and inline images.
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ['Bifrost Docs Reader', 'Bifrost Docs Editor', 'Bifrost Docs Administrator']
+    timeout_seconds: 120
+  6d2422cc-d167-49be-9e2b-e1eb9b3bca06:
+    id: 6d2422cc-d167-49be-9e2b-e1eb9b3bca06
+    name: docs_file_upload_prepare
+    path: functions/file_uploads.py
+    function_name: docs_file_upload_prepare
+    type: workflow
+    description: Issue a 30-second private staging upload for a currently authorized Docs parent.
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ['Bifrost Docs Editor', 'Bifrost Docs Administrator']
+    timeout_seconds: 120
+  130621af-4811-4aa6-a28a-cda293d2c82a:
+    id: 130621af-4811-4aa6-a28a-cda293d2c82a
+    name: docs_file_upload_finalize
+    path: functions/file_uploads.py
+    function_name: docs_file_upload_finalize
+    type: workflow
+    description: Verify and promote one staged Docs upload after rechecking current write authority.
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ['Bifrost Docs Editor', 'Bifrost Docs Administrator']
+    timeout_seconds: 120
+  18f6ed24-6823-4335-8cb5-27f45e0266d3:
+    id: 18f6ed24-6823-4335-8cb5-27f45e0266d3
+    name: docs_file_upload_abort
+    path: functions/file_uploads.py
+    function_name: docs_file_upload_abort
+    type: workflow
+    description: Discard an unfinalized private Docs upload stage owned by the current caller.
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ['Bifrost Docs Editor', 'Bifrost Docs Administrator']
     timeout_seconds: 120

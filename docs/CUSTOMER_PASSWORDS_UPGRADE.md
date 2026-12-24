@@ -1,9 +1,8 @@
 # Customer Passwords access upgrade
 
-The built-in customer default excludes Passwords. The daily customer access
-workflow removes the organization-wide Passwords grant when an organization is
-marked as following the default and its grants match the previous built-in
-default. New organizations using the built-in default start without Passwords.
+The built-in customer default excludes Passwords. Fresh installations publish the
+default during initialization. Existing installations preserve current grants
+and require one provider-admin activation for automatic inheritance.
 Saved customer defaults, organization overrides, personal grants, and provider
 access continue to apply.
 
@@ -21,9 +20,12 @@ access continue to apply.
    it should retain. Save the intended record types as custom access, keeping
    Passwords only if authorized. Select **Use the customer default** only if
    that default matches the intended access for the entire organization.
-3. As a provider administrator, run `docs_seed_access_defaults` with
-   `dry_run=true` to see how many organizations need reconciliation. Run it
-   without dry-run to apply the default immediately, or wait for the daily run.
+3. As a provider administrator, run `docs_enable_access_inheritance` with
+   `dry_run=true`. Confirm the count of customers with neither a mode nor
+   organization grants, including inactive and personal-only customers.
+   Run with `dry_run=false` to preserve those customers as custom with no
+   organization-wide grants before publishing the default. Repeating the
+   operation leaves existing grants unchanged.
 4. Grant Passwords to the smallest intended audience. In **Customer access**,
    add Passwords to the specific person, to a selected organization's custom
    record types, or to the saved customer default if every organization following

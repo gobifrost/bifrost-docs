@@ -15,8 +15,8 @@ import Image from "@tiptap/extension-image";
 import { VideoEmbed } from "@/lib/video-embed";
 import { sopFormatting } from "@/lib/sop-formatting";
 import StarterKit from "@tiptap/starter-kit";
-import { files } from "bifrost";
-import { tables } from "@/lib/data";
+import { tables, useWorkflowMutation } from "@/lib/data";
+import { downloadSignedFile, fileDeliveryWorkflowRefs, signedFilesById, type SignedFileResponse } from "@/lib/file-delivery";
 import {
   ClipboardPaste, CodeXml, AtSign,
   Bold,
@@ -348,6 +348,7 @@ export function RichEditor({
   const activeUploadCount = useRef(0);
   const [imageError, setImageError] = useState("");
   const [imageBusy, setImageBusy] = useState(false);
+  const downloadAttachments = useWorkflowMutation<SignedFileResponse>(fileDeliveryWorkflowRefs.downloads);
   useEffect(() => { onImageBusyChange?.(imageBusy); }, [imageBusy, onImageBusyChange]);
   uploadRef.current = onImageUpload;
   const beginImageUpload = () => {
@@ -564,30 +565,42 @@ export function RichEditor({
       attachmentReferences.forEach(({ reference }) => unavailable(reference));
       return () => { active = false; };
     }
-    attachmentReferences.forEach(({ reference, attachmentId }) => {
+    const unresolved = attachmentReferences.filter(({ reference }) => {
       const existing = previewMap.current.get(reference);
-      if (existing && objectUrls.current.has(existing)) return;
-      tables.get("docs-attachments", attachmentId, organizationId).then((row) => {
-        const data = row?.data ?? {};
-        const path = typeof data.storage_path === "string" ? data.storage_path : "";
-        const location = typeof data.storage_location === "string" ? data.storage_location : "";
-        if (data.quarantined === true || data.organization_id !== organizationId || !path.startsWith(`${organizationId}/`) || !location) {
-          unavailable(reference);
-          return undefined;
-        }
-        return files.download(path, { location, scope: organizationId });
-      }).then((blob) => {
-        if (!blob || !canApply()) return;
-        const previous = previewMap.current.get(reference);
-        if (!previous) return;
-        const preview = URL.createObjectURL(blob);
-        if (!canApply()) { revokeObjectUrl(preview); return; }
-        rememberPreview(reference, preview);
-        suppressUpdate.current = true;
-        replaceEditorImageSource(editor, previous, preview);
-        suppressUpdate.current = false;
-      }).catch(() => unavailable(reference));
+      return !existing || !objectUrls.current.has(existing);
     });
+    void Promise.all(unresolved.map(async ({ reference, attachmentId }) => {
+      try {
+        const row = await tables.get("docs-attachments", attachmentId, organizationId);
+        const data = row?.data ?? {};
+        if (data.quarantined === true || data.organization_id !== organizationId) { unavailable(reference); return null; }
+        return { reference, attachmentId };
+      } catch {
+        unavailable(reference);
+        return null;
+      }
+    })).then(async (resolved) => {
+      const eligible = resolved.flatMap((entry) => entry ? [entry] : []);
+      if (!eligible.length || !canApply()) return;
+      const attachmentIds = [...new Set(eligible.map(({ attachmentId }) => attachmentId))];
+      const signed = signedFilesById(attachmentIds, await downloadAttachments.mutate({ attachment_ids: attachmentIds }));
+      await Promise.all(eligible.map(async ({ reference, attachmentId }) => {
+        const file = signed.get(attachmentId);
+        if (!file) { unavailable(reference); return; }
+        try {
+          const blob = await downloadSignedFile(file);
+          if (!canApply()) return;
+          const previous = previewMap.current.get(reference);
+          if (!previous) return;
+          const preview = URL.createObjectURL(blob);
+          if (!canApply()) { revokeObjectUrl(preview); return; }
+          rememberPreview(reference, preview);
+          suppressUpdate.current = true;
+          replaceEditorImageSource(editor, previous, preview);
+          suppressUpdate.current = false;
+        } catch { unavailable(reference); }
+      }));
+    }).catch(() => unresolved.forEach(({ reference }) => unavailable(reference)));
     return () => { active = false; };
   }, [editor, organizationId, value]);
 

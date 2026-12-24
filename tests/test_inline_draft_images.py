@@ -12,7 +12,6 @@ from functions import authoring
 def test_restricted_draft_rolls_back_partial_image_registration(monkeypatch):
     storage = SimpleNamespace(write_bytes=AsyncMock(), delete=AsyncMock())
     monkeypatch.setattr(authoring, "files", storage)
-    monkeypatch.setattr(authoring, "docs_ensure_file_grant", AsyncMock())
     remove = AsyncMock()
     monkeypatch.setattr(authoring, "docs_delete_attachment", remove)
     content, images = authoring._prepare_inline_images(
@@ -29,7 +28,7 @@ def test_restricted_draft_rolls_back_partial_image_registration(monkeypatch):
     remove.assert_awaited_once_with(first)
     for call in [*storage.write_bytes.await_args_list, *storage.delete.await_args_list]:
         assert call.args[0].startswith("client/bifrost/documents/doc/")
-        assert call.kwargs["location"] == "docs-restricted-attachments"
+        assert call.kwargs["location"] == "docs-restricted-content"
         assert call.kwargs["scope"] == "client"
     assert any(second in call.args[0] for call in storage.delete.await_args_list)
 

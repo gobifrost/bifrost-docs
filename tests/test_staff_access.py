@@ -58,13 +58,6 @@ def _as(env, monkeypatch, user_id):
     monkeypatch.setattr(docs_access, "_identity", lambda: (user_id, False))
 
 
-def test_file_prefixes_cover_each_org_and_type_segment() -> None:
-    assert staff_access.file_prefixes(None, ["org-a"]) == ["org-a"]
-    assert staff_access.file_prefixes(["passwords", "flexible-assets:*"], ["org-a"]) == [
-        "org-a/bifrost/configurations", "org-a/bifrost/flexible_assets", "org-a/bifrost/passwords",
-        "org-a/itglue/configurations", "org-a/itglue/flexible_assets", "org-a/itglue/passwords"]
-
-
 def test_staff_are_unlimited_until_an_administrator_limits_them(env, monkeypatch) -> None:
     _as(env, monkeypatch, "tech-1")
     assert asyncio.run(docs_access.allowed_types("org-a")) is None
@@ -79,7 +72,7 @@ def test_staff_are_unlimited_until_an_administrator_limits_them(env, monkeypatch
     with pytest.raises(docs_access.UserError):
         asyncio.run(docs_access.require_type("org-a", "passwords"))
     paths = sorted(row["value"] for row in env.store.rows.values() if row["kind"] == "path")
-    assert paths == ["org-a/bifrost/documents", "org-a/itglue/documents"]
+    assert paths == []
 
 
 def test_an_empty_selection_means_none_not_everything(env, monkeypatch) -> None:
@@ -148,7 +141,7 @@ def test_every_provider_record_branch_applies_staff_limits() -> None:
         for policy in table["policies"]:
             assert "bare" not in provider_branches(policy["when"], []), (table["name"], policy["name"])
     files = (ROOT / ".bifrost/file-policies.yaml").read_text()
-    assert files.count("docs_staff_file_paths") == 2 and files.count("docs_staff_limited") == 2
+    assert "docs_staff_file_paths" not in files and "docs_staff_limited" not in files
 
 
 def test_customer_claims_cannot_restore_provider_access_after_staff_limits():

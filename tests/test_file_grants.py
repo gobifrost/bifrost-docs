@@ -67,17 +67,17 @@ def test_existing_grant_gains_the_native_write_prefix(monkeypatch):
     assert updates == [{"write_prefix": "customer-a/bifrost"}]
 
 
-def test_write_policy_is_limited_to_native_prefixes():
+def test_managed_files_have_no_direct_browser_grants():
     from pathlib import Path
     import yaml
     root = Path(__file__).resolve().parents[1] / ".bifrost"
     policies = yaml.safe_load((root / "file-policies.yaml").read_text())["file_policies"]
-    text = yaml.safe_dump(policies)
+    assert {loc["location"] for loc in policies.values()} == {
+        "docs-attachments", "docs-content", "docs-restricted-attachments",
+        "docs-restricted-content", "docs-exports",
+    }
     for location in policies.values():
-        for policy in location["policies"]:
-            if set(policy["actions"]) & {"write", "delete"} and "path_within_any" in yaml.safe_dump(policy):
-                assert "docs_writable_file_paths" in yaml.safe_dump(policy), policy["name"]
+        assert [rule["when"] for rule in location["policies"]] == [{"user": "is_platform_admin"}]
     tables = yaml.safe_load((root / "tables.yaml").read_text())["tables"]
     grants = next(t for t in tables.values() if t["name"] == "docs-file-org-grants")
     assert not [p for p in grants["policies"] if "create" in p["actions"] and p["name"] not in {"platform_admin_bypass", "docs_migration_admin"}]
-    assert "docs_writable_file_paths" in text
