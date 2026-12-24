@@ -16,7 +16,7 @@ async def find(
     offset: int = 0,
     integration_source: str | None = None,
 ) -> dict[str, Any]:
-    """Find visible records as provider staff. Follow next_offset even on empty pages. Supply integration_source for source IDs and that integration’s display card on assets, locations, domains and certificates."""
+    """Find visible records as provider staff. Follow next_offset even on empty pages. Supply integration_source for source IDs and that integration’s display card on assets, locations, domains and certificates. Locations include linked_source_id when bound to that integration, preserving original source_id."""
     return await agent_tools.find_records(
         integration_source=record_writes._source(integration_source) if integration_source is not None else None,
         kind=kind,

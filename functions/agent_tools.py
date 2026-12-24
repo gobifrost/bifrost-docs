@@ -159,10 +159,33 @@ async def find_records(kind, organization_id, name_contains, archived, flexible_
             text = _plain(str(data.get("content") or ""))
             item.update(excerpt=text[:240], content_chars=len(text))
         items.append(item)
+    if kind == "locations" and integration_source and items:
+        await _include_location_links(items, integration_source)
     total = getattr(page, "total", None)
     fetched = len(page.documents or [])
     more = fetched == limit and (total is None or offset + fetched < total)
     return {"kind": kind, "total": total, "offset": offset, "returned": len(items), "next_offset": offset + fetched if more else None, "items": items}
+
+
+async def _include_location_links(items, source):
+    """Look up only the visible page. A display card is not proof of a binding."""
+    from functions.record_writes import SOURCE_LINKS
+    from modules.record_journal import key
+
+    visible = {item["id"]: item for item in items}
+    page = await tables.query(SOURCE_LINKS, where={"source_system": source, "record_id": {"in": list(visible)}},
+                              limit=len(visible) + 1)
+    if page.total != len(page.documents):
+        raise UserError("Incomplete location links")
+    for row in page.documents:
+        link = _data(row)
+        item = visible.get(link.get("record_id"))
+        sid = link.get("source_id")
+        if (not item or link.get("organization_id") != item["organization_id"] or link.get("source_system") != source
+                or not isinstance(sid, str) or not sid or str(row.id) != key("location-link", source, sid)
+                or "linked_source_id" in item):
+            raise UserError("Conflicting location links")
+        item["linked_source_id"] = sid
 
 
 @tool(name="docs_agent_get_record", description="Read one Docs record in full (document content as HTML, record fields, custom asset fields); password values are never included.")

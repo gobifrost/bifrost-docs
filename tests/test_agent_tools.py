@@ -25,6 +25,9 @@ class Store:
             if isinstance(wanted, dict) and "contains" in wanted:
                 if str(wanted["contains"]).lower() not in str(value or "").lower():
                     return False
+            elif isinstance(wanted, dict) and "in" in wanted:
+                if value not in wanted["in"]:
+                    return False
             elif value != wanted:
                 return False
         return True
@@ -193,3 +196,32 @@ def test_expirations_drops_stale_wrong_client_and_unverified_checks(env, docs_ro
     assert set(found) == {"valid", "wrong", "unverified", "renamed"}
     assert found["valid"]["live_expires_at"] == "2028-01-01"
     assert all("live_expires_at" not in found[key] for key in ("wrong", "unverified", "renamed"))
+
+
+def test_sdk_location_link_is_scoped_and_distinct_from_provenance(env, docs_roles):
+    from functions.record_writes import SOURCE_LINKS
+    from modules.api import records
+    from modules.record_journal import key
+
+    docs_roles.members["role-admin"] = set()
+    rows = env.store.rows
+    for rid, org, restricted in (("branch", "org-a", False), ("private", "org-a", True), ("other", "org-b", False)):
+        rows["docs-locations", rid] = dict(name=rid, organization_id=org, source_system="legacy",
+                                           source_id="old", archived=False, restricted=restricted)
+        rows[SOURCE_LINKS, key("location-link", "service", rid)] = dict(
+            source_system="service", source_id=rid, organization_id=org, record_id=rid)
+
+    def find(source):
+        return asyncio.run(records.find("locations", organization_id="org-a", integration_source=source))["items"]
+
+    assert "linked_source_id" not in find(None)[0]
+    assert find("unrelated")[0].get("linked_source_id") is None
+    assert [(i["source_id"], i["linked_source_id"]) for i in find("service")] == [("old", "branch")]
+    binding = rows[SOURCE_LINKS, key("location-link", "service", "branch")]
+    rows[SOURCE_LINKS, key("location-link", "service", "second")] = dict(binding, source_id="second")
+    with pytest.raises(agent_tools.UserError):
+        find("service")
+    del rows[SOURCE_LINKS, key("location-link", "service", "second")]
+    binding["organization_id"] = "org-b"
+    with pytest.raises(agent_tools.UserError):
+        find("service")
