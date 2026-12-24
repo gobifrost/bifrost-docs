@@ -333,3 +333,43 @@ def test_customer_admin_runs_only_their_own_organization(env, monkeypatch):
     monkeypatch.setattr(docs_access, "caller_is_docs_admin", not_admin)
     with pytest.raises(sm.UserError):
         asyncio.run(sm.docs_site_checks_run())
+
+
+def _global_timer(monkeypatch, **changes):
+    event = SimpleNamespace(type="schedule.fired", organization_id=None, id="timer")
+    values = dict(user_id="automation", original_user_id="automation", is_platform_admin=False,
+                  scope="GLOBAL", organization=None, org_id=None, workflow_name="docs_site_checks_run",
+                  solution_id="install", event=event, is_agent=False, is_function_key=False)
+    ctx = SimpleNamespace(**{**values, **changes})
+    monkeypatch.setattr(sm, "context", ctx)
+    monkeypatch.setattr(docs_access, "context", ctx)
+    monkeypatch.setattr(docs_access, "_identity", lambda: docs_access._identity_of(ctx))
+
+
+def test_global_site_timer_uses_only_solution_tables(env, monkeypatch):
+    _global_timer(monkeypatch)
+
+    async def unexpected(*args, **kwargs):
+        pytest.fail("The fixed daily job must not use directory or role APIs")
+
+    monkeypatch.setattr(docs_access.roles, "list", unexpected)
+    env.tables.rows["docs-domains"]["d-b"] = {"organization_id": "org-b", "name": "office.example", "restricted": True}
+    result = asyncio.run(sm.docs_site_checks_run())
+    assert result["checked"] == 4 and result["failed"] == 0 and result["organizations"] == 2
+    assert env.tables.rows["docs-site-checks"]["d-b"]["organization_id"] == "org-b"
+    assert len(env.tables.rows["docs-dash-tiles"]) == 2
+
+
+@pytest.mark.parametrize("change,args", [
+    ({"event": None, "parameters": {"_event": {"type": "schedule.fired"}}}, {}),
+    ({"event": SimpleNamespace(type="webhook", organization_id=None)}, {}),
+    ({"event": SimpleNamespace(type="schedule.fired", organization_id="customer")}, {}),
+    ({"workflow_name": "other"}, {}), ({"scope": "customer"}, {}), ({"solution_id": None}, {}),
+    ({"is_agent": True}, {}), ({"is_function_key": True}, {}), ({"original_user_id": "other"}, {}),
+    ({}, {"organization_id": "org-b"}), ({}, {"force_registration": True}),
+])
+def test_schedule_cannot_be_used_as_an_interactive_override(env, monkeypatch, change, args):
+    _global_timer(monkeypatch, **change)
+    with pytest.raises(sm.UserError):
+        asyncio.run(sm.docs_site_checks_run(**args))
+    assert not env.calls["tls"]

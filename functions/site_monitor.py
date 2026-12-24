@@ -249,12 +249,27 @@ async def _put_tile(organization_id: str, checks: list[dict[str, Any]], at: date
     await dash_tiles.put(organization_id, TILE_SOURCE, **tile_for(organization_id, checks, at))
 
 
+def _daily_site_timer() -> bool:
+    """Only the installed job's server-supplied event, never input or event payload fields."""
+    event = getattr(context, "event", None)
+    return bool(
+        event and event.type == "schedule.fired" and event.organization_id is None
+        and context.scope == "GLOBAL" and context.organization is None and context.org_id is None
+        and context.solution_id and context.workflow_name == "docs_site_checks_run"
+        and not context.is_agent and not context.is_function_key
+        and context.original_user_id and context.original_user_id == context.user_id
+    )
+
+
 @workflow(name="docs_site_checks_run", description="Check every domain and SSL certificate live (TLS, registration, DNS, website) and refresh the dashboard tiles. Runs daily.",
           category="Bifrost Docs")
 async def docs_site_checks_run(organization_id: str | None = None, force_registration: bool = False) -> dict[str, Any]:
     at = sc.now()
     org_filter = str(organization_id or "").strip() or None
-    if not docs_access.caller_is_provider():
+    # This fixed job only uses the install's tables. Interactive requests still
+    # need their own authority, including targeted or forced refreshes.
+    daily = organization_id is None and force_registration is False and _daily_site_timer()
+    if not daily and not docs_access.caller_is_provider():
         # Customer-org callers (the workflow role list admits customer Docs
         # Administrators) may only refresh their own organization.
         await docs_access.require_docs_admin("Running site checks")

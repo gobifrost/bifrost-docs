@@ -182,9 +182,18 @@ async def _set_mode(organization_id: str, mode: str) -> None:
 
 async def _customer_organizations() -> list[tuple[str, str]]:
     found = []
-    for organization in await organizations.list() or []:
+    directory = await organizations.list() or []
+    # Older SDK Organization models discard is_provider. Only the verified
+    # provider context can fill that gap, never a caller-supplied org argument.
+    providers = {str(_field(org, "id")) for org in directory if _field(org, "is_provider") is True and _field(org, "id")}
+    current = getattr(context, "organization", None)
+    if _field(current, "is_provider") is True:
+        providers.add(str(_field(current, "id") or _provider_org_id()))
+    if len(providers) != 1:
+        raise UserError("Cannot verify the provider organization for customer defaults")
+    for organization in directory:
         org_id = str(_field(organization, "id") or "")
-        if org_id and not _field(organization, "is_provider") and _field(organization, "is_active") is not False:
+        if org_id and org_id not in providers and _field(organization, "is_active") is not False:
             found.append((org_id, str(_field(organization, "name") or org_id)))
     return sorted(found, key=lambda item: item[1].casefold())
 

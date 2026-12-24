@@ -1,4 +1,4 @@
-"""The daily schedule needs provider scope. An event or role alone cannot confer it."""
+"""The fixed global monitor does not confer provider scope on callers or access jobs."""
 
 import asyncio
 from pathlib import Path

@@ -104,14 +104,15 @@ organizations" puts every organization back on the default. The daily `docs_seed
 organizations when it has provider context. See [Customer Passwords upgrade notes](docs/CUSTOMER_PASSWORDS_UPGRADE.md)
 for the access changes on upgrade and how to restore intended access.
 
-**Daily schedule limitation.** On platforms that derive the scheduled organization
-from the global install, the daily domain checks, staff file-path refresh and
-customer default seeding lack provider context. Check execution history for all
-three before relying on dashboard freshness or automatic access updates.
-Workflow role names control invocation. A run-as user alone cannot supply the
-missing organization. Keep the global default identity unprivileged. An
-interactive provider administrator can run the existing workflows in provider
-context. Review customer defaults before applying changes.
+**Daily jobs.** The installed site monitor reads the Solution's domain and
+certificate tables directly. The fixed global schedule needs no directory
+permissions. Manual checks still enforce the caller's organization.
+
+Staff path refresh and customer default seeding need a complete, authorized
+organization directory. A global identity without organization reach cannot
+enumerate it. Check execution history before relying on automatic access
+updates. Keep the global default identity unprivileged. A provider administrator
+can review the customer defaults with `docs_seed_access_defaults(dry_run=True)`.
 
 Enforcement happens in three places:
 

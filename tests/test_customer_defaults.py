@@ -224,3 +224,13 @@ def test_mode_and_default_rows_never_grant_access(store, monkeypatch) -> None:
     monkeypatch.setattr(docs_access, "tables", store)
     monkeypatch.setattr(docs_access, "_identity", lambda: ("cust-1", False))
     assert asyncio.run(docs_access.allowed_types("org-new")) == {"documents"}
+
+
+def test_provider_excluded_when_sdk_drops_provider_flag(store, monkeypatch):
+    async def directory():
+        return [SimpleNamespace(id="provider", name="Provider"), SimpleNamespace(id="customer", name="Customer")]
+    monkeypatch.setattr(access.organizations, "list", directory)
+    assert asyncio.run(access._customer_organizations()) == [("customer", "Customer")]
+    monkeypatch.setattr(access, "context", SimpleNamespace(org_id=None, organization=None, is_platform_admin=True))
+    with pytest.raises(access.UserError):
+        asyncio.run(access._customer_organizations())
