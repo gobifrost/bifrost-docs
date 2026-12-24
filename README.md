@@ -100,9 +100,18 @@ Customer users see the record types their organization gets (Settings → Custom
 Each organization follows the **customer default** unless an administrator customizes it, and
 individual people can be granted more. The built-in default includes all record types except
 Passwords. Provider administrators can grant Passwords in Settings → Customer access. "Reset all
-organizations" puts every organization back on the default. New organizations pick up the
-default daily (`docs_seed_access_defaults`). See [Customer Passwords upgrade notes](docs/CUSTOMER_PASSWORDS_UPGRADE.md)
+organizations" puts every organization back on the default. The daily `docs_seed_access_defaults` job applies the default to new
+organizations when it has provider context. See [Customer Passwords upgrade notes](docs/CUSTOMER_PASSWORDS_UPGRADE.md)
 for the access changes on upgrade and how to restore intended access.
+
+**Daily schedule limitation.** On platforms that derive the scheduled organization
+from the global install, the daily domain checks, staff file-path refresh and
+customer default seeding lack provider context. Check execution history for all
+three before relying on dashboard freshness or automatic access updates.
+Workflow role names control invocation. A run-as user alone cannot supply the
+missing organization. Keep the global default identity unprivileged. An
+interactive provider administrator can run the existing workflows in provider
+context. Review customer defaults before applying changes.
 
 Enforcement happens in three places:
 
