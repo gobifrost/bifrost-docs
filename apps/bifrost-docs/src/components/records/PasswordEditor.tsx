@@ -4,6 +4,7 @@ import { BfAlert } from "@/components/bifrost/BfAlert";
 import { BfButton } from "@/components/bifrost/BfButton";
 import { BfDialog } from "@/components/bifrost/BfDialog";
 import { BfTextField, BfTextarea } from "@/components/bifrost/BfField";
+import { BfCheckbox } from "@/components/bifrost/BfSelection";
 import { useWorkflowMutation } from "@/lib/data";
 import { CREATE_PASSWORD, usePasswordInput, type PasswordSecret } from "@/lib/password-input";
 import "./SecretField.css";
@@ -109,7 +110,7 @@ export function PasswordEditor(props: Props) {
         </div>
         <BfTextarea label="Notes" value={notes} onChange={(event) => setNotes(event.target.value)} />
         <BfTextField label="TOTP secret" hint="Optional. Enter the Base32 setup key from the service’s authenticator settings." type="password" autoComplete="off" value={otp} onChange={(event) => { setOtp(event.target.value); setClearOtp(false); }} />
-        {hasTotp && <label className="secret-editor__clear"><input type="checkbox" checked={clearOtp} onChange={(event) => setClearOtp(event.target.checked)} /> Remove the saved TOTP secret</label>}
+        {hasTotp && <BfCheckbox checked={clearOtp} onChange={setClearOtp} disabled={saving}>Remove the saved TOTP secret</BfCheckbox>}
         {error && <BfAlert tone="danger" title="Could not save password">{error}</BfAlert>}
       </fieldset>
     </form>

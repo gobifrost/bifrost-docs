@@ -122,7 +122,7 @@ describe("Bifrost Docs write access and confirmations", () => {
   ])("shows password creation and editing only to writers with %s", async (role, canWrite) => {
     mocks.viewer = { is_superuser: false, roles: [role] };
     mocks.get.mockResolvedValue({ id: "password-1", data: {
-      name: "Router console", username: "net-admin", organization_id: "org-1", source_system: "bifrost", has_password: true,
+      name: "Router console", username: "net-admin", organization_id: "org-1", source_system: "bifrost", has_password: true, has_totp: true,
     } });
     const catalog = renderApp("/org/org-1/passwords");
     await screen.findByRole("heading", { name: "Passwords" });
@@ -143,6 +143,12 @@ describe("Bifrost Docs write access and confirmations", () => {
       const dialog = screen.getByRole("dialog", { name: "Edit password" });
       expect(within(dialog).getByLabelText("Username")).toHaveValue("net-admin");
       expect(within(dialog).getByLabelText("New password")).toHaveValue("");
+      const remove = within(dialog).getByRole("checkbox", { name: "Remove the saved TOTP secret" });
+      const save = within(dialog).getByRole("button", { name: "Save changes" });
+      expect(save).toBeDisabled();
+      fireEvent.click(remove);
+      expect(remove).toBeChecked();
+      expect(save).toBeEnabled();
     } else {
       expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
     }
