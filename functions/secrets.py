@@ -99,7 +99,7 @@ async def docs_reveal_secret(password_id: str, field: str = "password") -> dict[
     if field == "otp":
         seed = secret.get("otp_secret")
         if not seed:
-            raise UserError("This password has no stored one-time password seed")
+            raise UserError("This password has no saved TOTP secret")
         code, remaining = totp_code(seed)
         await _audit(organization_id, "secret.otp_revealed", row_id, f"Revealed one-time code for {data.get('name') or 'password'}")
         return {"otp_code": code, "expires_in": remaining}
@@ -169,7 +169,7 @@ async def docs_create_password(
     )
 
 
-@workflow(name="docs_set_password_secret", description="Set or clear a password's encrypted value, notes, or one-time password seed.", category="Bifrost Docs")
+@workflow(name="docs_set_password_secret", description="Set or clear a password's encrypted value, notes, or TOTP secret.", category="Bifrost Docs")
 async def docs_set_password_secret(
     password_id: str, password: str | None = None, notes: str | None = None, otp_secret: str | None = None,
     encrypted_input: dict | None = None, details: dict | None = None,
@@ -378,14 +378,14 @@ def read_export_otp_seeds(archive: zipfile.ZipFile, password: bytes, wanted: set
         return seeds
 
 
-@workflow(name="docs_import_otp_seeds", description="Import one-time password seeds for one organization from an encrypted IT Glue export.", category="Bifrost Docs Migration")
+@workflow(name="docs_import_otp_seeds", description="Import TOTP secrets for one organization from an encrypted IT Glue export.", category="Bifrost Docs Migration")
 async def docs_import_otp_seeds(organization_id: str, force: bool = False) -> dict[str, Any]:
     """Create a scoped, password-protected IT Glue export, read only passwords.csv
     over HTTP ranges, seal each seed into its password's ciphertext, then delete
     the export. Seeds are never returned, logged or written to disk."""
     await require_docs_admin()
     if not caller_is_provider():
-        raise UserError("Importing one-time password seeds requires a provider Docs Administrator")
+        raise UserError("Importing TOTP secrets requires a provider Docs Administrator")
     org = str(organization_id or "").strip()
     if not org:
         raise UserError("organization_id is required")
@@ -454,6 +454,6 @@ async def docs_import_otp_seeds(organization_id: str, force: bool = False) -> di
             payload["otp_secret"] = seed
             sealed = encrypt_with(keyring, org, PASSWORDS_TABLE, row_id, payload)
             await tables.update(PASSWORDS_TABLE, row_id, {**sealed, "has_totp": True, "itglue_otp_enabled": True}, scope=org)
-            await _audit(org, "secret.otp_imported", row_id, f"Imported the one-time password seed for {data.get('name') or 'a password'} from an IT Glue export")
+            await _audit(org, "secret.otp_imported", row_id, f"Imported the TOTP secret for {data.get('name') or 'a password'} from an IT Glue export")
             stats["imported"] += 1
     return stats

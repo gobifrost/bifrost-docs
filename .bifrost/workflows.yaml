@@ -192,7 +192,7 @@ workflows:
     path: functions/secrets.py
     function_name: docs_set_password_secret
     type: workflow
-    description: "Set or clear a password's encrypted value, notes, or one-time password seed."
+    description: "Set or clear a password's encrypted value, notes, or TOTP secret."
     category: Bifrost Docs
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
@@ -225,7 +225,7 @@ workflows:
     path: functions/secrets.py
     function_name: docs_import_otp_seeds
     type: workflow
-    description: "Import one-time password seeds for one organization from an encrypted IT Glue export."
+    description: "Import TOTP secrets for one organization from an encrypted IT Glue export."
     category: Bifrost Docs Migration
     access_level: role_based
     role_names: ["Bifrost Docs Administrator"]

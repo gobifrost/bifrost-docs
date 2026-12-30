@@ -108,8 +108,8 @@ export function PasswordEditor(props: Props) {
           </button>
         </div>
         <BfTextarea label="Notes" value={notes} onChange={(event) => setNotes(event.target.value)} />
-        <BfTextField label="One-time password seed" hint="Optional Base32 key from your authenticator setup." type="password" autoComplete="off" value={otp} onChange={(event) => { setOtp(event.target.value); setClearOtp(false); }} />
-        {hasTotp && <label className="secret-editor__clear"><input type="checkbox" checked={clearOtp} onChange={(event) => setClearOtp(event.target.checked)} /> Remove the stored one-time password seed</label>}
+        <BfTextField label="TOTP secret" hint="Optional. Enter the Base32 setup key from the service’s authenticator settings." type="password" autoComplete="off" value={otp} onChange={(event) => { setOtp(event.target.value); setClearOtp(false); }} />
+        {hasTotp && <label className="secret-editor__clear"><input type="checkbox" checked={clearOtp} onChange={(event) => setClearOtp(event.target.checked)} /> Remove the saved TOTP secret</label>}
         {error && <BfAlert tone="danger" title="Could not save password">{error}</BfAlert>}
       </fieldset>
     </form>

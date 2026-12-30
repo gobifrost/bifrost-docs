@@ -168,7 +168,7 @@ def totp_code(seed: str, at: float | None = None, step: int = 30, digits: int = 
     try:
         key = base64.b32decode(normalized)
     except ValueError as exc:
-        raise UserError("The stored one-time password seed is not valid base32") from exc
+        raise UserError("The TOTP secret is not valid base32") from exc
     now = time.time() if at is None else at
     counter = int(now // step)
     digest = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()

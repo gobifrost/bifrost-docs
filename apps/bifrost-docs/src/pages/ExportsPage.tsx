@@ -206,7 +206,7 @@ export function ExportsPage() {
         </fieldset>
         <p className="text-sm text-muted-foreground">{includePasswords && canIncludePasswords ? "Password values are included." : "Password values are excluded."} Records you cannot see in Docs are not exported. Attachments over 10 MB, or beyond 50 MB per export, are listed in attachments.csv without their files.</p>
         {canIncludePasswords && kinds.includes("passwords") && <div className="grid gap-2">
-          <BfSwitch checked={includePasswords} onChange={setIncludePasswords} label="Include password values" description="Decrypted values, notes, and one-time password seeds are written to passwords.csv. Requires access to passwords in every selected organization." />
+          <BfSwitch checked={includePasswords} onChange={setIncludePasswords} label="Include password values" description="Decrypted values, notes, and TOTP secrets are written to passwords.csv. Requires access to passwords in every selected organization." />
         </div>}
         <BfSelect label="Keep download for" value={retentionDays} onValueChange={setRetentionDays} options={RETENTION_OPTIONS} className="max-w-xs"
           hint="After this the zip is deleted and its download link stops working." />
@@ -226,7 +226,7 @@ export function ExportsPage() {
       footer={<><BfButton variant="secondary" onClick={() => setConfirmStart(false)}>Cancel</BfButton><BfButton icon={<Play size={15} />} disabled={busy === "start"} onClick={() => void startExport()}>Start export</BfButton></>}>
       <BfAlert tone="warning" title="Exported data leaves Bifrost's access controls">
         <p data-testid="export-warning">{EXPORT_WARNING}</p>
-        {includePasswords && canIncludePasswords && <p className="mt-2"><strong>This export includes password values, notes and one-time password seeds unencrypted.</strong></p>}
+        {includePasswords && canIncludePasswords && <p className="mt-2"><strong>This export includes password values, notes and TOTP secrets unencrypted.</strong></p>}
       </BfAlert>
     </BfDialog>
     <BfDialog open={Boolean(confirmDelete)} onOpenChange={(open) => { if (!open) setConfirmDelete(null); }} title={confirmDelete && ACTIVE.has(confirmDelete.status) ? "Cancel this export?" : "Delete this export?"}

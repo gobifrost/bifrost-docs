@@ -130,6 +130,7 @@ describe("Bifrost Docs write access and confirmations", () => {
       fireEvent.click(await screen.findByRole("button", { name: "New password" }));
       const dialog = screen.getByRole("dialog", { name: "New password" });
       expect(within(dialog).getByLabelText("Password")).toHaveAttribute("type", "password");
+      expect(within(dialog).getByLabelText("TOTP secret")).toHaveAttribute("type", "password");
       expect(within(dialog).getByRole("button", { name: "Create password" })).toBeDisabled();
     } else {
       expect(screen.queryByRole("button", { name: "New password" })).not.toBeInTheDocument();

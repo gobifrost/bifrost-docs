@@ -86,7 +86,7 @@ describe("Exports page", () => {
     fireEvent.click(screen.getByRole("button", { name: "Start export" }));
     const dialog = screen.getByRole("dialog", { name: "Start this export?" });
     expect(within(dialog).getByTestId("export-warning")).toHaveTextContent(EXPORT_WARNING);
-    expect(within(dialog).getByText(/includes password values, notes and one-time password seeds unencrypted/)).toBeInTheDocument();
+    expect(within(dialog).getByText(/includes password values, notes and TOTP secrets unencrypted/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Start export" }));
     await waitFor(() => expect(mocks.mutate.get(refs.start)).toHaveBeenCalledWith(expect.objectContaining({ organization_ids: ["org-b"], include_passwords: true })));
   });
