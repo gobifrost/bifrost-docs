@@ -25,6 +25,7 @@ const READ_WORKFLOWS: Record<string, string[]> = {
 /** Workflows that neither read shareable data nor change it. */
 const SIDE_EFFECT_FREE = new Set([
   "functions/secrets.py::docs_reveal_secret",
+  "functions/secrets.py::docs_password_write_key",
   "functions/access.py::docs_access_overview",
   "functions/export_recovery.py::docs_export_recovery_status",
   "functions/exports.py::docs_export_list",

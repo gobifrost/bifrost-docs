@@ -116,6 +116,37 @@ describe("Bifrost Docs write access and confirmations", () => {
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("uploaded", { status: 200 })));
   });
 
+  it.each([
+    ["Bifrost Docs Editor", true],
+    ["Bifrost Docs Reader", false],
+  ])("shows password creation and editing only to writers with %s", async (role, canWrite) => {
+    mocks.viewer = { is_superuser: false, roles: [role] };
+    mocks.get.mockResolvedValue({ id: "password-1", data: {
+      name: "Router console", username: "net-admin", organization_id: "org-1", source_system: "bifrost", has_password: true,
+    } });
+    const catalog = renderApp("/org/org-1/passwords");
+    await screen.findByRole("heading", { name: "Passwords" });
+    if (canWrite) {
+      fireEvent.click(await screen.findByRole("button", { name: "New password" }));
+      const dialog = screen.getByRole("dialog", { name: "New password" });
+      expect(within(dialog).getByLabelText("Password")).toHaveAttribute("type", "password");
+      expect(within(dialog).getByRole("button", { name: "Create password" })).toBeDisabled();
+    } else {
+      expect(screen.queryByRole("button", { name: "New password" })).not.toBeInTheDocument();
+    }
+    catalog.unmount();
+    renderApp("/org/org-1/passwords/password-1");
+    await screen.findByRole("heading", { name: "Router console" });
+    if (canWrite) {
+      fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
+      const dialog = screen.getByRole("dialog", { name: "Edit password" });
+      expect(within(dialog).getByLabelText("Username")).toHaveValue("net-admin");
+      expect(within(dialog).getByLabelText("New password")).toHaveValue("");
+    } else {
+      expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+    }
+  });
+
   it("resolves inline references under the document scope and deduplicates related items", async () => {
     const chip = '<span data-docs-record="locations:site">Old name</span>';
     const content = `<p>${chip} and ${chip} <span data-docs-record="locations:foreign">Hidden</span></p>`;

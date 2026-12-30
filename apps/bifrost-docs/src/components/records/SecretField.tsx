@@ -1,14 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useWorkflowMutation } from "@/lib/data";
 import { Check, CircleUser, Copy, ExternalLink, Eye, EyeOff, KeyRound, Loader2, Pencil, ShieldCheck, Timer } from "lucide-react";
-import { BfAlert } from "@/components/bifrost/BfAlert";
-import { BfButton } from "@/components/bifrost/BfButton";
-import { BfDialog } from "@/components/bifrost/BfDialog";
-import { BfTextField, BfTextarea } from "@/components/bifrost/BfField";
+import { PasswordEditor } from "./PasswordEditor";
 import "./SecretField.css";
 
 export const REVEAL_SECRET = "functions/secrets.py::docs_reveal_secret";
-export const SET_SECRET = "functions/secrets.py::docs_set_password_secret";
 const CLIPBOARD_CLEAR_MS = 30_000;
 const HIDE_AFTER_MS = 60_000;
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -82,7 +78,7 @@ export function SecretField({ passwordId, hasPassword, hasTotp, itglueOtp = fals
     {secret?.notes && <div className="secret-field__notes"><span className="secret-field__label">Notes</span><p>{secret.notes}</p></div>}
     {error && <p role="alert" className="secret-field__error">{error}</p>}
     {canEdit && !compact && <button type="button" className="secret-field__link" onClick={() => setEditing(true)}><Pencil size={13} aria-hidden="true" />{hasPassword ? "Change password" : "Set password"}</button>}
-    {editing && <SecretEditor passwordId={passwordId} hasTotp={hasTotp} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); setSecret(null); setOtp(null); onChanged?.(); }} />}
+    {editing && <PasswordEditor passwordId={passwordId} hasTotp={hasTotp} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); setSecret(null); setOtp(null); onChanged?.(); }} />}
   </div>;
 }
 
@@ -113,31 +109,4 @@ export function SecretCopyButtons({ passwordId, username, url, hasPassword, hasT
     {href ? <a href={href} target="_blank" rel="noopener noreferrer" aria-label="Open URL" title={url}><ExternalLink size={15} /></a> : <span className="secret-actions__off" aria-hidden="true"><ExternalLink size={15} /></span>}
     {error && <span role="alert" className="secret-actions__error">Failed</span>}
   </span>;
-}
-
-function SecretEditor({ passwordId, hasTotp, onClose, onSaved }: { passwordId: string; hasTotp: boolean; onClose: () => void; onSaved: () => void }) {
-  const save = useWorkflowMutation(SET_SECRET);
-  const [password, setPassword] = useState("");
-  const [notes, setNotes] = useState("");
-  const [otp, setOtp] = useState("");
-  const [clearOtp, setClearOtp] = useState(false);
-  const [show, setShow] = useState(false);
-  const [error, setError] = useState("");
-  async function submit() {
-    setError("");
-    try {
-      await save.mutate({ password_id: passwordId, password: password || null, notes: notes || null, otp_secret: clearOtp ? "" : otp || null });
-      onSaved();
-    } catch (failure) { setError(errorText(failure)); }
-  }
-  return <BfDialog open onOpenChange={open => { if (!open && !save.loading) onClose(); }} title="Change password" description="Values are encrypted before they are stored. Leave a field blank to keep its current value."
-    footer={<><BfButton variant="secondary" disabled={save.loading} onClick={onClose}>Cancel</BfButton><BfButton disabled={save.loading || (!password && !notes && !otp && !clearOtp)} icon={save.loading ? <Loader2 className="spin" size={15} /> : <KeyRound size={15} />} onClick={() => void submit()}>{save.loading ? "Saving…" : "Save"}</BfButton></>}>
-    <div className="editor-form">
-      <div className="secret-editor__password"><BfTextField label="New password" type={show ? "text" : "password"} autoComplete="new-password" value={password} onChange={event => setPassword(event.target.value)} /><button type="button" className="secret-field__button" onClick={() => setShow(value => !value)} aria-label={show ? "Hide typed password" : "Show typed password"}>{show ? <EyeOff size={14} /> : <Eye size={14} />}</button></div>
-      <BfTextarea label="Notes" hint="Replaces the stored notes when filled in." value={notes} onChange={event => setNotes(event.target.value)} />
-      <BfTextField label="One-time password seed" hint="Base32 secret from the authenticator setup (optional)." value={otp} onChange={event => { setOtp(event.target.value); setClearOtp(false); }} autoComplete="off" />
-      {hasTotp && <label className="secret-editor__clear"><input type="checkbox" checked={clearOtp} onChange={event => setClearOtp(event.target.checked)} /> Remove the stored one-time password seed</label>}
-      {error && <BfAlert tone="danger" title="Could not save">{error}</BfAlert>}
-    </div>
-  </BfDialog>;
 }

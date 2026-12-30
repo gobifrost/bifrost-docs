@@ -790,11 +790,12 @@ def test_sdk_and_workflow_share_sync_identity_and_permissions(env):
 @pytest.fixture
 def escrow(env, monkeypatch):
     from modules.api import passwords
+    from modules import password_records
 
     async def keyring():
         return 1, {1: b"k" * 32}
 
-    monkeypatch.setattr(passwords, "tables", env.store)
+    monkeypatch.setattr(password_records, "tables", env.store)
     monkeypatch.setattr(passwords.docs_secrets, "load_keyring", keyring)
 
     def create(**changes):
@@ -873,6 +874,83 @@ def test_escrow_replay_after_rotation_preserves_new_value(env, escrow, monkeypat
     }
     assert "fixture-" not in repr((env.store.rows, env.revisions.rows))
     assert asyncio.run(escrow(organization_id="org-b"))["password_id"] != row_id
+
+
+def test_native_editor_creates_and_edits_a_password_with_sealed_inputs(env, docs_roles, docs_grants, monkeypatch):
+    import base64
+    import json
+
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+
+    from functions import secrets
+    from modules import docs_secrets, password_records
+
+    keyring = (1, {1: b"k" * 32})
+
+    async def load_keyring():
+        return keyring
+
+    def seal(challenge, payload):
+        private = ec.generate_private_key(ec.SECP256R1())
+        public = private.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+        peer = ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), base64.b64decode(challenge["public_key"]))
+        raw = private.exchange(ec.ECDH(), peer)
+        key = HKDF(algorithm=hashes.SHA256(), length=32, salt=None, info=b"bifrost-docs:password-input:v1").derive(raw)
+        nonce = b"\0" * 12
+        encrypted = AESGCM(key).encrypt(nonce, json.dumps(payload).encode(), None)
+        return {**challenge, "public_key": base64.b64encode(public).decode(), "nonce": base64.b64encode(nonce).decode(),
+                "ciphertext": base64.b64encode(encrypted).decode()}
+
+    monkeypatch.setattr(secrets, "load_keyring", load_keyring)
+    monkeypatch.setattr(secrets, "context", env.ctx)
+    monkeypatch.setattr(secrets, "tables", env.store)
+    monkeypatch.setattr(password_records, "tables", env.store)
+    docs_roles.members["role-admin"].clear()
+    target = {"organization_id": "org-a", "request_id": "c1e3ae5d-a9b6-4087-8692-716b5c22a072"}
+
+    async def exercise():
+        with pytest.raises(docs_access.UserError, match="unavailable"):
+            await secrets.docs_password_write_key(**{**target, "organization_id": "org-b"})
+        challenge = await secrets.docs_password_write_key(**target)
+        with pytest.raises(docs_access.UserError, match="base32"):
+            await secrets.docs_create_password(**target, name="VPN", encrypted_input=seal(challenge, {"password": "fixture-first", "otp_secret": "!"}))
+        sealed = seal(challenge, {"password": "fixture-first", "notes": "fixture-note"})
+        payload = {**target, "name": "VPN", "username": "technician", "encrypted_input": sealed}
+        docs_roles.members["role-editor"].clear()
+        with pytest.raises(docs_access.UserError, match="Editor"):
+            await secrets.docs_create_password(**payload)
+        docs_roles.members["role-editor"].add("user-1")
+        docs_grants.type_keys.remove("passwords")
+        with pytest.raises(docs_access.UserError, match="access does not include"):
+            await secrets.docs_create_password(**payload)
+        docs_grants.type_keys.append("passwords")
+        with pytest.raises(docs_access.UserError, match="could not be decrypted"):
+            await secrets.docs_create_password(**{**payload, "request_id": "00000000-0000-4000-8000-000000000000"})
+        receipt = await secrets.docs_create_password(**payload)
+        assert await secrets.docs_create_password(**payload) == {**receipt, "outcome": "unchanged"}
+        password_id = receipt["password_id"]
+        row = env.store.rows["docs-passwords", password_id]
+        assert row["source_system"] == "bifrost" and row["has_password"] and row["has_notes"] and not row["restricted"]
+        assert docs_secrets.decrypt_with(keyring, "org-a", "docs-passwords", password_id, row)["password"] == "fixture-first"
+
+        edit_key = await secrets.docs_password_write_key(password_id=password_id)
+        details = {"name": "Remote access", "username": "updated-tech", "url": "", "category_name": "IT"}
+        await secrets.docs_set_password_secret(
+            password_id, details=details, encrypted_input=seal(edit_key, {"password": "fixture-next"})
+        )
+        current = env.store.rows["docs-passwords", password_id]
+        assert current["name"] == "Remote access" and current["username"] == "updated-tech"
+        assert docs_secrets.decrypt_with(keyring, "org-a", "docs-passwords", password_id, current) == {
+            "password": "fixture-next", "notes": "fixture-note",
+        }
+        assert len(env.revisions.rows) == 2
+        assert [entry["event_type"] for entry in env.store.audits] == ["record.created", "record.updated", "secret.updated"]
+        assert "fixture-" not in repr((env.store.rows, env.revisions.rows))
+
+    asyncio.run(exercise())
 
 
 def test_scoped_sync_pins_organization_type_and_restriction(env, docs_roles):

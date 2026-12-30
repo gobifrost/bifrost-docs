@@ -68,8 +68,11 @@ password seeds are stored here, encrypted:
   `secret.otp_imported`, and deletes the export. Rerun it after a sync adds OTP logins.
 - `docs_reveal_secret` (any Docs role) checks organization, restriction and the
   Passwords type grant, records an audit event, and returns the value or the
-  current TOTP code (never the seed). Editors change secrets with
-  `docs_set_password_secret`.
+  current TOTP code (never the seed). Editors create credentials with
+  `docs_create_password` and edit their details or secrets with
+  `docs_set_password_secret`. Browser submissions encrypt the password value,
+  notes and authenticator seed before sending them to the workflow. The short-lived
+  write key is bound to the caller, organization and intended record.
 - Custom-asset password fields are IT Glue password records
   (`resource_type: flexible-asset-traits`) and use the same reveal path.
 
@@ -148,7 +151,7 @@ organization, starting at offset zero and following `next_offset` until it is nu
 The app contract is role-aware full CRUD for supported documentation
 records, with source links, attachment and relationship handling, and an
 Administrator-only migration area. Password records are read-only through the
-browser table API. Authorized workflows handle secret edits, revision restores
+browser table API. Authorized workflows handle creation, edits, revision restores
 and archive changes. Platform administrators retain their recovery policy.
 
 ### Native authoring

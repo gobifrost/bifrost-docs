@@ -1,9 +1,9 @@
 from typing import Any
 
-from bifrost import UserError, export, tables
+from bifrost import UserError, export
 
 from functions import record_writes, revisions, secrets
-from modules import docs_access, docs_secrets, record_journal
+from modules import docs_access, docs_secrets, password_records, record_journal
 
 
 @export(sensitive=("password", "notes", "otp_secret"))
@@ -85,44 +85,4 @@ async def escrow(
     if any(secret in field for secret in payload.values() for field in public_fields):
         raise UserError("Credential material must be separate from public fields")
 
-    table = secrets.PASSWORDS_TABLE
-    keyring = await docs_secrets.load_keyring()
-    async with record_journal.exclusive(org, "passwords", row_id):
-        row = await tables.get(table, row_id, scope=org)
-        current = secrets._data(row)
-        if row is not None:
-            await docs_access.require_unrestricted_or_admin(current, "This credential")
-            if any(current.get(field) != value for field, value in metadata.items()):
-                raise UserError("Escrow identity or metadata conflict")
-        pending = await record_journal.pending(org, "passwords", row_id)
-        if pending:
-            await record_journal.finish(org, "passwords", row_id, pending, current)
-        if row is None:
-            patch = {
-                **metadata,
-                **docs_secrets.encrypt_with(keyring, org, table, row_id, payload),
-                "has_password": True,
-                "has_notes": bool(notes),
-                "has_totp": bool(otp_secret),
-            }
-            await record_journal.commit(
-                "passwords",
-                org,
-                row_id,
-                {},
-                patch,
-                ["Password value"],
-                "create",
-                source,
-            )
-            current = secrets._data(await tables.get(table, row_id, scope=org))
-        if (
-            any(current.get(field) != value for field, value in metadata.items())
-            or docs_secrets.decrypt_with(keyring, org, table, row_id, current)
-            != payload
-        ):
-            raise UserError("Stored credential differs from escrow request")
-        return {
-            "password_id": row_id,
-            "outcome": "created" if row is None else "unchanged",
-        }
+    return await password_records.create(await docs_secrets.load_keyring(), row_id, metadata, payload)

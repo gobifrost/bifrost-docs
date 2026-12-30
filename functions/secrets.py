@@ -13,11 +13,13 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import PurePosixPath
 from typing import Any
+from uuid import UUID
 
 from bifrost import UserError, context, integrations, tables, workflow
 
 from functions.export_recovery import _open_archive, _source_api
-from modules import assets, docs_access, record_journal, revisions
+from functions import record_writes
+from modules import assets, docs_access, password_input, password_records, record_journal, revisions
 from modules.docs_access import caller_is_provider, require_docs_admin, require_editor, require_type, require_unrestricted_or_admin
 from modules.docs_secrets import (
     decrypt_with, encrypt_with, initialize_keyring, load_keyring, source_password_columns, totp_code,
@@ -25,7 +27,7 @@ from modules.docs_secrets import (
 from modules.itglue_api import ITGlueClient, ITGlueError, attributes
 from modules.migration_core import flexible_asset_secret_refs
 
-PASSWORDS_TABLE = "docs-passwords"
+PASSWORDS_TABLE = password_records.TABLE
 AUDIT_TABLE = "docs-audit-events"
 
 
@@ -105,8 +107,73 @@ async def docs_reveal_secret(password_id: str, field: str = "password") -> dict[
     return {"password": secret.get("password", ""), "notes": secret.get("notes", ""), "has_otp": bool(secret.get("otp_secret"))}
 
 
+async def _native_password_target(organization_id: str, request_id: str) -> tuple[str, str]:
+    org = await record_writes._organization(organization_id)
+    if not caller_is_provider() and org != _caller_org_id():
+        raise UserError("Organization unavailable")
+    await require_type(org, "passwords")
+    try:
+        request = str(UUID(request_id))
+    except (TypeError, ValueError, AttributeError):
+        raise UserError("A valid password creation request ID is required") from None
+    return org, record_journal.key("native-password", org, docs_access._identity()[0], request)
+
+
+def _password_details(name: str, username: str = "", url: str = "", category_name: str = "") -> dict[str, str]:
+    return {
+        "name": record_writes._text(name, "name", 1000),
+        "username": record_writes._text(username, "username", 1000) if username else "",
+        "url": record_writes._text(url, "website", 2048) if url else "",
+        "category_name": record_writes._text(category_name, "category", 1000) if category_name else "",
+    }
+
+
+@workflow(name="docs_password_write_key", description="Prepare an encrypted password submission for the signed-in editor.", category="Bifrost Docs")
+async def docs_password_write_key(organization_id: str = "", request_id: str = "", password_id: str = "") -> dict[str, Any]:
+    await require_editor("Saving a password")
+    if password_id:
+        row_id, data = await _authorized_password(password_id)
+        org = str(data["organization_id"])
+        target = f"edit:{row_id}"
+    else:
+        org, source_id = await _native_password_target(organization_id, request_id)
+        target = f"create:{source_id}"
+    return password_input.issue(await load_keyring(), org, docs_access._identity()[0], target)
+
+
+@workflow(name="docs_create_password", description="Create an encrypted password in an authorized organization.", category="Bifrost Docs")
+async def docs_create_password(
+    organization_id: str, request_id: str, name: str, encrypted_input: dict,
+    username: str = "", url: str = "", category_name: str = "",
+) -> dict[str, str]:
+    await require_editor("Creating a password")
+    org, source_id = await _native_password_target(organization_id, request_id)
+    metadata = {
+        "organization_id": org,
+        "source_system": "bifrost",
+        "source_id": source_id,
+        **_password_details(name, username, url, category_name),
+        "restricted": False,
+        "archived": False,
+    }
+    keyring = await load_keyring()
+    payload = password_input.decrypt(keyring, org, docs_access._identity()[0], f"create:{source_id}", encrypted_input)
+    if not payload.get("password"):
+        raise UserError("A password is required")
+    if "otp_secret" in payload:
+        payload["otp_secret"] = payload["otp_secret"].strip()
+    if payload.get("otp_secret"):
+        totp_code(payload["otp_secret"])
+    return await password_records.create(
+        keyring, record_journal.key("record", source_id), metadata, {key: value for key, value in payload.items() if value}
+    )
+
+
 @workflow(name="docs_set_password_secret", description="Set or clear a password's encrypted value, notes, or one-time password seed.", category="Bifrost Docs")
-async def docs_set_password_secret(password_id: str, password: str | None = None, notes: str | None = None, otp_secret: str | None = None) -> dict[str, Any]:
+async def docs_set_password_secret(
+    password_id: str, password: str | None = None, notes: str | None = None, otp_secret: str | None = None,
+    encrypted_input: dict | None = None, details: dict | None = None,
+) -> dict[str, Any]:
     await require_editor("Changing a password")
     row_id, data = await _authorized_password(password_id)
     organization_id = str(data["organization_id"])
@@ -114,19 +181,43 @@ async def docs_set_password_secret(password_id: str, password: str | None = None
         _, data = await _authorized_password(row_id)
         if data["organization_id"] != organization_id:
             raise UserError("Password changed during the edit. Retry this record.")
-        keyring = await load_keyring()
-        current = decrypt_with(keyring, organization_id, PASSWORDS_TABLE, row_id, data)
-        for key, value in (("password", password), ("notes", notes), ("otp_secret", otp_secret)):
-            if value is not None:
+        patch = {}
+        if details is not None:
+            if set(details) != {"name", "username", "url", "category_name"} or not all(isinstance(value, str) for value in details.values()):
+                raise UserError("Provide a name, username, website, and category as text")
+            metadata = _password_details(**details)
+            patch.update({key: value for key, value in metadata.items() if value != (data.get(key) or "")})
+        changed = revisions.changed_fields("passwords", data, {**data, **patch})
+        updates = {key: value for key, value in (("password", password), ("notes", notes), ("otp_secret", otp_secret)) if value is not None}
+        keyring = None
+        if encrypted_input is not None:
+            if updates:
+                raise UserError("Submit the secret fields in one encrypted payload")
+            keyring = await load_keyring()
+            updates = password_input.decrypt(
+                keyring, organization_id, docs_access._identity()[0], f"edit:{row_id}", encrypted_input
+            )
+        if updates:
+            keyring = keyring or await load_keyring()
+            current = decrypt_with(keyring, organization_id, PASSWORDS_TABLE, row_id, data)
+            for key, value in updates.items():
                 current[key] = value.strip() if key == "otp_secret" else value
-        if current.get("otp_secret"):
-            totp_code(current["otp_secret"])  # validate the seed before storing it
-        sealed = encrypt_with(keyring, organization_id, PASSWORDS_TABLE, row_id, current)
-        # Keep the previous sealed value so an overwritten password can be restored (never shown).
-        await revisions.record("passwords", row_id, organization_id, data)
-        await tables.update(PASSWORDS_TABLE, row_id, {**sealed, "has_password": bool(current.get("password")), "has_totp": bool(current.get("otp_secret")), "has_notes": bool(current.get("notes"))}, scope=organization_id)
-        await _audit(organization_id, "secret.updated", row_id, f"Updated secret for {data.get('name') or 'password'}", {"fields": [k for k, v in (("password", password), ("notes", notes), ("otp_secret", otp_secret)) if v is not None]})
-        return {"password_id": row_id, "has_password": bool(current.get("password")), "has_totp": bool(current.get("otp_secret"))}
+            if current.get("otp_secret"):
+                totp_code(current["otp_secret"])
+            patch.update(encrypt_with(keyring, organization_id, PASSWORDS_TABLE, row_id, current))
+            patch.update(has_password=bool(current.get("password")), has_totp=bool(current.get("otp_secret")),
+                         has_notes=bool(current.get("notes")))
+        if patch:
+            # Keep the previous sealed value so an overwritten password can be restored.
+            await revisions.record("passwords", row_id, organization_id, data)
+            await tables.update(PASSWORDS_TABLE, row_id, patch, scope=organization_id)
+            name = patch.get("name") or data.get("name") or "password"
+            if changed:
+                await _audit(organization_id, "record.updated", row_id, f"Edited {name}", {"fields": changed})
+            if updates:
+                await _audit(organization_id, "secret.updated", row_id, f"Updated secret for {name}", {"fields": list(updates)})
+        return {"password_id": row_id, "has_password": bool(patch.get("has_password", data.get("has_password"))),
+                "has_totp": bool(patch.get("has_totp", data.get("has_totp")))}
 
 
 @workflow(name="docs_secrets_backfill", description="Encrypt IT Glue password values for rows imported before secrets were stored.", category="Bifrost Docs Migration")

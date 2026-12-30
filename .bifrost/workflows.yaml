@@ -197,6 +197,28 @@ workflows:
     access_level: role_based
     role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
     timeout_seconds: 60
+  4b9ce962-e1e8-4940-9ddd-56204fb38822:
+    id: 4b9ce962-e1e8-4940-9ddd-56204fb38822
+    name: docs_password_write_key
+    path: functions/secrets.py
+    function_name: docs_password_write_key
+    type: workflow
+    description: "Prepare an encrypted password submission for the signed-in editor."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 60
+  08318ef0-6032-4d23-b400-37263f32e447:
+    id: 08318ef0-6032-4d23-b400-37263f32e447
+    name: docs_create_password
+    path: functions/secrets.py
+    function_name: docs_create_password
+    type: workflow
+    description: "Create an encrypted password in an authorized organization."
+    category: Bifrost Docs
+    access_level: role_based
+    role_names: ["Bifrost Docs Editor", "Bifrost Docs Administrator"]
+    timeout_seconds: 60
   91fead18-eea8-556a-8b2b-da536328f6ab:
     id: 91fead18-eea8-556a-8b2b-da536328f6ab
     name: docs_import_otp_seeds
